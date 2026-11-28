@@ -180,6 +180,8 @@ pub fn mod_folders(work_drive: &Path, id: &str) -> Vec<String> {
 
 /// Runs AddonBuilder on `source`, writing its PBO into `out`.
 fn addon_builder(paths: &ToolPaths, source: &Path, out: &Path, prefix: &str, temp: &Path, include: &Path, job: &Job) -> Result<i32> {
+    let tools_dir = paths.dayz_tools.to_string_lossy();
+    let tools_dir = tools_dir.trim_end_matches(['\\', '/']);
     let mut c = Command::new(paths.addon_builder());
     c.current_dir(&paths.work_drive)
         .arg(source)
@@ -188,6 +190,8 @@ fn addon_builder(paths: &ToolPaths, source: &Path, out: &Path, prefix: &str, tem
         .arg(format!("-temp={}", temp.display()))
         .arg(format!("-project={}", paths.work_drive.display()))
         .arg(format!("-include={}", include.display()))
+        .arg(format!("-toolsDirectory={tools_dir}"))
+        .arg("-binarizeFullLogs")
         .arg("-clear");
     let code = stream(c, job)?;
     if job.cancelled() {

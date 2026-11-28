@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.1
+
+### Fixed
+
+- **Clearer AddonBuilder logs and tool-path handling during Build.**
+  - Passed `-toolsDirectory` to `AddonBuilder.exe` so it always uses `Binarize.exe`, `CfgConvert.exe`, and `FileBank.exe` from the DayZ Tools folder set in **Settings > Paths** instead of falling back to Steam/registry detection.
+  - Passed `-binarizeFullLogs` to `AddonBuilder.exe` so binarization errors are no longer silenced by `-noLogs` and can be diagnosed directly from the build logs.
+
+### Good to know
+
+- Projects from 0.5.0 and earlier open in 0.5.1, and projects saved in 0.5.1 open in 0.5.0 and 0.4.4 as well.
+
 ## 0.5.0
 
 ### New
