@@ -9,6 +9,9 @@ fn default_tile() -> u32 {
 fn default_cells() -> u32 {
     8
 }
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
 fn default_true() -> bool {
     true
 }
@@ -31,9 +34,16 @@ pub struct WorldMeta {
     pub northing: f64,
     #[serde(default = "default_tile")]
     pub tile_px: u32,
-    /// Land grid cells per satellite tile step.
+    /// Terrain cells per land grid cell. The name is older than its meaning: it once also set
+    /// the land cells per satellite tile, which `tile_cells` does now. Versions before 0.5.3 still
+    /// read it for both.
     #[serde(default = "default_cells")]
     pub cells_per_tile: u32,
+    /// Land grid cells per side of a satellite tile; 0 leaves it to `tile_cells()`. Kept apart
+    /// from `cells_per_tile` so a map imported with a fine land grid (4 terrain cells per land
+    /// cell) does not get 65536 tiles, more than a WRP can name.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub tile_cells: u32,
     /// Player spawn on the map (x, z).
     #[serde(default)]
     pub spawn: [f32; 2],
@@ -255,7 +265,7 @@ impl WorldMeta {
         let side = size as f32 * cell;
         Self {
             max_tile_surfaces: 6, geo: None, build_folders: Vec::new(), views: Vec::new(), bake_skip: Vec::new(), name: name.to_string(), map_id, author: String::new(), terrain_size: size, terrain_cell: cell,
-            sea_level: 0.0, easting: 200000.0, northing: 0.0, tile_px: 512, cells_per_tile: 8,
+            sea_level: 0.0, easting: 200000.0, northing: 0.0, tile_px: 512, cells_per_tile: 8, tile_cells: 0,
             spawn: [side / 2.0, side / 2.0], latitude: 54.0, longitude: 23.0, write_underground_flag: true, config: MapConfig::default(),
         }
     }
@@ -270,11 +280,39 @@ impl WorldMeta {
         self.size_m() / self.land_size() as f32
     }
     pub fn tiles(&self) -> u32 {
-        self.land_size() / self.cells_per_tile
+        self.land_size() / self.tile_cells()
     }
     /// Distance between tile origins in metres.
     pub fn tile_step(&self) -> f32 {
-        self.land_cell() * self.cells_per_tile as f32
+        self.land_cell() * self.tile_cells() as f32
+    }
+    /// Land grid cells per side of a satellite tile. Unless chosen, it is `cells_per_tile` as it
+    /// always was, and `auto_tile_cells` only where that would not export.
+    pub fn tile_cells(&self) -> u32 {
+        let fits = |n: u32| n > 0 && self.land_size() % n == 0 && ((self.land_size() / n) as usize).pow(2) <= crate::export::MAX_MATERIALS;
+        if fits(self.tile_cells) {
+            self.tile_cells
+        } else if fits(self.cells_per_tile) {
+            self.cells_per_tile
+        } else {
+            self.auto_tile_cells()
+        }
+    }
+    /// The land cells per tile that the map can use: they divide the land grid and give no more
+    /// tiles than a WRP can name.
+    pub fn tile_cell_choices(&self) -> Vec<u32> {
+        let land = self.land_size().max(1);
+        (0..16).map(|k| 1u32 << k).filter(|&n| n <= land && land % n == 0 && ((land / n) as usize).pow(2) <= crate::export::MAX_MATERIALS).collect()
+    }
+    /// The land cells per tile that make a tile cover about as much ground as the vanilla maps,
+    /// whose 512 px tiles step 400-480 m at about 1 m a pixel.
+    pub fn auto_tile_cells(&self) -> u32 {
+        let want = self.tile_px.max(64) as f32 - 32.0;
+        let cell = self.land_cell();
+        self.tile_cell_choices()
+            .into_iter()
+            .min_by(|a, b| ((*a as f32 * cell) - want).abs().total_cmp(&((*b as f32 * cell) - want).abs()).then(a.cmp(b)))
+            .unwrap_or(1)
     }
 }
 
@@ -490,6 +528,10 @@ pub fn resize_terrain_data(
         cpt /= 2;
     }
     meta.cells_per_tile = cpt.max(1);
+    // A chosen tile size that no longer divides the land grid goes back to the automatic one.
+    if meta.tile_cells != 0 && !meta.tile_cell_choices().contains(&meta.tile_cells) {
+        meta.tile_cells = 0;
+    }
 
     let area = base.full_rect();
     let forms = modifiers.iter().filter(|m| m.enabled && m.is_form());
@@ -1368,6 +1410,47 @@ mod tests {
         meta.bake_skip.push("\\wrecks\\".into());
         let back: WorldMeta = serde_json::from_str(&serde_json::to_string(&meta).unwrap()).unwrap();
         assert_eq!(back.bake_skip, meta.bake_skip);
+    }
+
+    #[test]
+    fn a_fine_land_grid_gets_tiles_that_a_wrp_can_name() {
+        // As imported: 4096 x 5 m with a land grid of 1024 (4 terrain cells to a land cell). With
+        // the same 4 land cells to a tile it had 256 x 256 tiles, more than a WRP can name.
+        let mut meta = WorldMeta::new("t", 4096, 5.0);
+        meta.cells_per_tile = 4;
+        assert_eq!(meta.land_size(), 1024);
+        assert_eq!(meta.tile_cells(), 16);
+        assert_eq!(meta.tiles(), 64);
+        assert_eq!(meta.tile_step(), 320.0);
+        // A choice of its own is kept, the land grid stays.
+        meta.tile_cells = 32;
+        assert_eq!((meta.tiles(), meta.land_size()), (32, 1024));
+        // Vanilla-like maps keep 8, as before.
+        let ch = WorldMeta::new("t", 2048, 7.5);
+        assert_eq!((ch.tile_cells(), ch.tiles(), ch.tile_step()), (8, 32, 480.0));
+        for (n, c) in [(1024, 5.0), (1024, 10.0), (2048, 2.5), (4096, 5.0), (8192, 2.5)] {
+            let m = WorldMeta::new("t", n, c);
+            assert_eq!(m.tile_cells(), 8, "{n} x {c}");
+        }
+    }
+
+    #[test]
+    fn tile_cells_are_kept_apart_so_older_versions_open_the_project() {
+        // Projects from before have no `tile_cells`: they open with the tiles they had.
+        let mut old = serde_json::to_value(WorldMeta::new("t", 2048, 7.5)).unwrap();
+        assert!(old.get("tile_cells").is_none(), "unset, it is not written");
+        old.as_object_mut().unwrap().remove("tile_cells");
+        let meta: WorldMeta = serde_json::from_value(old).unwrap();
+        assert_eq!((meta.tile_cells, meta.tile_cells()), (0, 8));
+        // A chosen value is written apart, and `cells_per_tile`, which older versions read for
+        // both grids, keeps the land grid.
+        let mut meta = WorldMeta::new("t", 4096, 5.0);
+        meta.cells_per_tile = 4;
+        meta.tile_cells = 16;
+        let v = serde_json::to_value(&meta).unwrap();
+        assert_eq!((v["cells_per_tile"].as_u64(), v["tile_cells"].as_u64()), (Some(4), Some(16)));
+        let back: WorldMeta = serde_json::from_value(v).unwrap();
+        assert_eq!(back, meta);
     }
 
     use super::*;

@@ -477,9 +477,10 @@ impl ImportPlan {
     }
 }
 
-/// Rebuilds satellite and mask from the generated tiles of a built map.
-fn stitch_tiles(wrp: &Wrp, dir: &Path, job: &Job) -> Result<(RgbImage, MaskMap, Vec<SurfaceLayer>, f32)> {
-    let side = wrp.land_x as usize / 8;
+/// Rebuilds satellite and mask from the generated tiles of a built map. Also gives the land
+/// cells per side of a tile (0 when the tiles do not split the land grid evenly) and the
+/// pixels per side of a tile.
+fn stitch_tiles(wrp: &Wrp, dir: &Path, job: &Job) -> Result<(RgbImage, MaskMap, Vec<SurfaceLayer>, u32, usize)> {
     let parse_mat = |m: &str| -> Option<(usize, usize, Vec<Option<u32>>)> {
         let file = m.rsplit('\\').next()?.strip_suffix(".rvmat")?;
         let mut parts = file.split('_');
@@ -503,6 +504,9 @@ fn stitch_tiles(wrp: &Wrp, dir: &Path, job: &Job) -> Result<(RgbImage, MaskMap, 
             sample_rvmat = m.rsplit('\\').next().map(|f| dir.join(f));
         }
     }
+    // Tiles per side from the names of the materials (`P_col-row_...`). Terrain Builder does not
+    // always make a tile 8 land cells wide: Nasdara has 43 tiles a side.
+    let side = tile_slots.keys().map(|&(c, r)| c.max(r) + 1).max().unwrap_or(wrp.land_x as usize / 8).max(1);
     let mat_text = std::fs::read_to_string(sample_rvmat.context("Built map has no materials")?)?;
     let six = mat_text.contains("\"TerrainX\"");
     let num_after = |key: &str| -> Option<f32> {
@@ -512,7 +516,7 @@ fn stitch_tiles(wrp: &Wrp, dir: &Path, job: &Job) -> Result<(RgbImage, MaskMap, 
     let scale = num_after("aside[]").context("Tile material without a transform")?;
     let tile_m = 1.0 / scale;
     let size = wrp.land_x as f32 * wrp.land_cell;
-    let step = wrp.land_cell * 8.0;
+    let step = size / side as f32;
     let margin = (tile_m - step) * 0.5;
 
     // Layer identity from the materials: slot textures.
@@ -582,7 +586,8 @@ fn stitch_tiles(wrp: &Wrp, dir: &Path, job: &Job) -> Result<(RgbImage, MaskMap, 
             }
         }
     }
-    Ok((sat, mask, layers_out, step))
+    let cells = if wrp.land_x as usize % side == 0 { (wrp.land_x as usize / side) as u32 } else { 0 };
+    Ok((sat, mask, layers_out, cells, tile_px))
 }
 
 /// RGBA of a tile stored as .paa or .png; returns (side, pixels).
@@ -622,7 +627,13 @@ pub fn import_wrp(path: &Path, tile_dir: Option<&Path>, db: &ModelDb, job: &Job)
         Some(d) => {
             job.stage("Rebuilding satellite and mask from tiles");
             match stitch_tiles(&wrp, &d, job) {
-                Ok((s, m, l, _)) => (Some(s), m, l),
+                Ok((s, m, l, cells, px)) => {
+                    meta.tile_cells = cells;
+                    if [256, 512, 1024, 2048].contains(&px) {
+                        meta.tile_px = px as u32;
+                    }
+                    (Some(s), m, l)
+                }
                 Err(e) => {
                     job.log(format!("Tiles could not be read: {e:#}"));
                     let px = (meta.size_m() as usize).clamp(1024, 20480);
