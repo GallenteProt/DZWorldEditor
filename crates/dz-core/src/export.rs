@@ -279,10 +279,90 @@ pub fn rvmat(id: &str, name_col: u32, name_row: u32, layout: &TileLayout, slots:
     s
 }
 
+/// The most materials a WRP can name: each land cell keeps the number of its material in 16 bits,
+/// and 0 is not used.
+pub const MAX_MATERIALS: usize = 65534;
+
+/// What the export of one tile leaves for its materials.
 struct TileOutput {
-    /// land cell (i, j) -> rvmat file name
-    cells: Vec<((u32, u32), String)>,
-    rvmats: BTreeMap<String, String>,
+    col: u32,
+    row: u32,
+    /// The surfaces of the tile in slot order.
+    order: Vec<usize>,
+    /// Land cell (i, j) and the slots seen in it, one bit a slot.
+    cells: Vec<((u32, u32), u8)>,
+}
+
+impl TileOutput {
+    /// How many materials the tile needs when every cell gets the set of surfaces it shows.
+    fn sets(&self) -> usize {
+        self.cells.iter().map(|c| c.1).collect::<BTreeSet<u8>>().len()
+    }
+    /// Every slot seen anywhere in the tile.
+    fn all_slots(&self) -> u8 {
+        self.cells.iter().fold(0, |a, c| a | c.1)
+    }
+}
+
+/// Which tiles give all their cells one material with every surface of the tile, so that the
+/// map stays within `limit` materials. Each land cell gets a material with only the surfaces it
+/// shows, which keeps the ground cheap to draw, but a big map painted with many surfaces can need
+/// more of those than a WRP can hold. A tile with one material looks the same in the game: the
+/// mask still says which surface is where. The tiles that need the most materials go first.
+/// `None` when even one material a tile is too many.
+fn whole_tile_materials(sets: &[usize], limit: usize) -> Option<Vec<bool>> {
+    let mut whole = vec![false; sets.len()];
+    if sets.len() > limit {
+        return None;
+    }
+    let mut total: usize = sets.iter().sum();
+    let mut order: Vec<usize> = (0..sets.len()).collect();
+    order.sort_by_key(|&i| (std::cmp::Reverse(sets[i]), i));
+    for i in order {
+        if total <= limit {
+            break;
+        }
+        total -= sets[i].saturating_sub(1);
+        whole[i] = true;
+    }
+    Some(whole)
+}
+
+/// The error when the map has more texture tiles than a WRP can name materials: every tile needs
+/// at least one material of its own, as the material names the tile's textures.
+fn too_many_tiles(tiles: usize, limit: usize) -> anyhow::Error {
+    anyhow::anyhow!("The map has {tiles} texture tiles, but a WRP can hold at most {limit} terrain materials and each tile needs one. The land grid of the map is too fine for its size.")
+}
+
+/// File name of a tile material holding the slots in `bits`.
+fn material_name(col: u32, row: u32, order: &[usize], bits: u8) -> String {
+    let mut name = format!("P_{col:03}-{row:03}");
+    for (k, l) in order.iter().enumerate() {
+        if bits & (1 << k) != 0 {
+            name += &format!("_L{l:02}");
+        } else {
+            name += "_N";
+        }
+    }
+    name + ".rvmat"
+}
+
+/// Writes the materials of a tile; returns the material of each of its land cells.
+fn write_tile_materials(w: &World, layout: &TileLayout, dir: &Path, o: &TileOutput, whole: bool, layer_tex: &[(String, String)]) -> Result<Vec<((u32, u32), String)>> {
+    let all = o.all_slots();
+    let mut written: BTreeMap<u8, String> = BTreeMap::new();
+    let mut cells = Vec::with_capacity(o.cells.len());
+    for (cell, bits) in &o.cells {
+        let bits = if whole { all } else { *bits };
+        if !written.contains_key(&bits) {
+            let name = material_name(o.col, o.row, &o.order, bits);
+            let used: Vec<Option<(String, String)>> = (0..o.order.len()).map(|k| if bits & (1 << k) != 0 { layer_tex.get(o.order[k]).cloned() } else { None }).collect();
+            atomic_write(&dir.join(&name), rvmat(&w.meta.map_id, o.col, o.row, layout, o.order.len(), &used).as_bytes())?;
+            written.insert(bits, name);
+        }
+        cells.push((*cell, written[&bits].clone()));
+    }
+    Ok(cells)
 }
 
 /// The surfaces of a tile in slot order, and the slot of every pixel of its mask as the game gets
@@ -378,11 +458,11 @@ pub fn game_mask(w: &World, area: crate::terrain::Rect) -> Vec<u8> {
     out
 }
 
-fn export_tile(w: &World, opts: &ExportOptions, layout: &TileLayout, dir: &Path, col: u32, row: u32, layer_tex: &[(String, String)]) -> Result<TileOutput> {
+/// Writes the satellite and mask textures of a tile and finds the surfaces each of its land cells
+/// shows; the materials are written once all tiles are known (`write_tile_materials`).
+fn export_tile(w: &World, layout: &TileLayout, dir: &Path, col: u32, row: u32) -> Result<TileOutput> {
     let px = layout.px as usize;
     let size = w.meta.size_m();
-    let id = &w.meta.map_id;
-    let _ = opts;
     let mut sat = vec![255u8; px * px * 4];
     for y in 0..px {
         for x in 0..px {
@@ -396,7 +476,6 @@ fn export_tile(w: &World, opts: &ExportOptions, layout: &TileLayout, dir: &Path,
         }
     }
     let (order, pixel_slot) = tile_slots(w, layout, col, row);
-    let slots = order.len();
     let mut mask = vec![0u8; px * px * 4];
     for (i, s) in pixel_slot.iter().enumerate() {
         mask[i * 4..i * 4 + 4].copy_from_slice(&slot_rgba(*s as usize));
@@ -411,7 +490,7 @@ fn export_tile(w: &World, opts: &ExportOptions, layout: &TileLayout, dir: &Path,
     let land = w.meta.land_size();
     let cell = w.meta.land_cell();
     let mpp = layout.tile_m / layout.px as f32;
-    let mut out = TileOutput { cells: Vec::new(), rvmats: BTreeMap::new() };
+    let mut out = TileOutput { col, row, order, cells: Vec::with_capacity((cells_per * cells_per) as usize) };
     for cy in 0..cells_per {
         for cx in 0..cells_per {
             let i = col * cells_per + cx;
@@ -422,32 +501,14 @@ fn export_tile(w: &World, opts: &ExportOptions, layout: &TileLayout, dir: &Path,
             let x1 = ((((cx + 1) as f32 * cell + layout.margin) / mpp + pad) as i64).clamp(0, px as i64 - 1) as usize;
             let y0 = (((cy as f32 * cell + layout.margin) / mpp - pad) as i64).clamp(0, px as i64 - 1) as usize;
             let y1 = ((((cy + 1) as f32 * cell + layout.margin) / mpp + pad) as i64).clamp(0, px as i64 - 1) as usize;
-            let mut present = [false; MAX_SLOTS];
+            let mut bits = 0u8;
             for y in y0..=y1 {
                 for x in x0..=x1 {
-                    present[pixel_slot[y * px + x] as usize] = true;
+                    bits |= 1 << pixel_slot[y * px + x];
                 }
             }
-            let mut name = format!("P_{col:03}-{row:03}");
-            let mut used: Vec<Option<(String, String)>> = Vec::with_capacity(slots);
-            for k in 0..slots {
-                if present[k] {
-                    name += &format!("_L{:02}", order[k]);
-                    used.push(layer_tex.get(order[k]).cloned());
-                } else {
-                    name += "_N";
-                    used.push(None);
-                }
-            }
-            name += ".rvmat";
-            if !out.rvmats.contains_key(&name) {
-                out.rvmats.insert(name.clone(), rvmat(id, col, row, layout, slots, &used));
-            }
-            out.cells.push(((i, j), name));
+            out.cells.push(((i, j), bits));
         }
-    }
-    for (name, text) in &out.rvmats {
-        atomic_write(&dir.join(name), text.as_bytes())?;
     }
     Ok(out)
 }
@@ -798,9 +859,16 @@ pub fn write_configs(w: &World, target: &Path, has_navmesh: bool) -> Result<()> 
 }
 
 pub fn run(w: &World, db: &ModelDb, opts: &ExportOptions, job: &Job) -> Result<ExportReport> {
+    run_within(w, db, opts, job, MAX_MATERIALS)
+}
+
+/// `run` with the most terrain materials the map may have (smaller in tests).
+fn run_within(w: &World, db: &ModelDb, opts: &ExportOptions, job: &Job, max_materials: usize) -> Result<ExportReport> {
     let id = w.meta.map_id.clone();
     ensure!(!id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'), "The map id may only contain letters, digits and underscores");
     ensure!(w.meta.terrain_size % w.meta.cells_per_tile == 0 && w.meta.land_size() % w.meta.cells_per_tile == 0, "Terrain size must be divisible by the land grid");
+    let tile_count = (w.meta.tiles() as usize).pow(2);
+    ensure!(!(opts.layers || opts.world) || tile_count <= max_materials, too_many_tiles(tile_count, max_materials));
     let limit = MAX_SLOTS.min(w.meta.max_tile_surfaces.max(1) as usize);
     let over = crate::mask_limit::count_over(w, limit);
     if over > 0 {
@@ -834,24 +902,29 @@ pub fn run(w: &World, db: &ModelDb, opts: &ExportOptions, job: &Job) -> Result<E
         let outputs = Mutex::new(Vec::with_capacity(list.len()));
         list.par_iter().try_for_each(|&(c, r)| -> Result<()> {
             job.check()?;
-            let o = export_tile(w, opts, &layout, &layers_dir, c, r, &layer_tex).with_context(|| format!("Tile {c}/{r}"))?;
+            let o = export_tile(w, &layout, &layers_dir, c, r).with_context(|| format!("Tile {c}/{r}"))?;
             outputs.lock().unwrap().push(o);
             let n = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             job.set_progress(n as f32 / tiles.pow(2) as f32 * 0.85);
             Ok(())
         })?;
         let outputs = outputs.into_inner().unwrap();
-        let mut all: BTreeSet<&String> = BTreeSet::new();
-        for o in &outputs {
-            all.extend(o.rvmats.keys());
+        let sets: Vec<usize> = outputs.iter().map(TileOutput::sets).collect();
+        let whole = whole_tile_materials(&sets, max_materials).ok_or_else(|| too_many_tiles(outputs.len(), max_materials))?;
+        let merged = whole.iter().filter(|b| **b).count();
+        if merged > 0 {
+            job.log(format!("{merged} of {} tiles use one material for the whole tile, so the map stays within the {max_materials} materials a WRP can hold. The ground looks the same.", outputs.len()));
         }
+        job.stage("Writing terrain materials");
+        let cells: Vec<Vec<((u32, u32), String)>> = outputs.par_iter().zip(whole.par_iter())
+            .map(|(o, whole)| write_tile_materials(w, &layout, &layers_dir, o, *whole, &layer_tex).with_context(|| format!("Tile {}/{}", o.col, o.row)))
+            .collect::<Result<_>>()?;
+        let all: BTreeSet<&String> = cells.iter().flatten().map(|c| &c.1).collect();
         report.rvmats = all.len();
-        ensure!(all.len() < 65535, "Too many terrain materials");
+        ensure!(all.len() <= max_materials, "The map needs {} terrain materials, but a WRP can hold at most {max_materials}", all.len());
         let index: HashMap<&String, u16> = all.iter().enumerate().map(|(i, n)| (*n, i as u16 + 1)).collect();
-        for o in &outputs {
-            for (cell, name) in &o.cells {
-                cell_mats.insert(*cell, index[name]);
-            }
+        for (cell, name) in cells.iter().flatten() {
+            cell_mats.insert(*cell, index[name]);
         }
         names = all.iter().map(|n| format!("{}\\data\\layers\\{}", id.to_ascii_lowercase(), n)).collect();
     }
@@ -1017,6 +1090,61 @@ mod tests {
         let (u, v) = l.uv_pos(15, 26);
         let pos = text.lines().find(|t| t.contains("pos[]")).unwrap();
         assert!(pos.contains(&format!("{u}")) && pos.contains(&format!("{v}")), "{pos} vs {u} {v}");
+    }
+
+    #[test]
+    fn tiles_with_the_most_materials_are_merged_first() {
+        assert_eq!(whole_tile_materials(&[3, 1, 9, 4], 100), Some(vec![false; 4]), "within the limit nothing changes");
+        // 17 materials, 10 allowed: the tile with 9 goes to one material, which leaves 9.
+        assert_eq!(whole_tile_materials(&[3, 1, 9, 4], 10), Some(vec![false, false, true, false]));
+        assert_eq!(whole_tile_materials(&[3, 1, 9, 4], 6), Some(vec![false, false, true, true]));
+        assert_eq!(whole_tile_materials(&[3, 1, 9, 4], 4), Some(vec![true, false, true, true]));
+        assert_eq!(whole_tile_materials(&[3, 1, 9, 4], 3), None, "four tiles need four materials");
+    }
+
+    /// Land cell -> the surfaces its material shows, from a WRP written by the export.
+    fn cell_surfaces(root: &Path) -> Vec<(String, BTreeSet<String>)> {
+        let wrp = Wrp::parse(&std::fs::read(root.join("TestMap/world/testmap.wrp")).unwrap()).unwrap();
+        wrp.material_index.iter().map(|m| {
+            let name = wrp.materials[*m as usize - 1].rsplit('\\').next().unwrap().trim_end_matches(".rvmat").to_string();
+            let tile = name[..9].to_string();
+            (tile, name.split('_').filter(|p| p.starts_with('L')).map(str::to_string).collect())
+        }).collect()
+    }
+
+    #[test]
+    fn a_map_over_the_material_limit_still_exports_with_the_same_ground() {
+        let mut w = world();
+        // Stripes of three surfaces, so the land cells of a tile show different sets.
+        for y in 0..1024 { for x in 0..1024 { w.mask.data[y * 1024 + x] = [0u8, 1, 3][(x / 37 + y / 53) % 3]; } }
+        let db = ModelDb::new(Path::new("."));
+        let export = |limit: usize| {
+            let d = tempfile::tempdir().unwrap();
+            let opts = ExportOptions { root: d.path().to_path_buf(), layers: true, world: true, config: false, source: false };
+            let r = run_within(&w, &db, &opts, &Job::default(), limit).unwrap();
+            (d, r)
+        };
+        let (free, all) = export(MAX_MATERIALS);
+        assert!(all.rvmats > 100, "the stripes need many materials: {}", all.rvmats);
+        let limit = all.rvmats / 2;
+        let (tight, some) = export(limit);
+        assert!(some.rvmats <= limit && some.rvmats >= 64, "{} materials for a limit of {limit}", some.rvmats);
+        let wrp = Wrp::parse(&std::fs::read(tight.path().join("TestMap/world/testmap.wrp")).unwrap()).unwrap();
+        assert_eq!(wrp.materials.len(), some.rvmats);
+        for name in &wrp.materials {
+            assert!(tight.path().join("TestMap/data/layers").join(name.rsplit('\\').next().unwrap()).is_file(), "{name}");
+        }
+        // Every cell keeps a material of its own tile that shows at least the surfaces it did.
+        for ((tile_a, a), (tile_b, b)) in cell_surfaces(free.path()).iter().zip(cell_surfaces(tight.path()).iter()) {
+            assert_eq!(tile_a, tile_b);
+            assert!(b.is_superset(a), "{tile_a}: {a:?} -> {b:?}");
+        }
+        // Fewer materials than tiles cannot work: it says so before writing anything.
+        let d = tempfile::tempdir().unwrap();
+        let opts = ExportOptions { root: d.path().to_path_buf(), layers: true, world: true, config: false, source: false };
+        let e = run_within(&w, &db, &opts, &Job::default(), 63).unwrap_err();
+        assert!(format!("{e:#}").contains("64 texture tiles"), "{e:#}");
+        assert!(!d.path().join("TestMap").exists());
     }
 
     #[test]
