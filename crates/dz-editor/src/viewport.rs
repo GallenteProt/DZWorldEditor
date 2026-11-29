@@ -3434,6 +3434,25 @@ fn shapes_input(app: &mut App, ctx: &egui::Context, resp: &egui::Response, v: &V
 /// points, and a side seen only in part (passing behind the camera, or with both ends off
 /// screen) is still drawn where it shows.
 pub(crate) fn draw_polyline(painter: &egui::Painter, v: &View, world: &dz_core::world::World, points: &[[f32; 2]], stroke: Stroke) {
+    draw_polyline_within(painter, v, world, points, stroke, f32::INFINITY);
+}
+
+/// How far a shape is drawn in a view: `setting` metres in the 3D view, everything from above
+/// and at the largest setting.
+fn shape_reach(v: &View, setting: f32) -> f32 {
+    if v.ortho || setting >= crate::settings::SHAPE_DISTANCE_MAX { f32::INFINITY } else { setting }
+}
+
+/// Ground distance from the eye to the nearest point of the side `a`-`b`.
+fn eye_distance(v: &View, a: [f32; 2], b: [f32; 2]) -> f32 {
+    let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+    let len2 = dx * dx + dz * dz;
+    let t = if len2 < 1e-6 { 0.0 } else { (((v.eye[0] - a[0]) * dx + (v.eye[2] - a[1]) * dz) / len2).clamp(0.0, 1.0) };
+    (v.eye[0] - (a[0] + dx * t)).hypot(v.eye[2] - (a[1] + dz * t))
+}
+
+/// `draw_polyline` leaving out the sides farther than `max_dist` metres from the eye.
+pub(crate) fn draw_polyline_within(painter: &egui::Painter, v: &View, world: &dz_core::world::World, points: &[[f32; 2]], stroke: Stroke, max_dist: f32) {
     let ground = |x: f32, z: f32| [x, world.height.sample(x, z) + 0.3, z];
     let area = v.rect.expand(stroke.width + 2.0);
     let draw = |a: V3, b: V3| {
@@ -3446,15 +3465,12 @@ pub(crate) fn draw_polyline(painter: &egui::Painter, v: &View, world: &dz_core::
     for w in points.windows(2) {
         let (a, b) = (w[0], w[1]);
         let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+        let near = eye_distance(v, a, b);
+        if near > max_dist {
+            continue;
+        }
         // Near the eye a side is split finely so it lies on the ground; far off, coarsely.
-        let pieces = if v.ortho || len < 1e-3 {
-            1
-        } else {
-            let t = (((v.eye[0] - a[0]) * (b[0] - a[0]) + (v.eye[2] - a[1]) * (b[1] - a[1])) / (len * len)).clamp(0.0, 1.0);
-            let (cx, cz) = (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t);
-            let near = (v.eye[0] - cx).hypot(v.eye[2] - cz);
-            ((len / (near * 0.03).max(4.0)).ceil() as usize).clamp(1, 256)
-        };
+        let pieces = if v.ortho || len < 1e-3 { 1 } else { ((len / (near * 0.03).max(4.0)).ceil() as usize).clamp(1, 256) };
         let mut prev = ground(a[0], a[1]);
         for k in 1..=pieces {
             let s = k as f32 / pieces as f32;
@@ -3621,18 +3637,23 @@ fn draw_overlays(app: &App, ui: &egui::Ui, v: &View, resp: &egui::Response) {
                 painter.rect_filled(Rect::from_center_size(c, vec2(if lit { 16.0 } else { 12.0 }, if lit { 16.0 } else { 12.0 })), 1.0, if lit { Color32::WHITE } else { Color32::from_rgb(255, 200, 60) });
             }
         }
+        let reach = shape_reach(v, app.settings.shape_draw_distance);
         for (li, l) in world.shape_layers.iter().enumerate().filter(|(_, l)| l.visible) {
             for (si, s) in l.shapes.iter().enumerate() {
                 let selected = app.shape.selection.contains(&(li, si));
                 let col = if selected { Color32::from_rgb(255, 150, 30) } else { SHAPE_COLORS[li % SHAPE_COLORS.len()] };
+                let max_dist = if selected { f32::INFINITY } else { reach };
                 if s.kind == ShapeKind::Point {
+                    if eye_distance(v, s.points[0], s.points[0]) > max_dist {
+                        continue;
+                    }
                     if let Some(c) = shape_screen(world, v, s.points[0]).filter(|c| v.rect.contains(*c)) {
                         painter.circle_filled(c, if selected { 5.5 } else { 3.5 }, col);
                     }
                 } else {
-                    draw_polyline(&painter, v, world, &s.points, Stroke::new(if selected { 2.6_f32 } else { 1.4 }, col));
+                    draw_polyline_within(&painter, v, world, &s.points, Stroke::new(if selected { 2.6_f32 } else { 1.4 }, col), max_dist);
                     if s.kind == ShapeKind::Polygon && s.points.len() > 2 {
-                        draw_polyline(&painter, v, world, &[*s.points.last().unwrap(), s.points[0]], Stroke::new(if selected { 2.6_f32 } else { 1.4 }, col));
+                        draw_polyline_within(&painter, v, world, &[*s.points.last().unwrap(), s.points[0]], Stroke::new(if selected { 2.6_f32 } else { 1.4 }, col), max_dist);
                     }
                 }
                 if selected && app.mode == Mode::Shapes && app.shape.selection.len() == 1 && app.shape.tool == ShapeTool::Edit {

@@ -152,6 +152,9 @@ pub fn visibility_toggles(app: &mut App, ui: &mut egui::Ui) {
     ui.checkbox(&mut app.show_road_markers, t("Road terrain markers"))
         .on_hover_text(format!("{}\n{}", t("Circles at the terrain modifiers that level the ground under roads."), keys.tip(Action::ToggleShapes)));
     ui.checkbox(&mut app.show_shapes, t("Shapes")).on_hover_text(keys.tip(Action::ToggleShapes));
+    if app.show_shapes {
+        shape_distance_row(app, ui);
+    }
     ui.checkbox(&mut app.show_keypoints, t("Key points"));
     if ui.checkbox(&mut app.settings.minimap, t("Minimap")).changed() { app.settings.save(); }
     if ui.checkbox(&mut app.settings.show_fps, t("Frames per second")).changed() { app.settings.save(); }
@@ -1577,6 +1580,18 @@ fn saved_views_menu(app: &mut App, ui: &mut egui::Ui) {
     }));
 }
 
+/// How far from the camera the 3D view draws shapes; saved with the settings at once.
+fn shape_distance_row(app: &mut App, ui: &mut egui::Ui) {
+    let before = app.settings.shape_draw_distance;
+    row(ui, &t("3D view distance"), |ui| {
+        ui.add(theme::ValueField::new(&mut app.settings.shape_draw_distance, 100.0..=crate::settings::SHAPE_DISTANCE_MAX).logarithmic(true).suffix(" m"))
+            .on_hover_text(t("How far from the camera shapes are drawn in the 3D view. Selected shapes always show; at the largest value every shape is drawn."));
+    });
+    if app.settings.shape_draw_distance != before {
+        app.settings.save();
+    }
+}
+
 fn shapes_mode(app: &mut App, ui: &mut egui::Ui) {
     section(ui, &icons::with(icons::PATH, &t("Draw")), true, |ui| {
         ui.horizontal_wrapped(|ui| {
@@ -1614,6 +1629,8 @@ fn shapes_mode(app: &mut App, ui: &mut egui::Ui) {
             ui.add_space(2.0);
             angle_snap_ui(app, ui);
         }
+        ui.add_space(4.0);
+        shape_distance_row(app, ui);
     });
     section(ui, &icons::with(icons::POLYGON, &t("Selected shape")), true, |ui| shape_details(app, ui));
     section(ui, &icons::with(icons::WAVES, &t("Water courses from the terrain")), false, |ui| {

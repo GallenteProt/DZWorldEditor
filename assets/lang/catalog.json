@@ -12050,5 +12050,9 @@
  "Circles at the terrain modifiers that level the ground under roads.": {
   "de": "Kreise an den Geländemodifikatoren, die den Boden unter Straßen ebnen.",
   "pl": "Kółka w miejscach modyfikatorów terenu, które wyrównują grunt pod drogami."
+ },
+ "How far from the camera shapes are drawn in the 3D view. Selected shapes always show; at the largest value every shape is drawn.": {
+  "de": "Wie weit von der Kamera Formen in der 3D-Ansicht gezeichnet werden. Ausgewählte Formen sind immer sichtbar; beim größten Wert wird jede Form gezeichnet.",
+  "pl": "Jak daleko od kamery kształty są rysowane w widoku 3D. Zaznaczone kształty są zawsze widoczne; przy największej wartości rysowany jest każdy kształt."
  }
 }
