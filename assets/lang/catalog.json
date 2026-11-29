@@ -7671,10 +7671,6 @@
   "de": "Formen zeigen",
   "pl": "Pokaż kształty"
  },
- "Show shapes and road lines": {
-  "de": "Formen und Straßenlinien zeigen",
-  "pl": "Pokaż kształty i linie dróg"
- },
  "Show the picture": {
   "de": "Bild zeigen",
   "pl": "Pokaż obraz"
@@ -12042,5 +12038,17 @@
  "Cleared {0} cached thumbnails": {
   "de": "{0} zwischengespeicherte Vorschaubilder gelöscht",
   "pl": "Wyczyszczono {0} zapisanych miniaturek"
+ },
+ "Show shapes, road lines and road markers": {
+  "de": "Formen, Straßenlinien und Straßenmarkierungen zeigen",
+  "pl": "Pokaż kształty, linie i znaczniki dróg"
+ },
+ "Road terrain markers": {
+  "de": "Geländemarkierungen der Straßen",
+  "pl": "Znaczniki terenu dróg"
+ },
+ "Circles at the terrain modifiers that level the ground under roads.": {
+  "de": "Kreise an den Geländemodifikatoren, die den Boden unter Straßen ebnen.",
+  "pl": "Kółka w miejscach modyfikatorów terenu, które wyrównują grunt pod drogami."
  }
 }

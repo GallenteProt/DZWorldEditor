@@ -3805,10 +3805,15 @@ fn draw_overlays(app: &App, ui: &egui::Ui, v: &View, resp: &egui::Response) {
             }
         }
     }
+    // The modifiers of roads, when their markers are hidden (a selected one still shows).
+    let road_mods: std::collections::HashSet<u64> = if app.show_road_markers { Default::default() } else { world.routes.iter().filter_map(|r| r.modifier).collect() };
     for m in world.modifiers.iter().filter(|m| m.enabled) {
+        let selected = app.selected_modifier == Some(m.id);
+        if !selected && road_mods.contains(&m.id) {
+            continue;
+        }
         if let Some(c) = v.project([m.x, world.height.sample(m.x, m.z) + 0.5, m.z]) {
             if v.rect.contains(c) {
-                let selected = app.selected_modifier == Some(m.id);
                 painter.circle_stroke(c, if selected { 7.0 } else { 4.0 }, Stroke::new(1.5_f32, if selected { Color32::from_rgb(255, 170, 40) } else { Color32::from_rgb(120, 220, 255) }));
             }
         }
@@ -4984,10 +4989,11 @@ fn shortcuts(app: &mut App, ctx: &egui::Context) {
     if k(Action::ToggleGrass) { app.show_grass = !app.show_grass; }
     if k(Action::ToggleObjects) { app.show_objects = !app.show_objects; }
     if k(Action::ToggleShapes) {
-        // Shapes and road lines go together: hidden while either shows, shown when both are off.
-        let show = !(app.show_shapes || app.show_lines);
+        // Shapes, road lines and road markers go together: hidden while any shows, shown when all are off.
+        let show = !(app.show_shapes || app.show_lines || app.show_road_markers);
         app.show_shapes = show;
         app.show_lines = show;
+        app.show_road_markers = show;
     }
     // Only checked in the Select tool, so Esc reaches the other tools (it cancels a line).
     if app.mode == Mode::Select && k(Action::Deselect) {
@@ -6275,6 +6281,7 @@ pub fn run_script(app: &mut App, ctx: &egui::Context) {
         "backupnow" => app.start_backup(true),
         "showset" if arg.starts_with("shapes") => app.show_shapes = nums.first().is_some_and(|v| *v > 0.0),
         "showset" if arg.starts_with("lines") => app.show_lines = nums.first().is_some_and(|v| *v > 0.0),
+        "showset" if arg.starts_with("roadmarkers") => app.show_road_markers = nums.first().is_some_and(|v| *v > 0.0),
         "riverjoin" => {
             if let Some(dz_core::library::GeneratorKind::River(x)) = app.doc.as_mut().and_then(|d| d.world.generators.last_mut()).map(|g| &mut g.kind) { x.join_offset = nums[0]; }
         }
