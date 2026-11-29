@@ -1,6 +1,7 @@
-//! The classes of `CfgVehicles` in the configs of the work drive, with the model each one
-//! shows. Events name classes (`StaticObj_Wreck_BMP2_DE`), the editor places models, and this
-//! index goes between them both ways.
+//! The classes of `CfgVehicles`, `CfgWeapons` and `CfgMagazines` in the configs of the work
+//! drive, with the model each one shows. Events and loot types name classes
+//! (`StaticObj_Wreck_BMP2_DE`, `AK74`, `ACOGOptic`), the editor places and previews models, and
+//! this index goes between them both ways.
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -79,7 +80,10 @@ impl ClassIndex {
                     if !prev_ok {
                         continue;
                     }
-                    let in_vehicles = stack.first().and_then(|s| s.as_deref()) == Some("cfgvehicles");
+                    let in_root = matches!(
+                        stack.first().and_then(|s| s.as_deref()),
+                        Some("cfgvehicles" | "cfgweapons" | "cfgmagazines")
+                    );
                     if w == "class" {
                         let k = skip_ws(i);
                         let (name, k) = word(k);
@@ -97,15 +101,15 @@ impl ClassIndex {
                         let lower = name.to_ascii_lowercase();
                         if b.get(k) == Some(&b'{') {
                             pending = Some(lower.clone());
-                            // Only the classes right inside CfgVehicles are objects.
-                            if in_vehicles && stack.len() == 1 {
+                            // Only the classes right inside CfgVehicles/CfgWeapons/CfgMagazines are objects/items.
+                            if in_root && stack.len() == 1 {
                                 let e = self.classes.entry(lower).or_insert_with(|| ClassInfo { name: name.clone(), ..Default::default() });
                                 if parent.is_some() {
                                     e.parent = parent;
                                 }
                             }
                         }
-                    } else if (w == "model" || w == "scope") && in_vehicles && stack.len() == 2 {
+                    } else if (w == "model" || w == "scope") && in_root && stack.len() == 2 {
                         let k = skip_ws(i);
                         if b.get(k) != Some(&b'=') {
                             continue;
