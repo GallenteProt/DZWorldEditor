@@ -375,8 +375,9 @@ mod tests {
 
 /// Software rendered previews for the content browser, cached on disk.
 pub struct Thumbnails {
+    dir: PathBuf,
     queue: Arc<Queue<(String, u64)>>,
-    done: Receiver<(String, Option<(usize, Vec<u8>)>)>,
+    done: Receiver<(String, u64, Option<(usize, Vec<u8>)>)>,
     cache: HashMap<String, Option<eframe::egui::TextureHandle>>,
     generation: Arc<std::sync::atomic::AtomicU64>,
     peek: ThumbPeek,
@@ -441,6 +442,19 @@ pub(crate) fn thumbnail_mesh(file: &Path, cache: &dayz_road_tool::mesh3d::Cache)
     (!out.indices.is_empty()).then_some(out)
 }
 
+/// Deletes all cached `.png` thumbnails from `dir`; returns how many files were removed.
+pub fn clear_thumbnail_dir(dir: &Path) -> usize {
+    let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
+    let mut removed = 0usize;
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) && std::fs::remove_file(&p).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 impl Thumbnails {
     pub fn new(db: ModelDb, dir: PathBuf, ctx: eframe::egui::Context) -> Self {
         let queue: Arc<Queue<(String, u64)>> = Arc::new(Queue::new());
@@ -453,7 +467,6 @@ impl Thumbnails {
             std::thread::spawn(move || loop {
                 let (model, gen) = q.pop();
                 if gen != gens.load(std::sync::atomic::Ordering::Relaxed) {
-                    let _ = tx.send((model, None));
                     continue;
                 }
                 let path = thumb_path(&dir, &model);
@@ -461,18 +474,32 @@ impl Thumbnails {
                     let file = db.file(&model);
                     let mesh = model3d::load_model_lod(&file, db.root(), 256, 1).ok().or_else(|| thumbnail_mesh(&file, &sources))?;
                     let px = model3d::render_thumbnail(&mesh, THUMB);
-                    let _ = image::save_buffer(&path, &px, THUMB, THUMB, image::ColorType::Rgba8);
+                    if gen == gens.load(std::sync::atomic::Ordering::Relaxed) {
+                        let _ = image::save_buffer(&path, &px, THUMB, THUMB, image::ColorType::Rgba8);
+                    }
                     Some(px)
                 });
-                let _ = tx.send((model, pixels.map(|p| (THUMB as usize, p))));
+                let _ = tx.send((model, gen, pixels.map(|p| (THUMB as usize, p))));
                 ctx.request_repaint();
             });
         }
         let peek = ThumbPeek { queue: queue.clone(), generation: generation.clone(), ids: Default::default(), asked: Default::default() };
-        Self { queue, done, cache: HashMap::new(), generation, peek }
+        Self { dir, queue, done, cache: HashMap::new(), generation, peek }
+    }
+    /// Clears both the on-disk PNG cache and in-memory textures so visible models re-render fresh.
+    pub fn clear_cache(&mut self) -> usize {
+        self.generation.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.cache.clear();
+        self.peek.ids.lock().unwrap().clear();
+        self.peek.asked.lock().unwrap().clear();
+        clear_thumbnail_dir(&self.dir)
     }
     pub fn poll(&mut self, ctx: &eframe::egui::Context) {
-        while let Ok((model, px)) = self.done.try_recv() {
+        let cur = self.generation.load(std::sync::atomic::Ordering::Relaxed);
+        while let Ok((model, gen, px)) = self.done.try_recv() {
+            if gen != cur {
+                continue;
+            }
             let tex = px.map(|(s, p)| ctx.load_texture(format!("thumb:{model}"), eframe::egui::ColorImage::from_rgba_unmultiplied([s, s], &p), eframe::egui::TextureOptions::LINEAR));
             if let Some(t) = &tex {
                 self.peek.ids.lock().unwrap().insert(model.clone(), t.id());

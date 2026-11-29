@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.2
+
+### New
+
+- **Thumbnail cache controls in Settings > General.**
+  - Added **Clear thumbnail cache** to delete cached object thumbnails from disk and memory so updated models on `P:` immediately render fresh previews in the Content Browser.
+  - Added **Regenerate thumbnails on startup** to automatically clear the on-disk thumbnail cache each time the editor starts.
+
+### Good to know
+
+- Projects from 0.5.1 and earlier open in 0.5.2, and projects saved in 0.5.2 open in 0.5.1, 0.5.0, and 0.4.4 as well.
+- The new **Regenerate thumbnails on startup** option is saved in your editor settings (`settings.json`) and is off by default.
+
 ## 0.5.1
 
 ### Fixed

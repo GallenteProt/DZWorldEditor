@@ -4072,6 +4072,16 @@ fn settings_general(app: &mut App, ui: &mut egui::Ui) {
             .on_hover_text(t("Features still being worked on, which may change or not work fully yet. For now: the mission editor."));
         about(ui, &t("For now: the mission editor and team work."));
     });
+    section(ui, &icons::with(icons::IMAGE, &t("Thumbnails")), true, |ui| {
+        theme::check_row(ui, &mut app.settings.regenerate_thumbnails_on_start, t("Regenerate thumbnails on startup"))
+            .on_hover_text(t("Clears saved object thumbnails each time the editor starts, so updated models on P: get fresh previews."));
+        ui.horizontal_wrapped(|ui| {
+            if ui.add(egui::Button::new(icons::with(icons::TRASH, &t("Clear thumbnail cache"))).min_size(egui::vec2(0.0, 24.0))).clicked() {
+                app.clear_thumbnail_cache();
+            }
+        });
+        about(ui, &t("Object thumbnails are cached on disk so the Content Browser opens faster. Clear the cache if you replaced models on P:."));
+    });
 }
 
 fn settings_backups(app: &mut App, ui: &mut egui::Ui) {

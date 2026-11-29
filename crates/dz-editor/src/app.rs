@@ -706,7 +706,11 @@ impl App {
             updater.startup();
         }
         let loader = ModelLoader::new(db.clone(), ctx.clone());
-        let thumbs = Thumbnails::new(db.clone(), data_dir().join("thumbnails"), ctx.clone());
+        let thumb_dir = data_dir().join("thumbnails");
+        if settings.regenerate_thumbnails_on_start {
+            models::clear_thumbnail_dir(&thumb_dir);
+        }
+        let thumbs = Thumbnails::new(db.clone(), thumb_dir, ctx.clone());
         let surfaces = models::scan_surfaces(&root);
         let camera_speed = settings.camera_speed;
         let surface_catalog = Arc::new(dz_core::surfaces::SurfaceCatalog::load(&root));
@@ -770,6 +774,13 @@ impl App {
         self.scan_roads();
         self.map_cfg_assets_key = Default::default();
         self.sync_map_config_assets();
+    }
+
+    /// Removes all cached object thumbnails from disk and memory so they regenerate fresh.
+    pub fn clear_thumbnail_cache(&mut self) {
+        let removed = self.thumbs.clear_cache();
+        self.ctx.request_repaint();
+        self.info(tf("Cleared {0} cached thumbnails", &[&removed.to_string()]));
     }
 
     /// Opens the asset browser at the model of an object.

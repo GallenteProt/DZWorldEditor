@@ -12018,5 +12018,29 @@
  "Resize terrain grid": {
   "de": "Geländeraster ändern",
   "pl": "Zmień siatkę terenu"
+ },
+ "Thumbnails": {
+  "de": "Vorschaubilder",
+  "pl": "Miniaturki"
+ },
+ "Regenerate thumbnails on startup": {
+  "de": "Vorschaubilder beim Start neu erstellen",
+  "pl": "Generuj miniaturki na nowo przy starcie"
+ },
+ "Clears saved object thumbnails each time the editor starts, so updated models on P: get fresh previews.": {
+  "de": "Löscht gespeicherte Objekt-Vorschaubilder bei jedem Start des Editors, damit geänderte Modelle auf P: neue Vorschauen erhalten.",
+  "pl": "Czyści zapisane miniaturki obiektów przy każdym uruchomieniu edytora, dzięki czemu zmienione modele na P: dostają świeży podgląd."
+ },
+ "Clear thumbnail cache": {
+  "de": "Vorschaubild-Cache leeren",
+  "pl": "Wyczyść cache miniaturek"
+ },
+ "Object thumbnails are cached on disk so the Content Browser opens faster. Clear the cache if you replaced models on P:.": {
+  "de": "Objekt-Vorschaubilder werden auf der Festplatte zwischengespeichert, damit der Content Browser schneller lädt. Leere den Cache, wenn du Modelle auf P: ersetzt hast.",
+  "pl": "Miniaturki obiektów są zapisywane na dysku, aby Content Browser ładował się szybciej. Wyczyść cache, jeśli podmieniłeś modele na P:."
+ },
+ "Cleared {0} cached thumbnails": {
+  "de": "{0} zwischengespeicherte Vorschaubilder gelöscht",
+  "pl": "Wyczyszczono {0} zapisanych miniaturek"
  }
 }
