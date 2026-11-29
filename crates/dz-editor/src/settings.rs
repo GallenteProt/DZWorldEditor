@@ -96,7 +96,8 @@ pub struct Settings {
     pub draw_distance: f32,
     /// How far from the camera mission markers and event-group previews are drawn in the 3D view, in metres.
     pub mission_draw_distance: f32,
-    /// How far from the camera shapes are drawn in the 3D view, in metres; selected shapes always show.
+    /// How far from the camera shapes, road lines and modifier markers are drawn in the 3D view, in
+    /// metres; selected ones always show.
     pub shape_draw_distance: f32,
     /// Objects hidden behind the terrain or other objects are left out of the view. Off unless
     /// turned on; saved under a name of its own, so it starts off where 0.2.3 had saved it on.

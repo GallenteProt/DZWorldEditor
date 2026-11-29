@@ -86,7 +86,8 @@ switches and direct **Edit in Map config...** links:
 (Shift+H), water, outside terrain, the land grid and texture tiles. **Road terrain markers** hides
 the circles at the terrain modifiers of roads; Shift+H hides them too, with the shapes and road lines.
 **3D view distance** under Shapes (also in the Shapes tool) sets how far from the camera the 3D view
-draws shapes. Selected shapes always show, and at the largest value every shape is drawn.
+draws shapes, road lines and the circles of terrain modifiers. Selected ones always show, and at the
+largest value everything is drawn.
 
 `View > Full screen` (F11) gives the whole screen to the view; move the pointer to an edge for the
 panels. `View > View in a separate window` moves the view to a window of its own, for example on

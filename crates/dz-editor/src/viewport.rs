@@ -3595,11 +3595,13 @@ fn draw_overlays(app: &App, ui: &egui::Ui, v: &View, resp: &egui::Response) {
             }
         }
     }
+    // Shapes, road lines and modifier markers farther than this are left out of the 3D view.
+    let reach = shape_reach(v, app.settings.shape_draw_distance);
     if app.show_lines {
         for (i, r) in world.routes.iter().enumerate() {
             let selected = app.line.selected_route == Some(i);
             let col = if selected { Color32::from_rgb(255, 170, 40) } else if dayz_road_tool::rails::is_track_family(&r.family) { Color32::from_rgb(200, 150, 255) } else { Color32::from_rgb(120, 230, 150) };
-            draw_polyline(&painter, v, world, &r.centerline, Stroke::new(if selected { 2.6_f32 } else { 1.6 }, col));
+            draw_polyline_within(&painter, v, world, &r.centerline, Stroke::new(if selected { 2.6_f32 } else { 1.6 }, col), if selected { f32::INFINITY } else { reach });
         }
     }
     if app.mode == Mode::Lines && app.line.action == LineAction::Edit {
@@ -3637,7 +3639,6 @@ fn draw_overlays(app: &App, ui: &egui::Ui, v: &View, resp: &egui::Response) {
                 painter.rect_filled(Rect::from_center_size(c, vec2(if lit { 16.0 } else { 12.0 }, if lit { 16.0 } else { 12.0 })), 1.0, if lit { Color32::WHITE } else { Color32::from_rgb(255, 200, 60) });
             }
         }
-        let reach = shape_reach(v, app.settings.shape_draw_distance);
         for (li, l) in world.shape_layers.iter().enumerate().filter(|(_, l)| l.visible) {
             for (si, s) in l.shapes.iter().enumerate() {
                 let selected = app.shape.selection.contains(&(li, si));
@@ -3830,7 +3831,7 @@ fn draw_overlays(app: &App, ui: &egui::Ui, v: &View, resp: &egui::Response) {
     let road_mods: std::collections::HashSet<u64> = if app.show_road_markers { Default::default() } else { world.routes.iter().filter_map(|r| r.modifier).collect() };
     for m in world.modifiers.iter().filter(|m| m.enabled) {
         let selected = app.selected_modifier == Some(m.id);
-        if !selected && road_mods.contains(&m.id) {
+        if !selected && (road_mods.contains(&m.id) || eye_distance(v, [m.x, m.z], [m.x, m.z]) > reach) {
             continue;
         }
         if let Some(c) = v.project([m.x, world.height.sample(m.x, m.z) + 0.5, m.z]) {
