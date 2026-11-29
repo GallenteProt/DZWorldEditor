@@ -4735,7 +4735,11 @@ fn project_window(app: &mut App, ctx: &egui::Context, open: &mut bool) {
                                 section(ui, &icons::with(icons::LIST_CHECKS, &t("Tiles over the limit")), true, |ui| {
                                     let avail_w = ui.available_width();
                                     let left_w = (avail_w * 0.42).clamp(170.0, 230.0);
-                                    let right_w = (avail_w - left_w - 8.0).max(200.0);
+                                    // What the two frames add round their contents (margins and border) and the
+                                    // gap between them. Leaving it out made the row wider than the window, which
+                                    // then grew by that much every frame.
+                                    let frames = (4.0 + 1.0) * 2.0 + (6.0 + 1.0) * 2.0 + ui.spacing().item_spacing.x;
+                                    let right_w = (avail_w - left_w - frames).floor().max(120.0);
                                     ui.horizontal_top(|ui| {
                                         // Left pane: scrollable tile list with alternating rows.
                                         egui::Frame::new()
