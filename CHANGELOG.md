@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.5.3
+
+### New
+
+- **3D view distance for shapes, road lines and terrain modifier markers.**
+  - A new **3D view distance** slider in **View** (under Shapes) and in the **Shapes** tool sets how far from the camera the 3D view draws shapes, road lines and the circles of terrain modifiers.
+  - Selected ones always show. At the largest value everything is drawn, as before.
+- **Hide road terrain markers.** **View > Road terrain markers** turns off the circles at the terrain modifiers of roads. **Shift+H** hides them too, together with shapes and road lines.
+- **Land cells per tile in File > Project settings > Tile surfaces.**
+  - Sets how much ground one satellite and mask tile covers. Bigger tiles mean fewer files and fewer terrain materials.
+  - **Auto** picks tiles about as big as those of the vanilla maps. The tooltip of each choice shows how many tiles you get and how big they are.
+- **Mission editor (experimental): new look and faster browsing.**
+  - The Mission editor tabs now use the same cards, buttons and search boxes as the rest of the editor.
+  - Loot types show a picture of their item, also for weapons, attachments and magazines (`CfgWeapons` and `CfgMagazines`).
+  - The type, event and file lists have a search box, and JSON files (such as `cfggameplay.json`) have one too, so you can find a setting in a large file.
+
+### Fixed
+
+- **Big painted maps export again.** Maps with a lot of surface painting no longer stop with "Too many terrain materials". Materials are now shared per tile, so the map stays under the game's limit of 65534 terrain materials.
+- **Imported maps with a fine land grid build again.** A map imported from Terrain Builder or a WRP with a small land cell (for example 4096 × 5 m with a 20 m land grid) used to get 65536 texture tiles and failed to build. Such maps now get bigger tiles automatically, and the import reads the tile grid of the map from its files.
+- **Tiles over the limit list in a column.** The list after **Check tiles** is now easy to read and no longer runs off the side.
+- **Project settings keeps its width.** The window no longer grows to the whole screen after **Check tiles**.
+
+### Good to know
+
+- **Imported maps with a fine land grid: run Check tiles again.** The tile grid of these maps changes, so open **File > Project settings**, press **Check tiles** and then build.
+- Projects from 0.5.2 and earlier open in 0.5.3. Projects saved in 0.5.3 open in 0.5.2 and older too. A project with a non-Auto **Land cells per tile** falls back to the old tile grid there.
+- The new **3D view distance** is saved in your editor settings (`settings.json`).
+
 ## 0.5.2
 
 ### New
