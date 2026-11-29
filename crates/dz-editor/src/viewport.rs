@@ -3434,6 +3434,25 @@ fn shapes_input(app: &mut App, ctx: &egui::Context, resp: &egui::Response, v: &V
 /// points, and a side seen only in part (passing behind the camera, or with both ends off
 /// screen) is still drawn where it shows.
 pub(crate) fn draw_polyline(painter: &egui::Painter, v: &View, world: &dz_core::world::World, points: &[[f32; 2]], stroke: Stroke) {
+    draw_polyline_within(painter, v, world, points, stroke, f32::INFINITY);
+}
+
+/// How far a shape is drawn in a view: `setting` metres in the 3D view, everything from above
+/// and at the largest setting.
+fn shape_reach(v: &View, setting: f32) -> f32 {
+    if v.ortho || setting >= crate::settings::SHAPE_DISTANCE_MAX { f32::INFINITY } else { setting }
+}
+
+/// Ground distance from the eye to the nearest point of the side `a`-`b`.
+fn eye_distance(v: &View, a: [f32; 2], b: [f32; 2]) -> f32 {
+    let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+    let len2 = dx * dx + dz * dz;
+    let t = if len2 < 1e-6 { 0.0 } else { (((v.eye[0] - a[0]) * dx + (v.eye[2] - a[1]) * dz) / len2).clamp(0.0, 1.0) };
+    (v.eye[0] - (a[0] + dx * t)).hypot(v.eye[2] - (a[1] + dz * t))
+}
+
+/// `draw_polyline` leaving out the sides farther than `max_dist` metres from the eye.
+pub(crate) fn draw_polyline_within(painter: &egui::Painter, v: &View, world: &dz_core::world::World, points: &[[f32; 2]], stroke: Stroke, max_dist: f32) {
     let ground = |x: f32, z: f32| [x, world.height.sample(x, z) + 0.3, z];
     let area = v.rect.expand(stroke.width + 2.0);
     let draw = |a: V3, b: V3| {
@@ -3446,15 +3465,12 @@ pub(crate) fn draw_polyline(painter: &egui::Painter, v: &View, world: &dz_core::
     for w in points.windows(2) {
         let (a, b) = (w[0], w[1]);
         let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+        let near = eye_distance(v, a, b);
+        if near > max_dist {
+            continue;
+        }
         // Near the eye a side is split finely so it lies on the ground; far off, coarsely.
-        let pieces = if v.ortho || len < 1e-3 {
-            1
-        } else {
-            let t = (((v.eye[0] - a[0]) * (b[0] - a[0]) + (v.eye[2] - a[1]) * (b[1] - a[1])) / (len * len)).clamp(0.0, 1.0);
-            let (cx, cz) = (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t);
-            let near = (v.eye[0] - cx).hypot(v.eye[2] - cz);
-            ((len / (near * 0.03).max(4.0)).ceil() as usize).clamp(1, 256)
-        };
+        let pieces = if v.ortho || len < 1e-3 { 1 } else { ((len / (near * 0.03).max(4.0)).ceil() as usize).clamp(1, 256) };
         let mut prev = ground(a[0], a[1]);
         for k in 1..=pieces {
             let s = k as f32 / pieces as f32;
@@ -3579,11 +3595,13 @@ fn draw_overlays(app: &App, ui: &egui::Ui, v: &View, resp: &egui::Response) {
             }
         }
     }
+    // Shapes, road lines and modifier markers farther than this are left out of the 3D view.
+    let reach = shape_reach(v, app.settings.shape_draw_distance);
     if app.show_lines {
         for (i, r) in world.routes.iter().enumerate() {
             let selected = app.line.selected_route == Some(i);
             let col = if selected { Color32::from_rgb(255, 170, 40) } else if dayz_road_tool::rails::is_track_family(&r.family) { Color32::from_rgb(200, 150, 255) } else { Color32::from_rgb(120, 230, 150) };
-            draw_polyline(&painter, v, world, &r.centerline, Stroke::new(if selected { 2.6_f32 } else { 1.6 }, col));
+            draw_polyline_within(&painter, v, world, &r.centerline, Stroke::new(if selected { 2.6_f32 } else { 1.6 }, col), if selected { f32::INFINITY } else { reach });
         }
     }
     if app.mode == Mode::Lines && app.line.action == LineAction::Edit {
@@ -3625,14 +3643,18 @@ fn draw_overlays(app: &App, ui: &egui::Ui, v: &View, resp: &egui::Response) {
             for (si, s) in l.shapes.iter().enumerate() {
                 let selected = app.shape.selection.contains(&(li, si));
                 let col = if selected { Color32::from_rgb(255, 150, 30) } else { SHAPE_COLORS[li % SHAPE_COLORS.len()] };
+                let max_dist = if selected { f32::INFINITY } else { reach };
                 if s.kind == ShapeKind::Point {
+                    if eye_distance(v, s.points[0], s.points[0]) > max_dist {
+                        continue;
+                    }
                     if let Some(c) = shape_screen(world, v, s.points[0]).filter(|c| v.rect.contains(*c)) {
                         painter.circle_filled(c, if selected { 5.5 } else { 3.5 }, col);
                     }
                 } else {
-                    draw_polyline(&painter, v, world, &s.points, Stroke::new(if selected { 2.6_f32 } else { 1.4 }, col));
+                    draw_polyline_within(&painter, v, world, &s.points, Stroke::new(if selected { 2.6_f32 } else { 1.4 }, col), max_dist);
                     if s.kind == ShapeKind::Polygon && s.points.len() > 2 {
-                        draw_polyline(&painter, v, world, &[*s.points.last().unwrap(), s.points[0]], Stroke::new(if selected { 2.6_f32 } else { 1.4 }, col));
+                        draw_polyline_within(&painter, v, world, &[*s.points.last().unwrap(), s.points[0]], Stroke::new(if selected { 2.6_f32 } else { 1.4 }, col), max_dist);
                     }
                 }
                 if selected && app.mode == Mode::Shapes && app.shape.selection.len() == 1 && app.shape.tool == ShapeTool::Edit {
@@ -3805,10 +3827,15 @@ fn draw_overlays(app: &App, ui: &egui::Ui, v: &View, resp: &egui::Response) {
             }
         }
     }
+    // The modifiers of roads, when their markers are hidden (a selected one still shows).
+    let road_mods: std::collections::HashSet<u64> = if app.show_road_markers { Default::default() } else { world.routes.iter().filter_map(|r| r.modifier).collect() };
     for m in world.modifiers.iter().filter(|m| m.enabled) {
+        let selected = app.selected_modifier == Some(m.id);
+        if !selected && (road_mods.contains(&m.id) || eye_distance(v, [m.x, m.z], [m.x, m.z]) > reach) {
+            continue;
+        }
         if let Some(c) = v.project([m.x, world.height.sample(m.x, m.z) + 0.5, m.z]) {
             if v.rect.contains(c) {
-                let selected = app.selected_modifier == Some(m.id);
                 painter.circle_stroke(c, if selected { 7.0 } else { 4.0 }, Stroke::new(1.5_f32, if selected { Color32::from_rgb(255, 170, 40) } else { Color32::from_rgb(120, 220, 255) }));
             }
         }
@@ -4984,10 +5011,11 @@ fn shortcuts(app: &mut App, ctx: &egui::Context) {
     if k(Action::ToggleGrass) { app.show_grass = !app.show_grass; }
     if k(Action::ToggleObjects) { app.show_objects = !app.show_objects; }
     if k(Action::ToggleShapes) {
-        // Shapes and road lines go together: hidden while either shows, shown when both are off.
-        let show = !(app.show_shapes || app.show_lines);
+        // Shapes, road lines and road markers go together: hidden while any shows, shown when all are off.
+        let show = !(app.show_shapes || app.show_lines || app.show_road_markers);
         app.show_shapes = show;
         app.show_lines = show;
+        app.show_road_markers = show;
     }
     // Only checked in the Select tool, so Esc reaches the other tools (it cancels a line).
     if app.mode == Mode::Select && k(Action::Deselect) {
@@ -6275,6 +6303,7 @@ pub fn run_script(app: &mut App, ctx: &egui::Context) {
         "backupnow" => app.start_backup(true),
         "showset" if arg.starts_with("shapes") => app.show_shapes = nums.first().is_some_and(|v| *v > 0.0),
         "showset" if arg.starts_with("lines") => app.show_lines = nums.first().is_some_and(|v| *v > 0.0),
+        "showset" if arg.starts_with("roadmarkers") => app.show_road_markers = nums.first().is_some_and(|v| *v > 0.0),
         "riverjoin" => {
             if let Some(dz_core::library::GeneratorKind::River(x)) = app.doc.as_mut().and_then(|d| d.world.generators.last_mut()).map(|g| &mut g.kind) { x.join_offset = nums[0]; }
         }

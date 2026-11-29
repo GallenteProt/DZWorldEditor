@@ -149,7 +149,12 @@ pub fn visibility_toggles(app: &mut App, ui: &mut egui::Ui) {
         app.settings.save();
     }
     ui.checkbox(&mut app.show_lines, t("Roads and lines")).on_hover_text(keys.tip(Action::ToggleShapes));
+    ui.checkbox(&mut app.show_road_markers, t("Road terrain markers"))
+        .on_hover_text(format!("{}\n{}", t("Circles at the terrain modifiers that level the ground under roads."), keys.tip(Action::ToggleShapes)));
     ui.checkbox(&mut app.show_shapes, t("Shapes")).on_hover_text(keys.tip(Action::ToggleShapes));
+    if app.show_shapes || app.show_lines || app.show_road_markers {
+        shape_distance_row(app, ui);
+    }
     ui.checkbox(&mut app.show_keypoints, t("Key points"));
     if ui.checkbox(&mut app.settings.minimap, t("Minimap")).changed() { app.settings.save(); }
     if ui.checkbox(&mut app.settings.show_fps, t("Frames per second")).changed() { app.settings.save(); }
@@ -1575,6 +1580,19 @@ fn saved_views_menu(app: &mut App, ui: &mut egui::Ui) {
     }));
 }
 
+/// How far from the camera the 3D view draws shapes, road lines and modifier markers; saved
+/// with the settings at once.
+fn shape_distance_row(app: &mut App, ui: &mut egui::Ui) {
+    let before = app.settings.shape_draw_distance;
+    row(ui, &t("3D view distance"), |ui| {
+        ui.add(theme::ValueField::new(&mut app.settings.shape_draw_distance, 100.0..=crate::settings::SHAPE_DISTANCE_MAX).logarithmic(true).suffix(" m"))
+            .on_hover_text(t("How far from the camera shapes, road lines and terrain modifier markers are drawn in the 3D view. Selected ones always show; at the largest value everything is drawn."));
+    });
+    if app.settings.shape_draw_distance != before {
+        app.settings.save();
+    }
+}
+
 fn shapes_mode(app: &mut App, ui: &mut egui::Ui) {
     section(ui, &icons::with(icons::PATH, &t("Draw")), true, |ui| {
         ui.horizontal_wrapped(|ui| {
@@ -1612,6 +1630,8 @@ fn shapes_mode(app: &mut App, ui: &mut egui::Ui) {
             ui.add_space(2.0);
             angle_snap_ui(app, ui);
         }
+        ui.add_space(4.0);
+        shape_distance_row(app, ui);
     });
     section(ui, &icons::with(icons::POLYGON, &t("Selected shape")), true, |ui| shape_details(app, ui));
     section(ui, &icons::with(icons::WAVES, &t("Water courses from the terrain")), false, |ui| {
@@ -4729,7 +4749,11 @@ fn project_window(app: &mut App, ctx: &egui::Context, open: &mut bool) {
                                 section(ui, &icons::with(icons::LIST_CHECKS, &t("Tiles over the limit")), true, |ui| {
                                     let avail_w = ui.available_width();
                                     let left_w = (avail_w * 0.42).clamp(170.0, 230.0);
-                                    let right_w = (avail_w - left_w - 8.0).max(200.0);
+                                    // What the two frames add round their contents (margins and border) and the
+                                    // gap between them. Leaving it out made the row wider than the window, which
+                                    // then grew by that much every frame.
+                                    let frames = (4.0 + 1.0) * 2.0 + (6.0 + 1.0) * 2.0 + ui.spacing().item_spacing.x;
+                                    let right_w = (avail_w - left_w - frames).floor().max(120.0);
                                     ui.horizontal_top(|ui| {
                                         // Left pane: scrollable tile list with alternating rows.
                                         egui::Frame::new()
@@ -4739,6 +4763,8 @@ fn project_window(app: &mut App, ctx: &egui::Context, open: &mut bool) {
                                             .inner_margin(egui::Margin::same(4))
                                             .show(ui, |ui| {
                                                 ui.set_width(left_w);
+                                                // The frame takes the row layout of `horizontal_top`: put the list back in a column.
+                                                ui.vertical(|ui| {
                                                 egui::ScrollArea::vertical().id_salt("tile_issues_list").max_height(190.0).auto_shrink([false, false]).show(ui, |ui| {
                                                     ui.spacing_mut().item_spacing.y = 1.0;
                                                     for (idx, issue) in tile_limit.issues.iter().enumerate() {
@@ -4768,6 +4794,7 @@ fn project_window(app: &mut App, ctx: &egui::Context, open: &mut bool) {
                                                         });
                                                     }
                                                 });
+                                                });
                                             });
                                         // Right pane: surfaces on the selected tile.
                                         egui::Frame::new()
@@ -4777,6 +4804,7 @@ fn project_window(app: &mut App, ctx: &egui::Context, open: &mut bool) {
                                             .inner_margin(egui::Margin::same(6))
                                             .show(ui, |ui| {
                                                 ui.set_width(right_w);
+                                                ui.vertical(|ui| {
                                                 let chosen_issue = tile_limit.selected
                                                     .and_then(|(sc, sr)| tile_limit.issues.iter().find(|i| i.col == sc && i.row == sr))
                                                     .or_else(|| tile_limit.issues.first())
@@ -4825,6 +4853,7 @@ fn project_window(app: &mut App, ctx: &egui::Context, open: &mut bool) {
                                                         }
                                                     });
                                                 }
+                                                });
                                             });
                                     });
                                 });
