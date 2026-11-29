@@ -331,7 +331,7 @@ fn whole_tile_materials(sets: &[usize], limit: usize) -> Option<Vec<bool>> {
 /// The error when the map has more texture tiles than a WRP can name materials: every tile needs
 /// at least one material of its own, as the material names the tile's textures.
 fn too_many_tiles(tiles: usize, limit: usize) -> anyhow::Error {
-    anyhow::anyhow!("The map has {tiles} texture tiles, but a WRP can hold at most {limit} terrain materials and each tile needs one. The land grid of the map is too fine for its size.")
+    anyhow::anyhow!("The map has {tiles} texture tiles, but a WRP can hold at most {limit} terrain materials and each tile needs one. Choose more land cells per tile in File > Project settings > Tile surfaces.")
 }
 
 /// File name of a tile material holding the slots in `bits`.
@@ -486,7 +486,7 @@ fn export_tile(w: &World, layout: &TileLayout, dir: &Path, col: u32, row: u32) -
     atomic_write(&dir.join(format!("M_{tile}_lca.paa")), &paa_write::encode(&mask, px, px, Format::Dxt5))?;
 
     // One material per set of surfaces actually present in a land cell.
-    let cells_per = w.meta.cells_per_tile;
+    let cells_per = w.meta.tile_cells();
     let land = w.meta.land_size();
     let cell = w.meta.land_cell();
     let mpp = layout.tile_m / layout.px as f32;
@@ -866,7 +866,7 @@ pub fn run(w: &World, db: &ModelDb, opts: &ExportOptions, job: &Job) -> Result<E
 fn run_within(w: &World, db: &ModelDb, opts: &ExportOptions, job: &Job, max_materials: usize) -> Result<ExportReport> {
     let id = w.meta.map_id.clone();
     ensure!(!id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'), "The map id may only contain letters, digits and underscores");
-    ensure!(w.meta.terrain_size % w.meta.cells_per_tile == 0 && w.meta.land_size() % w.meta.cells_per_tile == 0, "Terrain size must be divisible by the land grid");
+    ensure!(w.meta.cells_per_tile > 0 && w.meta.terrain_size % w.meta.cells_per_tile == 0 && w.meta.land_size() % w.meta.tile_cells() == 0, "Terrain size must be divisible by the land grid");
     let tile_count = (w.meta.tiles() as usize).pow(2);
     ensure!(!(opts.layers || opts.world) || tile_count <= max_materials, too_many_tiles(tile_count, max_materials));
     let limit = MAX_SLOTS.min(w.meta.max_tile_surfaces.max(1) as usize);

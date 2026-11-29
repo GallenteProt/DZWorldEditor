@@ -104,7 +104,7 @@ pub fn check(w: &World, db: &ModelDb, work_drive: Option<&Path>, job: &Job) -> V
     if meta.map_id.is_empty() || !meta.map_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
         out.push(Issue { name: meta.map_id.clone(), ..Issue::new(IssueKind::BadMapId) });
     }
-    if meta.cells_per_tile == 0 || meta.terrain_size % meta.cells_per_tile != 0 || meta.land_size() % meta.cells_per_tile != 0 {
+    if meta.cells_per_tile == 0 || meta.terrain_size % meta.cells_per_tile != 0 || meta.land_size() % meta.tile_cells() != 0 {
         out.push(Issue::new(IssueKind::BadTerrainSize));
     }
     if w.satellite.is_none() {

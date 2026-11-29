@@ -151,6 +151,9 @@ Generators for forests, water, fields, settlements, fences and more, and the Con
   shapes, server mission).
 * **Project settings**: name, size, tile surface limit (**Surfaces per tile**, with **Check tiles**,
   excess-pixel highlighting and configurable **Fix options**) and the other settings of the map.
+  **Land cells per tile** sets how much ground one satellite and mask tile covers. **Auto** picks
+  tiles about as big as those of the vanilla maps; a map imported with a fine land grid gets
+  bigger tiles, as a WRP can name at most 65534 terrain materials.
 * **Map config**: the `CfgWorlds` entry written to `config.cpp`: the name the game shows, the world
   the map is built on, the sea and waves, atmosphere and sky, ambient sound map, navmesh settings,
   terrain blending and clutter, the map centre, latitude and longitude, the grid of the in-game map,

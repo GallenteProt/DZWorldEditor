@@ -4633,6 +4633,19 @@ fn project_window(app: &mut App, ctx: &egui::Context, open: &mut bool) {
                                         (2048, "2048".to_string(), String::new()),
                                     ]);
                                 });
+                                row(ui, &t("Land cells per tile"), |ui| {
+                                    // Automatic first, then the sizes near it that divide the land grid.
+                                    let auto = m.auto_tile_cells();
+                                    let tip = |n: u32| tf("{0} × {0} tiles, {1} m each", &[&(m.land_size() / n).to_string(), &format!("{:.0}", m.land_cell() * n as f32)]);
+                                    let mut choices = vec![(0u32, tf("Auto ({0})", &[&auto.to_string()]), tip(auto))];
+                                    for n in m.tile_cell_choices().into_iter().filter(|&n| n * 4 >= auto && n <= auto * 4) {
+                                        choices.push((n, n.to_string(), tip(n)));
+                                    }
+                                    if m.tile_cells != 0 && !choices.iter().any(|c| c.0 == m.tile_cells) {
+                                        m.tile_cells = 0;
+                                    }
+                                    theme::segmented(ui, &mut m.tile_cells, &choices);
+                                });
                                 row(ui, &t("Surfaces per tile"), |ui| {
                                     theme::segmented(ui, &mut m.max_tile_surfaces, &[
                                         (1u8, "1".to_string(), String::new()),
@@ -4644,6 +4657,7 @@ fn project_window(app: &mut App, ctx: &egui::Context, open: &mut bool) {
                                     ]);
                                 });
                                 ui.add_space(2.0);
+                                about(ui, &t("Land cells per tile sets how much ground one satellite and mask tile covers. Bigger tiles mean fewer files and fewer terrain materials."));
                                 about(ui, &t("Changing this does not modify the mask; run Check tiles afterwards."));
                                 about(ui, &t("When a tile really uses 6, the whole map is exported like Terrain Builder's 6-material mode (TerrainX), without satellite normal maps."));
                                 ui.add_space(4.0);
@@ -4951,7 +4965,7 @@ fn project_window(app: &mut App, ctx: &egui::Context, open: &mut bool) {
     });
     ctx.data_mut(|d| d.insert_temp(page_id, page));
 
-    let limit_changed = doc.world.meta.max_tile_surfaces != before.max_tile_surfaces || doc.world.meta.tile_px != before.tile_px;
+    let limit_changed = doc.world.meta.max_tile_surfaces != before.max_tile_surfaces || doc.world.meta.tile_px != before.tile_px || doc.world.meta.tile_cells != before.tile_cells;
     if doc.world.meta != before {
         doc.history.revision += 1;
     }

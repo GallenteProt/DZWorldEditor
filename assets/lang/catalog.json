@@ -12042,5 +12042,21 @@
  "Cleared {0} cached thumbnails": {
   "de": "{0} zwischengespeicherte Vorschaubilder gelöscht",
   "pl": "Wyczyszczono {0} zapisanych miniaturek"
+ },
+ "Land cells per tile": {
+  "de": "Landrasterzellen pro Kachel",
+  "pl": "Komórki siatki terenu na kafel"
+ },
+ "{0} × {0} tiles, {1} m each": {
+  "de": "{0} × {0} Kacheln, je {1} m",
+  "pl": "{0} × {0} kafli, każdy {1} m"
+ },
+ "Auto ({0})": {
+  "de": "Auto ({0})",
+  "pl": "Auto ({0})"
+ },
+ "Land cells per tile sets how much ground one satellite and mask tile covers. Bigger tiles mean fewer files and fewer terrain materials.": {
+  "de": "Landrasterzellen pro Kachel legen fest, wie viel Gelände eine Satelliten- und Maskenkachel abdeckt. Größere Kacheln bedeuten weniger Dateien und weniger Geländematerialien.",
+  "pl": "Komórki siatki terenu na kafel ustalają, ile terenu obejmuje jeden kafel satelity i maski. Większe kafle to mniej plików i mniej materiałów terenu."
  }
 }
