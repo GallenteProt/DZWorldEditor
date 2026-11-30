@@ -111,6 +111,19 @@ its species and a random turn, as the forest generator plants them. Choosing a f
 **Density** and **Spacing** from the preset's trees per hectare; you can change them after. A
 stroke is one step to undo, and `Ctrl` with the brush removes trees as it removes other objects.
 Trees of the preset that are not on your `P:\` drive are left out, and the panel says how many.
+The brush has some of the forest generator's options too:
+
+* **Max slope** (with the brush settings, for any objects the brush paints): no objects where the
+  ground is steeper. **any** places on every slope.
+* **Scale** (in **Rotation and size**): every tree gets a size between the two. Left at 1 to 1,
+  each species keeps the sizes its preset gives it.
+* **Forest edge**: when you let the button go, the outline of the zone you painted gets an edge.
+  **Jagged edge m** makes the line of the forest wander in from the round outline of the brush,
+  **Edge width m** is the band along it, **Edge density** how many trees the band keeps, and
+  **Edge preset** the forest preset its trees come from (bushes or young trees, say; left empty, the
+  band keeps the forest's own trees). Behind the band the forest grows to its full density over
+  **Blend inward m**. Where a stroke meets trees already standing there is no edge, so you can paint
+  a forest in several strokes, or fill gaps in one, without edges inside it.
 
 ## DayZ Editor and Object Spawner
 

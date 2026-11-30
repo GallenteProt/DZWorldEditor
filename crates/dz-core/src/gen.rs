@@ -1022,6 +1022,86 @@ pub fn find_forest_preset(name: &str, user: &[forest_core::user_presets::UserPre
     user.iter().find(|p| p.name == name).cloned().or_else(|| forest_core::species::zone_presets().iter().find(|p| p.name == name).map(UserPreset::from_builtin))
 }
 
+/// What the Place brush does with a forest beyond what its preset says: the options of the
+/// forest generator that make sense for a brush. The edge is shaped when a stroke ends, against
+/// the outline of the zone the stroke painted.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ForestBrushStyle {
+    /// Every tree gets a size between the two; 1 to 1 keeps the spread of each species.
+    pub scale_min: f32,
+    pub scale_max: f32,
+    /// An edge along the outline of the painted zone.
+    pub edge: bool,
+    /// Width of the edge band in metres.
+    pub edge_width_m: f32,
+    /// Trees of the edge band, as a share of those inside the forest (0 to 1).
+    pub edge_density: f32,
+    /// Forest preset of the edge band; empty keeps the forest's own trees.
+    pub edge_preset: String,
+    /// How far the line of the forest wanders in from the outline, in metres; 0 keeps it even.
+    pub jagged_m: f32,
+    /// Depth behind the edge band over which the forest grows from none to full, in metres.
+    pub blend_inside_m: f32,
+}
+
+impl Default for ForestBrushStyle {
+    fn default() -> Self {
+        Self { scale_min: 1.0, scale_max: 1.0, edge: false, edge_width_m: 8.0, edge_density: 0.6, edge_preset: String::new(), jagged_m: 6.0, blend_inside_m: 6.0 }
+    }
+}
+
+/// What becomes of a tree planted by the brush once the edge of its stroke is shaped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EdgeFate {
+    /// Inside the forest: it stays as it is.
+    Inside,
+    /// In the edge band: it stays, from the edge preset when there is one.
+    Edge,
+    /// Outside the wandering line of the forest, or thinned out: it goes.
+    Gone,
+}
+
+impl ForestBrushStyle {
+    /// The size of a tree whose species gave it `species`: a size in the range of the style
+    /// unless that is 1 to 1, as the forest generator does.
+    pub fn scale(&self, species: f32, seed: u32) -> f32 {
+        if (self.scale_min - 1.0).abs() < 1e-6 && (self.scale_max - 1.0).abs() < 1e-6 {
+            return species;
+        }
+        let k = (seed.wrapping_mul(0x2545_F491).rotate_left(7) >> 22) as f32 / 1023.0;
+        self.scale_min + (self.scale_max - self.scale_min) * k
+    }
+
+    /// What becomes of a tree at `p`, `depth` metres inside the outline of the painted zone.
+    /// `chance` is a number of the tree from 0 to 1; `noise` makes the line wander.
+    pub fn edge_fate(&self, p: [f32; 2], depth: f32, chance: f32, noise: &crate::noise::Perlin) -> EdgeFate {
+        if !self.edge {
+            return EdgeFate::Inside;
+        }
+        // A wandering line instead of the round outline of the brush, always inside it.
+        let wave = (self.edge_width_m * 3.0).max(20.0);
+        let shift = self.jagged_m.max(0.0) * (noise.fbm(p[0] / wave, p[1] / wave, 3, 0.5, 2.0) * 0.5 + 0.5).clamp(0.0, 1.0);
+        let d = depth - shift;
+        if d < 0.0 {
+            return EdgeFate::Gone;
+        }
+        if d < self.edge_width_m {
+            return if chance < self.edge_density { EdgeFate::Edge } else { EdgeFate::Gone };
+        }
+        let inner = d - self.edge_width_m;
+        if self.blend_inside_m > 0.0 && inner < self.blend_inside_m && chance > inner / self.blend_inside_m {
+            return EdgeFate::Gone;
+        }
+        EdgeFate::Inside
+    }
+}
+
+/// How deep `p` lies inside the zone of a stroke, the circles of `radius` round `centres`: how
+/// far it is from the outline of the nearest circle it is in. Negative outside them all.
+pub fn zone_depth(centres: &[[f32; 2]], radius: f32, p: [f32; 2]) -> f32 {
+    centres.iter().map(|c| radius - (c[0] - p[0]).hypot(c[1] - p[1])).fold(f32::MIN, f32::max)
+}
+
 /// The trees of a forest preset, to plant one at a time with the Place brush. Each tree is
 /// chosen by the weights of the preset and gets a size in the range of its species, as the
 /// forest generator gives it.
@@ -1054,6 +1134,12 @@ impl ForestBrush {
 
     pub fn is_empty(&self) -> bool {
         self.plants.is_empty()
+    }
+
+    /// A tree chosen by weight, and its size, from `seed`; `style` may set the size instead.
+    pub fn pick_styled(&self, seed: u32, style: &ForestBrushStyle) -> Option<(&str, f32)> {
+        let (model, scale) = self.pick(seed)?;
+        Some((model, style.scale(scale, seed)))
     }
 
     /// A tree chosen by weight, and its size, from `seed`.
@@ -3365,6 +3451,34 @@ mod tests {
         // Three birches to one spruce.
         assert!((2700..3300).contains(&birches), "{birches}");
         assert!(ForestBrush::new(&UserPreset { weights: Vec::new(), ..preset }, &assets).pick(1).is_none());
+    }
+
+    #[test]
+    fn forest_brush_edge_thins_and_ends_inside_the_zone() {
+        let style = ForestBrushStyle { edge: true, edge_width_m: 10.0, edge_density: 0.5, jagged_m: 0.0, blend_inside_m: 10.0, ..Default::default() };
+        let noise = crate::noise::Perlin::new(1);
+        let fate = |depth: f32, chance: f32| style.edge_fate([0.0, 0.0], depth, chance, &noise);
+        assert_eq!(fate(-1.0, 0.0), EdgeFate::Gone);
+        assert_eq!(fate(5.0, 0.2), EdgeFate::Edge);
+        assert_eq!(fate(5.0, 0.8), EdgeFate::Gone);
+        // Halfway into the blend, half the trees stay.
+        assert_eq!(fate(15.0, 0.4), EdgeFate::Inside);
+        assert_eq!(fate(15.0, 0.6), EdgeFate::Gone);
+        assert_eq!(fate(25.0, 0.99), EdgeFate::Inside);
+        assert_eq!(ForestBrushStyle::default().edge_fate([0.0, 0.0], -5.0, 0.0, &noise), EdgeFate::Inside);
+        // A wandering line only ever moves the forest in from the outline.
+        let jagged = ForestBrushStyle { jagged_m: 6.0, blend_inside_m: 0.0, edge_density: 1.0, ..style.clone() };
+        for i in 0..200 {
+            let p = [i as f32 * 3.7, i as f32 * 1.3];
+            assert_eq!(jagged.edge_fate(p, -0.01, 0.0, &noise), EdgeFate::Gone);
+            assert_eq!(jagged.edge_fate(p, 16.01, 0.0, &noise), EdgeFate::Inside);
+        }
+        assert!((zone_depth(&[[0.0, 0.0], [10.0, 0.0]], 20.0, [10.0, 0.0]) - 20.0).abs() < 1e-5);
+        assert!(zone_depth(&[[0.0, 0.0]], 20.0, [30.0, 0.0]) < 0.0);
+        // Sizes: 1 to 1 keeps the species' size, a range sets it.
+        assert_eq!(style.scale(1.07, 9), 1.07);
+        let big = ForestBrushStyle { scale_min: 1.5, scale_max: 2.0, ..Default::default() };
+        assert!((0..500u32).all(|s| (1.5..=2.0).contains(&big.scale(1.0, s.wrapping_mul(2654435761)))));
     }
 
     #[test]

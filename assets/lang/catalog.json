@@ -12138,5 +12138,25 @@
  "The brush of the Place tool plants the trees of this preset where you paint.": {
   "de": "Der Pinsel des Platzieren-Werkzeugs pflanzt die Bäume dieser Vorlage dort, wo Sie malen.",
   "pl": "Pędzel narzędzia Place sadzi drzewa tego presetu tam, gdzie malujesz."
+ },
+ "How many trees the edge band keeps, of those the forest has inside.": {
+  "de": "Wie viele Bäume der Randstreifen behält, gemessen an denen im Wald.",
+  "pl": "Ile drzew zostaje w pasie brzegowym w stosunku do wnętrza lasu."
+ },
+ "Shaped along the outline of what you paint when you let the button go. Where a stroke meets trees already standing there is no edge: the forest goes on into them.": {
+  "de": "Wird entlang des Umrisses des Gemalten geformt, wenn Sie die Taste loslassen. Wo ein Strich auf schon stehende Bäume trifft, gibt es keinen Rand: Der Wald geht in sie über.",
+  "pl": "Kształtowana wzdłuż obrysu tego, co malujesz, po puszczeniu przycisku. Tam, gdzie pociągnięcie styka się z już stojącymi drzewami, granicy nie ma: las przechodzi w nie."
+ },
+ "The brush leaves out ground steeper than this, as the forest generator does. 90 places on any slope.": {
+  "de": "Der Pinsel lässt steileren Boden aus, wie der Waldgenerator. 90 platziert auf jeder Neigung.",
+  "pl": "Pędzel pomija teren bardziej stromy niż to, tak jak generator lasu. 90 stawia na każdym nachyleniu."
+ },
+ "The forest's own trees": {
+  "de": "Die eigenen Bäume des Waldes",
+  "pl": "Drzewa samego lasu"
+ },
+ "any": {
+  "de": "beliebig",
+  "pl": "dowolne"
  }
 }

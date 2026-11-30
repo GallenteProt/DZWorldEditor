@@ -10,7 +10,7 @@ use crate::models::{LOD_BILLBOARD, LOD_FAR, LOD_NEAR};
 use crate::render::{self, BrushView, Frame, ObjectDraw, Shading};
 use crate::theme;
 use dz_core::edit::{Brush, Change, MaskStroke, SculptStroke, SculptTool};
-use dz_core::gen;
+use dz_core::gen::{self, EdgeFate};
 use dz_core::model_info::ModelInfo;
 use dz_core::objects::{grid_key, rotation, Obj, ObjectStore, GRID_CELL};
 use dz_core::terrain::Heightmap;
@@ -1415,6 +1415,10 @@ fn brush_objects(app: &mut App, x: f32, z: f32, erase: bool) {
             break;
         }
         let Some(doc) = &app.doc else { return };
+        // Ground too steep is left out, as the forest generator leaves it.
+        if app.place.brush_max_slope < 90.0 && doc.world.height.slope(px, pz) > app.place.brush_max_slope {
+            continue;
+        }
         let mut crowded = solid.iter().any(|(o, info)| dz_core::check::contains(o, info, [px, pz], 0.3));
         doc.world.objects.for_each_in(px - spacing, pz - spacing, px + spacing, pz + spacing, |_, o| {
             crowded |= (o.x - px).powi(2) + (o.z - pz).powi(2) < spacing * spacing;
@@ -1462,6 +1466,9 @@ fn brush_objects(app: &mut App, x: f32, z: f32, erase: bool) {
 }
 
 fn finish_place_stroke(app: &mut App) {
+    if app.place.forest.is_some() && app.place.forest_style.edge && !app.place_stroke.is_empty() {
+        shape_forest_edge(app);
+    }
     // The next stroke paints a zone of its own.
     app.place_zone.clear();
     app.place_carry = 0.0;
@@ -1473,6 +1480,59 @@ fn finish_place_stroke(app: &mut App) {
         doc.history.push(t("Place object"), Change::Objects(change));
         doc.dirty.objects = true;
     }
+}
+
+/// Gives the forest a stroke planted an edge along the outline of the zone it painted: the line
+/// of the forest wanders in from the outline, the edge band is thinned and takes the trees of the
+/// edge preset, and the forest grows to its full density behind it. Where the stroke meets trees
+/// already standing there is no edge: the forest goes on into them.
+fn shape_forest_edge(app: &mut App) {
+    let style = app.place.forest_style.clone();
+    let edge = (!style.edge_preset.is_empty()).then(|| forest_brush_named(app, &style.edge_preset)).flatten().filter(|b| !b.is_empty());
+    let (centres, radius) = (app.place_zone.clone(), app.place.brush_radius);
+    let noise = dz_core::noise::Perlin::new(u64::from(app.place_counter));
+    let ours: std::collections::HashSet<u32> = app.place_stroke.iter().map(|e| e.0).collect();
+    let reach = style.edge_width_m + style.jagged_m.max(0.0) + style.blend_inside_m.max(0.0);
+    let mut stroke = std::mem::take(&mut app.place_stroke);
+    let Some(doc) = app.doc.as_mut() else { return };
+    let world = &mut doc.world;
+    stroke.retain_mut(|(id, before, after)| {
+        let (None, Some(o)) = (&before, after.as_mut()) else { return true };
+        let p = [o.x, o.z];
+        let depth = gen::zone_depth(&centres, radius, p);
+        let chance = (id.wrapping_mul(2654435761) >> 8) as f32 / (u32::MAX >> 8) as f32;
+        let fate = style.edge_fate(p, depth, chance, &noise);
+        if fate == EdgeFate::Inside {
+            return true;
+        }
+        // Trees standing next to it: the forest goes on, there is no edge here.
+        let mut joined = false;
+        world.objects.for_each_in(p[0] - reach, p[1] - reach, p[0] + reach, p[1] + reach, |other, q| {
+            joined |= !ours.contains(&other) && (q.x - p[0]).hypot(q.z - p[1]) <= reach && is_plant(world.objects.model_path(q));
+        });
+        if joined {
+            return true;
+        }
+        match (fate, &edge) {
+            (EdgeFate::Gone, _) => {
+                world.objects.remove(*id);
+                false
+            }
+            (_, Some(b)) => {
+                if let Some((model, scale)) = b.pick_styled(id.wrapping_mul(0x9E37_79B9), &style) {
+                    let info = app.db.get(model);
+                    let mut n = posed_object(&world.height, &info, o.x, o.z, None, o.yaw, scale, false);
+                    n.model = world.objects.intern(model);
+                    n.flags = o.flags;
+                    world.objects.update(*id, n);
+                    *o = n;
+                }
+                true
+            }
+            _ => true,
+        }
+    });
+    app.place_stroke = stroke;
 }
 
 /// Adds an object with the placement options in force. When `surface_y` is given, places the
@@ -4548,7 +4608,7 @@ pub(crate) fn next_place(app: &mut App, seed: u32) -> Option<NextPlace> {
     let pose_seed = seed.wrapping_mul(0x85EB_CA6B).rotate_left(13);
     if app.place.forest.is_some() {
         let brush = forest_brush(app)?;
-        let (model, scale) = brush.pick(seed)?;
+        let (model, scale) = brush.pick_styled(seed, &app.place.forest_style)?;
         // Trees always turn at random, as the forest generator plants them.
         let yaw = (pose_seed >> 7) as f32 / (u32::MAX >> 7) as f32 * 360.0;
         return Some(NextPlace { model: model.to_string(), yaw, scale, align: false });
@@ -4566,17 +4626,22 @@ pub(crate) fn next_place(app: &mut App, seed: u32) -> Option<NextPlace> {
 /// The trees of the forest preset the Place tool plants; built again when the preset or the
 /// models found on the work drive change.
 pub(crate) fn forest_brush(app: &mut App) -> Option<std::sync::Arc<gen::ForestBrush>> {
-    let name = app.place.forest.as_deref()?;
+    let name = app.place.forest.clone()?;
+    forest_brush_named(app, &name)
+}
+
+/// The trees of a forest preset for the Place brush, kept while the preset stays the same.
+pub(crate) fn forest_brush_named(app: &mut App, name: &str) -> Option<std::sync::Arc<gen::ForestBrush>> {
     let key = std::sync::Arc::as_ptr(&app.assets) as usize;
     let own = app.library.forest_presets.iter().find(|p| p.name == name);
-    if let Some((p, k, b)) = &app.forest_brush {
-        if p.name == name && *k == key && own.is_none_or(|o| o == p) {
-            return Some(b.clone());
-        }
+    if let Some((_, _, b)) = app.forest_brushes.iter().find(|(p, k, _)| p.name == name && *k == key && own.is_none_or(|o| o == p)) {
+        return Some(b.clone());
     }
     let preset = crate::library_ui::forest_preset(app, name)?;
     let brush = std::sync::Arc::new(gen::ForestBrush::new(&preset, &app.assets));
-    app.forest_brush = Some((preset, key, brush.clone()));
+    app.forest_brushes.retain(|(p, _, _)| p.name != name);
+    app.forest_brushes.truncate(3);
+    app.forest_brushes.insert(0, (preset, key, brush.clone()));
     Some(brush)
 }
 
@@ -6287,6 +6352,17 @@ pub fn run_script(app: &mut App, ctx: &egui::Context) {
         // `forest <preset>`: the Place brush plants that forest; `forest` alone stops it.
         "forest" => if arg.is_empty() { app.place.forest = None } else { crate::library_ui::use_forest(app, &arg) },
         "objsnap" => app.settings.object_snap = arg != "0",
+        // `forestedge width density jagged blend`: the brush gives its forest an edge; `forestedge 0` none.
+        "forestedge" => {
+            let st = &mut app.place.forest_style;
+            st.edge = nums.len() >= 4;
+            if st.edge {
+                (st.edge_width_m, st.edge_density, st.jagged_m, st.blend_inside_m) = (nums[0], nums[1], nums[2], nums[3]);
+            }
+        }
+        "edgepreset" => app.place.forest_style.edge_preset = arg,
+        "maxslope" if !nums.is_empty() => app.place.brush_max_slope = nums[0],
+        "forestscale" if nums.len() >= 2 => (app.place.forest_style.scale_min, app.place.forest_style.scale_max) = (nums[0], nums[1]),
         // `placeyaw 30`: objects are placed turned 30 degrees, as after a turn by hand.
         "placeyaw" if !nums.is_empty() => (app.place.turned, app.place.yaw) = (true, nums[0]),
         "bodydrag" => app.settings.drag_by_body = arg != "0",

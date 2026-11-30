@@ -131,6 +131,18 @@ fn forest_items(app: &App, user: &[forest_core::user_presets::UserPreset]) -> Ve
     out
 }
 
+/// A field of the Place panel holding a forest preset of the library or a built-in one, with the
+/// pictures and Content Browser buttons of the generator's own fields. Empty is `none`.
+pub(crate) fn place_forest_field(app: &App, ui: &mut egui::Ui, label: &str, id: impl std::hash::Hash, value: &mut String, none: String) {
+    use crate::asset_browser::Pick;
+    let forests: std::collections::HashSet<String> = app.library.forest_presets.iter().map(|p| p.name.clone()).chain(gen::forest_preset_names()).collect();
+    let mut items = forest_items(app, &[]);
+    items.retain(|i| forests.contains(&i.key));
+    let thumbs = app.thumbs.handle();
+    let selected = app.browser.selected.iter().find_map(|p| if let Pick::Forest(n) = p { Some(n.clone()) } else { None });
+    crate::slots::preset_slot(ui, label, id, value, Some((String::new(), none)), &items, &thumbs, &|p| if let Pick::Forest(n) = p { Some(n.clone()) } else { None }, &|n| (!n.is_empty()).then(|| Pick::Forest(n.clone())), selected, None);
+}
+
 /// A field holding a forest preset; `none` is the choice of none, if there is one.
 fn forest_field(ui: &mut egui::Ui, label: &str, id: impl std::hash::Hash, value: &mut String, cx: &KindContext, none: Option<String>, remove: Option<&mut bool>) {
     use crate::asset_browser::Pick;
