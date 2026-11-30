@@ -111,11 +111,11 @@ The magnet button shows how it snaps, **Corners** or **Faces**; click that to ch
   objects at once they snap by corners.
 Snap works when you drag objects over the ground and for the ghost and the click in **Place one**.
 
-Forests have a tab of their own, **Forest** (key `0`); see [below](#forest).
+Forests have a tab of their own, **Forest** (key `5`); see [below](#forest).
 
 ## Forest
 
-The **Forest** tab (key `0`) paints forests with a brush and lists the forest generators of the
+The **Forest** tab (key `5`) paints forests with a brush and lists the forest generators of the
 map.
 
 **Forest brush.** Pick a forest preset in the **Forest** field, click one in the Content Browser

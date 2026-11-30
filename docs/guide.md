@@ -112,28 +112,28 @@ Paints the surface mask, reads it from the satellite, stamps surfaces under obje
 
 Places models and object presets with a click or a brush. See [Objects](objects.md#place).
 
-### 0 Forest
+### 5 Forest
 
 Paints forests from forest presets with a brush, with the forest generator's slope, size and edge
 options, and lists the forest generators of the map. See [Objects](objects.md#forest).
 
-### 5 Roads
+### 6 Roads
 
 Roads and railways fitted from the game's own parts, with bridges, crossroads and roundabouts. See [Roads](roads.md).
 
-### 6 Shapes
+### 7 Shapes
 
 Polygons, polylines and points, from files or drawn, for generators and masks. See [Shapes and key points](shapes.md).
 
-### 7 Key points
+### 8 Key points
 
 Named places of the map. See [Shapes and key points](shapes.md#key-points).
 
-### 8 Satellite
+### 9 Satellite
 
 Bakes objects, decals and realistic water (ocean, rivers and ponds) into the satellite image, clone and colour brushes, colour correction and a satellite from the mask. See [Satellite image](satellite.md).
 
-### 9 Mission
+### 0 Mission
 
 The server mission of the map: event and player spawns, territories, effect areas and the rest. It is
 an experimental feature; see [mission-editor.md](mission-editor.md).
