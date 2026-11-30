@@ -71,12 +71,12 @@ You need Windows 10 or 11 and a graphics card with OpenGL 3.3. The model library
 | 2 | Sculpt | Raise, lower, smooth, flatten, noise, ramp, set height, terrain holes and terrain stamps; Ctrl inverts, Shift smooths |
 | 3 | Paint | Paint mask surfaces, with layers from `P:\dz\surfaces*`; surfaces from the satellite; the map's own surfaces and layer materials |
 | 4 | Place | Click, paint a zone with a brush, or drag a model from the library |
-| 0 | Forest | Paint forests from forest presets, with max slope, size and a forest edge; the forest generators of the map |
-| 5 | Roads | Roads, railways and objects along a line, by points, live or piece by piece |
-| 6 | Shapes | Draw polygons, lines and points that generators can work on |
-| 7 | Key points | Add, move and edit named places |
-| 8 | Satellite | Bake objects and realistic water into the satellite image, clone brush, colour correction, satellite from the mask |
-| 9 | Mission | The server mission on the map (experimental) |
+| 5 | Forest | Paint forests from forest presets, with max slope, size and a forest edge; the forest generators of the map |
+| 6 | Roads | Roads, railways and objects along a line, by points, live or piece by piece |
+| 7 | Shapes | Draw polygons, lines and points that generators can work on |
+| 8 | Key points | Add, move and edit named places |
+| 9 | Satellite | Bake objects and realistic water into the satellite image, clone brush, colour correction, satellite from the mask |
+| 0 | Mission | The server mission on the map (experimental) |
 
 **3D camera:** hold the right mouse button and use WASD/QE. Shift goes faster, and the wheel changes speed while the right button is held.
 **2D view:** the wheel zooms, and the middle or right button pans.
