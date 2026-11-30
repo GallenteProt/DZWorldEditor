@@ -112,6 +112,7 @@ pub enum Action {
     ModeSculpt,
     ModePaint,
     ModePlace,
+    ModeForest,
     ModeRoads,
     ModeShapes,
     ModeKeyPoints,
@@ -169,10 +170,10 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 65] = [
+    pub const ALL: [Action; 66] = [
         Action::NewProject, Action::Open, Action::Save, Action::SaveAs, Action::Undo, Action::Redo, Action::Settings, Action::Shortcuts, Action::Build, Action::Play,
         Action::SelectAll, Action::Deselect, Action::Duplicate, Action::CopyAhead, Action::CopyBehind, Action::JoinNeighbour, Action::DropOnSurface, Action::HideSelected, Action::ShowHidden, Action::IsolateSelection, Action::PasteHere, Action::PasteLast, Action::Delete, Action::Focus, Action::GoTo, Action::Underground,
-        Action::ModeSelect, Action::ModeSculpt, Action::ModePaint, Action::ModePlace, Action::ModeRoads, Action::ModeShapes, Action::ModeKeyPoints, Action::ModeSatellite, Action::ModeMission,
+        Action::ModeSelect, Action::ModeSculpt, Action::ModePaint, Action::ModePlace, Action::ModeForest, Action::ModeRoads, Action::ModeShapes, Action::ModeKeyPoints, Action::ModeSatellite, Action::ModeMission,
         Action::GizmoMove, Action::GizmoRotate, Action::GizmoScale, Action::GizmoCopy, Action::GizmoSpace, Action::TogglePlaceOnSurface, Action::ToggleObjectSnap,
         Action::View3d, Action::View2d, Action::ViewSplit, Action::CameraBelow, Action::ToggleGrass, Action::ToggleObjects, Action::ToggleShapes,
         Action::BrushSmaller, Action::BrushBigger, Action::BrushWeaker, Action::BrushStronger, Action::SearchAssets, Action::ToggleHints,
@@ -211,6 +212,7 @@ impl Action {
             Action::ModeSculpt => "Sculpt",
             Action::ModePaint => "Paint",
             Action::ModePlace => "Place",
+            Action::ModeForest => "Forest",
             Action::ModeRoads => "Roads",
             Action::ModeShapes => "Shapes",
             Action::ModeKeyPoints => "Key points",
@@ -253,7 +255,7 @@ impl Action {
         match self {
             NewProject | Open | Save | SaveAs | Undo | Redo | Settings | Shortcuts | Build | Play => "General",
             SelectAll | Deselect | Duplicate | CopyAhead | CopyBehind | JoinNeighbour | DropOnSurface | HideSelected | ShowHidden | IsolateSelection | PasteHere | PasteLast | Delete | Focus | Underground => "Selection",
-            ModeSelect | ModeSculpt | ModePaint | ModePlace | ModeRoads | ModeShapes | ModeKeyPoints | ModeSatellite | ModeMission | GizmoMove | GizmoRotate | GizmoScale | GizmoCopy | GizmoSpace | TogglePlaceOnSurface | ToggleObjectSnap => "Tools",
+            ModeSelect | ModeSculpt | ModePaint | ModePlace | ModeForest | ModeRoads | ModeShapes | ModeKeyPoints | ModeSatellite | ModeMission | GizmoMove | GizmoRotate | GizmoScale | GizmoCopy | GizmoSpace | TogglePlaceOnSurface | ToggleObjectSnap => "Tools",
             GoTo | View3d | View2d | ViewSplit | CameraBelow | ToggleGrass | ToggleObjects | ToggleShapes | SearchAssets | ToggleHints => "View",
             RoadPieceAdd | RoadPiecePrev | RoadPieceNext | RoadPieceSide => "Roads piece by piece",
             BrushSmaller | BrushBigger | BrushWeaker | BrushStronger => "Brushes",
@@ -293,6 +295,7 @@ impl Action {
             ModeSculpt => Shortcut::new(Key::Num2),
             ModePaint => Shortcut::new(Key::Num3),
             ModePlace => Shortcut::new(Key::Num4),
+            ModeForest => Shortcut::new(Key::Num0),
             ModeRoads => Shortcut::new(Key::Num5),
             ModeShapes => Shortcut::new(Key::Num6),
             ModeKeyPoints => Shortcut::new(Key::Num7),

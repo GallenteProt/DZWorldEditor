@@ -1338,14 +1338,35 @@ fn paint_holes(app: &mut App, x: f32, z: f32, erase: bool) {
 }
 
 /// One step of the placement brush: fills the circle up to the spacing, or empties it.
+/// The brush that paints objects: that of the Forest tab or that of the Place tool.
+struct ObjectBrush {
+    radius: f32,
+    spacing: f32,
+    density: f32,
+    avoid: bool,
+    max_slope: f32,
+}
+
+fn object_brush(app: &App) -> ObjectBrush {
+    if app.mode == Mode::Forest {
+        let f = &app.forest_tool;
+        return ObjectBrush { radius: f.radius, spacing: f.spacing, density: f.density, avoid: f.avoid, max_slope: f.max_slope };
+    }
+    let p = &app.place;
+    ObjectBrush { radius: p.brush_radius, spacing: p.brush_spacing, density: p.brush_density, avoid: p.brush_avoid, max_slope: p.brush_max_slope }
+}
+
 fn brush_objects(app: &mut App, x: f32, z: f32, erase: bool) {
-    let (radius, spacing) = (app.place.brush_radius, app.place.brush_spacing.max(0.3));
+    let brush = object_brush(app);
+    let (radius, spacing) = (brush.radius, brush.spacing.max(0.3));
     if erase {
+        let trees_only = app.mode == Mode::Forest;
         let Some(doc) = &mut app.doc else { return };
         let mut found = Vec::new();
         let world = &doc.world;
         world.objects.for_each_in(x - radius, z - radius, x + radius, z + radius, |id, o| {
-            if world.object_interactive(o) && (o.x - x).powi(2) + (o.z - z).powi(2) <= radius * radius {
+            // The forest brush takes away trees and bushes only.
+            if world.object_interactive(o) && (o.x - x).powi(2) + (o.z - z).powi(2) <= radius * radius && (!trees_only || is_plant(world.objects.model_path(o))) {
                 found.push(id);
             }
         });
@@ -1388,13 +1409,13 @@ fn brush_objects(app: &mut App, x: f32, z: f32, erase: bool) {
     }
     // How many the new part of the zone is owed; without a density, as many as fit.
     let mut want = usize::MAX;
-    if app.place.brush_density > 0.0 {
-        let owed = app.place.brush_density * area * spots.len() as f32 / samples as f32 / 100.0 + app.place_carry;
+    if brush.density > 0.0 {
+        let owed = brush.density * area * spots.len() as f32 / samples as f32 / 100.0 + app.place_carry;
         want = owed.floor() as usize;
         app.place_carry = owed - want as f32;
     }
     // Objects of some size that stand about: spots under them are left alone when asked.
-    let solid: Vec<(Obj, dz_core::model_info::ModelInfo)> = if app.place.brush_avoid {
+    let solid: Vec<(Obj, dz_core::model_info::ModelInfo)> = if brush.avoid {
         let Some(doc) = &app.doc else { return };
         let mut found = Vec::new();
         doc.world.objects.for_each_in(x - radius - 40.0, z - radius - 40.0, x + radius + 40.0, z + radius + 40.0, |_, o| {
@@ -1416,7 +1437,7 @@ fn brush_objects(app: &mut App, x: f32, z: f32, erase: bool) {
         }
         let Some(doc) = &app.doc else { return };
         // Ground too steep is left out, as the forest generator leaves it.
-        if app.place.brush_max_slope < 90.0 && doc.world.height.slope(px, pz) > app.place.brush_max_slope {
+        if brush.max_slope < 90.0 && doc.world.height.slope(px, pz) > brush.max_slope {
             continue;
         }
         let mut crowded = solid.iter().any(|(o, info)| dz_core::check::contains(o, info, [px, pz], 0.3));
@@ -1429,7 +1450,7 @@ fn brush_objects(app: &mut App, x: f32, z: f32, erase: bool) {
         app.place_counter = app.place_counter.wrapping_add(1);
         let h = app.place_counter.wrapping_mul(2654435761);
         // A forest plants its trees, each in the sizes of its species.
-        if app.place.forest.is_some() {
+        if app.mode == Mode::Forest {
             let Some(n) = next_place(app, h) else {
                 let why = nothing_to_place(app);
                 app.warn(why);
@@ -1466,7 +1487,7 @@ fn brush_objects(app: &mut App, x: f32, z: f32, erase: bool) {
 }
 
 fn finish_place_stroke(app: &mut App) {
-    if app.place.forest.is_some() && app.place.forest_style.edge && !app.place_stroke.is_empty() {
+    if app.mode == Mode::Forest && app.forest_tool.style.edge && !app.place_stroke.is_empty() {
         shape_forest_edge(app);
     }
     // The next stroke paints a zone of its own.
@@ -1487,9 +1508,9 @@ fn finish_place_stroke(app: &mut App) {
 /// edge preset, and the forest grows to its full density behind it. Where the stroke meets trees
 /// already standing there is no edge: the forest goes on into them.
 fn shape_forest_edge(app: &mut App) {
-    let style = app.place.forest_style.clone();
+    let style = app.forest_tool.style.clone();
     let edge = (!style.edge_preset.is_empty()).then(|| forest_brush_named(app, &style.edge_preset)).flatten().filter(|b| !b.is_empty());
-    let (centres, radius) = (app.place_zone.clone(), app.place.brush_radius);
+    let (centres, radius) = (app.place_zone.clone(), app.forest_tool.radius);
     let noise = dz_core::noise::Perlin::new(u64::from(app.place_counter));
     let ours: std::collections::HashSet<u32> = app.place_stroke.iter().map(|e| e.0).collect();
     let reach = style.edge_width_m + style.jagged_m.max(0.0) + style.blend_inside_m.max(0.0);
@@ -2541,7 +2562,7 @@ fn tool_input(app: &mut App, ctx: &egui::Context, resp: &egui::Response, v: &Vie
                 }
             }
         }
-        Mode::Place if app.place.brush => {
+        Mode::Forest | Mode::Place if app.mode == Mode::Forest || app.place.brush => {
             if primary_down && resp.contains_pointer() {
                 if let Some(h) = hit {
                     brush_objects(app, h[0], h[2], invert);
@@ -2551,6 +2572,7 @@ fn tool_input(app: &mut App, ctx: &egui::Context, resp: &egui::Response, v: &Vie
                 finish_place_stroke(app);
             }
         }
+        Mode::Forest => {}
         Mode::Place => {
             place_slow_input(app, ctx, resp, modifiers);
             if place_turn_input(app, ctx, resp, v, modifiers) {
@@ -4100,6 +4122,7 @@ fn brush_of(app: &App, hit: Option<V3>) -> Option<BrushView> {
             let has_item = app.place.model.is_some() || app.place.preset.is_some() || app.place.prefab.is_some();
             (app.place.brush && has_item).then_some(BrushView { x: h[0], z: h[2], radius: app.place.brush_radius, falloff: 0.0, color: [0.3, 1.0, 0.4], shape: 0 })
         }
+        Mode::Forest => Some(BrushView { x: h[0], z: h[2], radius: app.forest_tool.radius, falloff: 0.0, color: [0.55, 0.85, 0.25], shape: 0 }),
         Mode::Satellite => Some(BrushView { x: h[0], z: h[2], radius: app.sat.radius, falloff: 1.0 - app.sat.hardness, color: [1.0, 0.82, 0.24], shape: 0 }),
         Mode::Mission => crate::mission_ui::brush(app, h),
         _ => None,
@@ -4606,9 +4629,9 @@ pub(crate) struct NextPlace {
 pub(crate) fn next_place(app: &mut App, seed: u32) -> Option<NextPlace> {
     // The turn and size from other bits than the choice of model, so the two do not go together.
     let pose_seed = seed.wrapping_mul(0x85EB_CA6B).rotate_left(13);
-    if app.place.forest.is_some() {
+    if app.mode == Mode::Forest {
         let brush = forest_brush(app)?;
-        let (model, scale) = brush.pick_styled(seed, &app.place.forest_style)?;
+        let (model, scale) = brush.pick_styled(seed, &app.forest_tool.style)?;
         // Trees always turn at random, as the forest generator plants them.
         let yaw = (pose_seed >> 7) as f32 / (u32::MAX >> 7) as f32 * 360.0;
         return Some(NextPlace { model: model.to_string(), yaw, scale, align: false });
@@ -4626,7 +4649,7 @@ pub(crate) fn next_place(app: &mut App, seed: u32) -> Option<NextPlace> {
 /// The trees of the forest preset the Place tool plants; built again when the preset or the
 /// models found on the work drive change.
 pub(crate) fn forest_brush(app: &mut App) -> Option<std::sync::Arc<gen::ForestBrush>> {
-    let name = app.place.forest.clone()?;
+    let name = app.forest_tool.preset.clone()?;
     forest_brush_named(app, &name)
 }
 
@@ -4647,8 +4670,11 @@ pub(crate) fn forest_brush_named(app: &mut App, name: &str) -> Option<std::sync:
 
 /// Why nothing can be placed: no model chosen, or a preset or forest with nothing in it.
 fn nothing_to_place(app: &App) -> String {
-    if app.place.forest.is_some() {
-        t("None of the trees of this forest were found on the work drive")
+    if app.mode == Mode::Forest {
+        match app.forest_tool.preset {
+            Some(_) => t("None of the trees of this forest were found on the work drive"),
+            None => t("Choose a forest first"),
+        }
     } else if app.place.preset.is_some() {
         t("This preset has no models yet")
     } else {
@@ -4768,8 +4794,7 @@ fn place_pointer(app: &App, mouse: Option<Pos2>) -> Option<Pos2> {
 fn place_turn_input(app: &mut App, ctx: &egui::Context, resp: &egui::Response, v: &View, modifiers: egui::Modifiers) -> bool {
     // Shift also speeds up the camera while a button other than the left one steers it.
     let (flying, primary_down, pressed) = ctx.input(|i| (i.pointer.secondary_down() || i.pointer.middle_down(), i.pointer.primary_down(), i.pointer.primary_pressed()));
-    // Trees of a forest always turn at random.
-    let can_start = modifiers.shift && !flying && !primary_down && app.place.forest.is_none() && resp.hovered() && !ctx.wants_keyboard_input();
+    let can_start = modifiers.shift && !flying && !primary_down && resp.hovered() && !ctx.wants_keyboard_input();
     if app.place_turn.is_none() && can_start {
         let Some(at) = place_pointer(app, resp.hover_pos()) else { return false };
         // Starts from the turn the ghost shows.
@@ -5238,6 +5263,7 @@ pub enum ActiveBrush {
     Paint,
     Holes,
     Objects,
+    Forest,
     Clone,
 }
 
@@ -5247,6 +5273,7 @@ pub fn active_brush(app: &App) -> Option<ActiveBrush> {
         Mode::Landscape => Some(ActiveBrush::Sculpt),
         Mode::Paint => Some(ActiveBrush::Paint),
         Mode::Place if app.place.brush => Some(ActiveBrush::Objects),
+        Mode::Forest => Some(ActiveBrush::Forest),
         Mode::Satellite => Some(ActiveBrush::Clone),
         _ => None,
     }
@@ -5270,6 +5297,10 @@ pub fn adjust_brush(app: &mut App, size: f32, strength: f32, noise: f32) {
             app.place.brush_radius = (app.place.brush_radius * size).clamp(1.0, 300.0);
             // A stronger brush places objects closer together.
             app.place.brush_spacing = (app.place.brush_spacing / strength).clamp(0.5, 100.0);
+        }
+        Some(ActiveBrush::Forest) => {
+            app.forest_tool.radius = (app.forest_tool.radius * size).clamp(1.0, 300.0);
+            app.forest_tool.spacing = (app.forest_tool.spacing / strength).clamp(0.5, 100.0);
         }
         Some(ActiveBrush::Clone) => {
             app.sat.radius = (app.sat.radius * size).clamp(0.5, 500.0);
@@ -5404,7 +5435,7 @@ fn shortcuts(app: &mut App, ctx: &egui::Context) {
             app.selection_rev += 1;
         }
     }
-    for (a, m) in [(Action::ModeSelect, Mode::Select), (Action::ModeSculpt, Mode::Landscape), (Action::ModePaint, Mode::Paint), (Action::ModePlace, Mode::Place), (Action::ModeRoads, Mode::Lines), (Action::ModeShapes, Mode::Shapes), (Action::ModeKeyPoints, Mode::KeyPoints), (Action::ModeSatellite, Mode::Satellite), (Action::ModeMission, Mode::Mission)] {
+    for (a, m) in [(Action::ModeSelect, Mode::Select), (Action::ModeSculpt, Mode::Landscape), (Action::ModePaint, Mode::Paint), (Action::ModePlace, Mode::Place), (Action::ModeForest, Mode::Forest), (Action::ModeRoads, Mode::Lines), (Action::ModeShapes, Mode::Shapes), (Action::ModeKeyPoints, Mode::KeyPoints), (Action::ModeSatellite, Mode::Satellite), (Action::ModeMission, Mode::Mission)] {
         if k(a) && app.mode_enabled(m) { app.mode = m; }
     }
     for (a, g) in [(Action::GizmoMove, Gizmo::Move), (Action::GizmoRotate, Gizmo::Rotate), (Action::GizmoScale, Gizmo::Scale), (Action::GizmoCopy, Gizmo::Copy)] {
@@ -5893,6 +5924,7 @@ pub fn run_script(app: &mut App, ctx: &egui::Context) {
                 "paint" => Mode::Paint,
                 "satellite" => Mode::Satellite,
                 "place" => Mode::Place,
+                "forest" => Mode::Forest,
                 "lines" => Mode::Lines,
                 "shapes" => Mode::Shapes,
                 "keypoints" => Mode::KeyPoints,
@@ -6350,25 +6382,25 @@ pub fn run_script(app: &mut App, ctx: &egui::Context) {
         }
         "model" => app.place.model = Some(arg),
         // `forest <preset>`: the Place brush plants that forest; `forest` alone stops it.
-        "forest" => if arg.is_empty() { app.place.forest = None } else { crate::library_ui::use_forest(app, &arg) },
+        "forest" => if arg.is_empty() { app.forest_tool.preset = None } else { crate::library_ui::use_forest(app, &arg) },
         "objsnap" => app.settings.object_snap = arg != "0",
         // `forestedge width density jagged blend`: the brush gives its forest an edge; `forestedge 0` none.
         "forestedge" => {
-            let st = &mut app.place.forest_style;
+            let st = &mut app.forest_tool.style;
             st.edge = nums.len() >= 4;
             if st.edge {
                 (st.edge_width_m, st.edge_density, st.jagged_m, st.blend_inside_m) = (nums[0], nums[1], nums[2], nums[3]);
             }
         }
-        "edgepreset" => app.place.forest_style.edge_preset = arg,
-        "maxslope" if !nums.is_empty() => app.place.brush_max_slope = nums[0],
-        "forestscale" if nums.len() >= 2 => (app.place.forest_style.scale_min, app.place.forest_style.scale_max) = (nums[0], nums[1]),
+        "edgepreset" => app.forest_tool.style.edge_preset = arg,
+        "maxslope" if !nums.is_empty() => (app.place.brush_max_slope, app.forest_tool.max_slope) = (nums[0], nums[0]),
+        "forestscale" if nums.len() >= 2 => (app.forest_tool.style.scale_min, app.forest_tool.style.scale_max) = (nums[0], nums[1]),
         // `placeyaw 30`: objects are placed turned 30 degrees, as after a turn by hand.
         "placeyaw" if !nums.is_empty() => (app.place.turned, app.place.yaw) = (true, nums[0]),
         "bodydrag" => app.settings.drag_by_body = arg != "0",
         "placestate" => {
             let n = app.doc.as_ref().map_or(0, |d| d.world.objects.len());
-            eprintln!("PLACESTATE cursor={:?} yaw={:.2} turned={} random={} forest={:?} brush={} density={:.2} spacing={:.2} objects={n} undo={:?}", app.cursor_ground, app.place.yaw, app.place.turned, app.place.random_yaw, app.place.forest, app.place.brush, app.place.brush_density, app.place.brush_spacing, app.doc.as_ref().and_then(|d| d.history.undo_label()));
+            eprintln!("PLACESTATE cursor={:?} yaw={:.2} turned={} random={} forest={:?} brush={} density={:.2} spacing={:.2} objects={n} undo={:?}", app.cursor_ground, app.place.yaw, app.place.turned, app.place.random_yaw, app.forest_tool.preset, app.place.brush, app.forest_tool.density, app.forest_tool.spacing, app.doc.as_ref().and_then(|d| d.history.undo_label()));
         }
         // The scale range of the Place tool: `placescale 0.8 1.4`.
         "placescale" if nums.len() >= 2 => (app.place.scale_min, app.place.scale_max) = (nums[0], nums[1]),

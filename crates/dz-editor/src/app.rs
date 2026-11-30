@@ -31,6 +31,8 @@ pub enum Mode {
     Landscape,
     Paint,
     Place,
+    /// Forests painted with a brush, and the forest generators of the map.
+    Forest,
     Lines,
     Generate,
     Shapes,
@@ -208,12 +210,31 @@ pub struct PlaceSettings {
     /// The object to place was turned by hand (Shift and drag in the view): every object, of a
     /// preset too, gets `yaw` instead of a random turn until Random rotation is ticked again.
     pub turned: bool,
-    /// Plants the trees of this forest preset instead of `model`.
-    pub forest: Option<String>,
     /// The brush leaves out ground steeper than this, in degrees; 90 for any.
     pub brush_max_slope: f32,
-    /// Size and edge of a forest planted by the brush.
-    pub forest_style: dz_core::gen::ForestBrushStyle,
+}
+
+/// The Forest tab: a brush that plants the trees of a forest preset.
+pub struct ForestTool {
+    /// The forest preset whose trees the brush plants.
+    pub preset: Option<String>,
+    pub radius: f32,
+    /// Least distance between trees.
+    pub spacing: f32,
+    /// Trees the brush puts in 100 m² of the zone it paints; 0 for as many as fit.
+    pub density: f32,
+    /// Leaves out the spots that buildings and other larger objects stand on.
+    pub avoid: bool,
+    /// Leaves out ground steeper than this, in degrees; 90 for any.
+    pub max_slope: f32,
+    /// Size and edge of the forest.
+    pub style: dz_core::gen::ForestBrushStyle,
+}
+
+impl Default for ForestTool {
+    fn default() -> Self {
+        Self { preset: None, radius: 20.0, spacing: 4.0, density: 2.0, avoid: true, max_slope: 90.0, style: Default::default() }
+    }
 }
 
 /// A turn of the object about to be placed, Shift held and the mouse moved sideways.
@@ -548,6 +569,7 @@ pub struct App {
     /// The tool that stamps a surface under objects.
     pub mask_tool: crate::maskmods::MaskTool,
     pub place: PlaceSettings,
+    pub forest_tool: ForestTool,
     pub line: LineSettings,
     /// The road fitted to the mouse while drawing live.
     pub live: crate::road_draw::LiveFit,
@@ -763,7 +785,7 @@ impl App {
             show_land_grid: false, show_tile_grid: false, show_contours: false, synthetic_modifiers: Default::default(), view_hovered: false, view_hovered_last: false, brushes: crate::brushes::load_all(), contour_interval: 10.0, camera_under: false, select_whole: true, whole: None, road_guard: (u64::MAX, 0), hole_tool: false, hole_radius: 2.0, hole_before: None, holes_seen: 0, bottom: BottomTab::Content,
             sculpt: SculptSettings { tool: SculptTool::Raise, radius: 60.0, falloff: 0.6, strength: 10.0, shape: Default::default(), noise: 0.0, picture: None, spray: false, spray_density: 0.08, height: None, resize_size: 2048, resize_smooth: true, resize_confirm: false },
             paint: PaintSettings { layer: 0, radius: 15.0, scatter: 0.3, shape: Default::default(), picture: None, spray: false, spray_density: 0.08, only_on: None, picking: false, into_modifier: true, target: None },
-            place: PlaceSettings { model: None, random_yaw: true, scale_min: 1.0, scale_max: 1.0, align: false, brush: false, brush_radius: 20.0, brush_spacing: 4.0, brush_density: 2.0, brush_avoid: false, preset: None, prefab: None, pool: Vec::new(), auto_pad: false, pad_falloff: 8.0, pad_margin: 1.0, pad_follow: false, snap_surface: false, yaw: 0.0, turned: false, forest: None, brush_max_slope: 90.0, forest_style: Default::default() },
+            place: PlaceSettings { model: None, random_yaw: true, scale_min: 1.0, scale_max: 1.0, align: false, brush: false, brush_radius: 20.0, brush_spacing: 4.0, brush_density: 2.0, brush_avoid: false, preset: None, prefab: None, pool: Vec::new(), auto_pad: false, pad_falloff: 8.0, pad_margin: 1.0, pad_follow: false, snap_surface: false, yaw: 0.0, turned: false, brush_max_slope: 90.0 }, forest_tool: Default::default(),
             line: LineSettings { points: Vec::new(), action: LineAction::Road, family: "asf2".into(), grade: true, fence_model: String::new(), fence_spacing: 4.0, route: true, routing: Default::default(), rail_routing: dayz_road_tool::document::RoutingSettings::rail(), grade_width: 9.0, grade_falloff: 12.0, grading: Default::default(), extend: None, extend_only: true, selected_route: None, selected_point: None, point_drag: None, typed: None, forbidden: None, draw: Default::default(), crossroad_model: String::new(), crossroad_armed: false, roundabout_diameter: 40.0, roundabout_armed: false, roundabout: None, live_keep: true }, live: Default::default(), road_parts: Default::default(),
             stroke: None, mask_stroke: None, mask_mod_stroke: None,
             camera: Camera { pos: [0.0, 300.0, 0.0], yaw: 0.8, pitch: -0.4, fov: settings.fov.clamp(20.0, 120.0).to_radians(), speed: camera_speed },

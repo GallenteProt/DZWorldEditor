@@ -2032,7 +2032,6 @@ fn clear_place(app: &mut App) {
     app.place.pool.clear();
     app.place.preset = None;
     app.place.prefab = None;
-    app.place.forest = None;
 }
 
 /// A plain click: what it stands for becomes the thing to place.
@@ -2043,20 +2042,17 @@ fn activate(app: &mut App, pick: &Pick, single: bool) {
             app.place.model = Some(m.clone());
             app.place.preset = None;
             app.place.prefab = None;
-            app.place.forest = None;
             app.place.pool = if models.len() > 1 { models } else { Vec::new() };
             if single && app.mode == Mode::Select { app.mode = Mode::Place; }
         }
         Pick::Preset(id) => {
             app.place.preset = Some(*id);
             app.place.prefab = None;
-            app.place.forest = None;
             if single && app.mode == Mode::Select { app.mode = Mode::Place; }
         }
         Pick::Prefab(id) => {
             app.place.prefab = Some(*id);
             app.place.preset = None;
-            app.place.forest = None;
             app.edit_object = None;
             app.edit_generator = None;
             app.edit_forest = None;
@@ -2069,12 +2065,12 @@ fn activate(app: &mut App, pick: &Pick, single: bool) {
             app.line.action = LineAction::Road;
             if single { app.mode = Mode::Lines; }
         }
-        // A forest is planted by the brush of the Place tool.
+        // A forest is planted by the brush of the Forest tab.
         Pick::Forest(n) => {
-            if app.mode == Mode::Place || single {
+            if app.mode == Mode::Forest || single {
                 crate::library_ui::use_forest(app, n);
             }
-            if single && app.mode == Mode::Select { app.mode = Mode::Place; }
+            if single && matches!(app.mode, Mode::Select | Mode::Place) { app.mode = Mode::Forest; }
         }
         Pick::Generator(_) | Pick::Biome(_) | Pick::Modifier(_) => {}
     }

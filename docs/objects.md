@@ -104,19 +104,26 @@ its neighbour, or onto a side, so walls, fences and buildings meet without a gap
 together whole win over a single corner. Trees, bushes, road pieces and decals are not snapped to.
 Snap works when you drag objects over the ground and for the ghost and the click in **Place one**.
 
-**Forests with the brush.** Pick a forest preset in the **Forest** list of the Place panel, click
-it in the Content Browser, or press **Paint with the brush** in its details. The brush then plants
-the trees of the preset: each tree is chosen by the weights of the preset, gets the size range of
-its species and a random turn, as the forest generator plants them. Choosing a forest sets
-**Density** and **Spacing** from the preset's trees per hectare; you can change them after. A
-stroke is one step to undo, and `Ctrl` with the brush removes trees as it removes other objects.
-Trees of the preset that are not on your `P:\` drive are left out, and the panel says how many.
-The brush has some of the forest generator's options too:
+Forests have a tab of their own, **Forest** (key `0`); see [below](#forest).
 
-* **Max slope** (with the brush settings, for any objects the brush paints): no objects where the
-  ground is steeper. **any** places on every slope.
-* **Scale** (in **Rotation and size**): every tree gets a size between the two. Left at 1 to 1,
-  each species keeps the sizes its preset gives it.
+## Forest
+
+The **Forest** tab (key `0`) paints forests with a brush and lists the forest generators of the
+map.
+
+**Forest brush.** Pick a forest preset in the **Forest** field, click one in the Content Browser,
+or press **Paint with the brush** in its details. Then paint where the trees should grow. Each tree
+is chosen by the weights of the preset and gets the size range of its species and a random turn, as
+the forest generator plants them. Choosing a forest sets **Density** and **Spacing** from the
+preset's trees per hectare; you can change them after. A stroke is one step to undo. `Ctrl` with the
+brush takes away trees and bushes only, never buildings. Trees of the preset that are not on your
+`P:\` drive are left out, and the panel says how many. The brush has the forest generator's own
+options:
+
+* **Max slope**: no trees where the ground is steeper. **any** plants on every slope.
+* **Scale**: every tree gets a size between the two. Left at 1 to 1, each species keeps the sizes
+  its preset gives it.
+* **Skip spots taken by other objects**: keeps the trees out of buildings.
 * **Forest edge**: when you let the button go, the outline of the zone you painted gets an edge.
   **Jagged edge m** makes the line of the forest wander in from the round outline of the brush,
   **Edge width m** is the band along it, **Edge density** how many trees the band keeps, and
@@ -124,6 +131,10 @@ The brush has some of the forest generator's options too:
   band keeps the forest's own trees). Behind the band the forest grows to its full density over
   **Blend inward m**. Where a stroke meets trees already standing there is no edge, so you can paint
   a forest in several strokes, or fill gaps in one, without edges inside it.
+
+**Forest generators** lists the forest generators of the map; click one to change it in the
+Details. **Forest generator with this preset** adds a new one with the chosen forest preset, for
+large forests over shapes or surfaces of the mask (see [Generators](generators.md)).
 
 ## DayZ Editor and Object Spawner
 

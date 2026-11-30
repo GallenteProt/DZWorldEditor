@@ -12099,21 +12099,9 @@
   "de": "Einrasten",
   "pl": "Przyciąganie"
  },
- "Plants the forest {0}": {
-  "de": "Pflanzt den Wald {0}",
-  "pl": "Sadzi las {0}"
- },
- "Plants the trees of a forest preset, each chosen by the weights of the preset and in the sizes of its species. Choosing one sets the brush to its density.": {
-  "de": "Pflanzt die Bäume einer Wald-Vorlage, jeden nach den Gewichten der Vorlage und in den Größen seiner Art. Die Auswahl stellt den Pinsel auf ihre Dichte ein.",
-  "pl": "Sadzi drzewa z presetu lasu: każde wybrane według wag presetu i w rozmiarach swojego gatunku. Wybranie presetu ustawia pędzel na jego gęstość."
- },
  "{0} trees of this forest were not found on the work drive and are left out.": {
   "de": "{0} Bäume dieses Waldes wurden auf dem Arbeitslaufwerk nicht gefunden und werden ausgelassen.",
   "pl": "{0} drzew tego lasu nie znaleziono na dysku roboczym; zostaną pominięte."
- },
- "Trees turn at random and get the sizes of their species, as the forest generator plants them.": {
-  "de": "Bäume werden zufällig gedreht und erhalten die Größen ihrer Art, wie sie der Waldgenerator pflanzt.",
-  "pl": "Drzewa dostają losowy obrót i rozmiary swojego gatunku, tak jak sadzi je generator lasu."
  },
  "The turn objects are placed with. Hold Shift and move the mouse in the view to turn the object before placing it; {0} as well turns it slowly.": {
   "de": "Die Drehung, mit der Objekte platziert werden. Halten Sie Umschalt und bewegen Sie die Maus in der Ansicht, um das Objekt vor dem Platzieren zu drehen; mit {0} dazu langsam.",
@@ -12135,10 +12123,6 @@
   "de": "Mit dem Pinsel malen",
   "pl": "Maluj pędzlem"
  },
- "The brush of the Place tool plants the trees of this preset where you paint.": {
-  "de": "Der Pinsel des Platzieren-Werkzeugs pflanzt die Bäume dieser Vorlage dort, wo Sie malen.",
-  "pl": "Pędzel narzędzia Place sadzi drzewa tego presetu tam, gdzie malujesz."
- },
  "How many trees the edge band keeps, of those the forest has inside.": {
   "de": "Wie viele Bäume der Randstreifen behält, gemessen an denen im Wald.",
   "pl": "Ile drzew zostaje w pasie brzegowym w stosunku do wnętrza lasu."
@@ -12158,5 +12142,45 @@
  "any": {
   "de": "beliebig",
   "pl": "dowolne"
+ },
+ "Adds a forest generator with the chosen forest preset; give it shapes or surfaces in the Details.": {
+  "de": "Fügt einen Waldgenerator mit der gewählten Wald-Vorlage hinzu; geben Sie ihm in den Details Formen oder Oberflächen.",
+  "pl": "Dodaje generator lasu z wybranym presetem; w szczegółach wskaż mu kształty albo powierzchnie."
+ },
+ "Choose a forest first": {
+  "de": "Wählen Sie zuerst einen Wald",
+  "pl": "Najpierw wybierz las"
+ },
+ "Forest brush": {
+  "de": "Waldpinsel",
+  "pl": "Pędzel lasu"
+ },
+ "Forest generator with this preset": {
+  "de": "Waldgenerator mit dieser Vorlage",
+  "pl": "Generator lasu z tym presetem"
+ },
+ "Forest generators": {
+  "de": "Waldgeneratoren",
+  "pl": "Generatory lasu"
+ },
+ "Large forests over shapes or surfaces of the mask. Click one to change it in the Details.": {
+  "de": "Große Wälder über Formen oder Oberflächen der Maske. Klicken Sie einen an, um ihn in den Details zu ändern.",
+  "pl": "Duże lasy na kształtach albo powierzchniach maski. Kliknij, aby zmienić go w szczegółach."
+ },
+ "Paint where the trees should grow. Each tree is chosen by the weights of the forest preset and gets the sizes of its species, as the forest generator plants them.": {
+  "de": "Malen Sie dort, wo die Bäume wachsen sollen. Jeder Baum wird nach den Gewichten der Wald-Vorlage gewählt und erhält die Größen seiner Art, wie der Waldgenerator sie pflanzt.",
+  "pl": "Maluj tam, gdzie mają rosnąć drzewa. Każde drzewo jest wybierane według wag presetu lasu i dostaje rozmiary swojego gatunku, tak jak sadzi je generator lasu."
+ },
+ "The brush of the Forest tab plants the trees of this preset where you paint.": {
+  "de": "Der Pinsel des Wald-Reiters pflanzt die Bäume dieser Vorlage dort, wo Sie malen.",
+  "pl": "Pędzel zakładki Forest sadzi drzewa tego presetu tam, gdzie malujesz."
+ },
+ "Trees put in 100 m² of the zone you paint while the button is held. Choosing a forest sets it from the trees per hectare of its preset.": {
+  "de": "Bäume pro 100 m² der Zone, die Sie bei gedrückter Taste malen. Die Wahl eines Waldes stellt sie aus den Bäumen pro Hektar seiner Vorlage ein.",
+  "pl": "Drzewa na 100 m² malowanej strefy przy wciśniętym przycisku. Wybór lasu ustawia ją z liczby drzew na hektar w jego presecie."
+ },
+ "Remove trees": {
+  "de": "Bäume entfernen",
+  "pl": "Usuń drzewa"
  }
 }
