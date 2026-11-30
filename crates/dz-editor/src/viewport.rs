@@ -6379,6 +6379,19 @@ pub fn run_script(app: &mut App, ctx: &egui::Context) {
             app.forest_tool.gen.ground.enabled = name.is_some();
             app.forest_tool.gen.ground.surface = name.unwrap_or_default();
         }
+        // `objhash x z r`: how many objects stand within r of (x, z), and a sum of where and what they are.
+        "objhash" if nums.len() >= 3 => {
+            if let Some(d) = &app.doc {
+                let (mut n, mut h) = (0u32, 0u64);
+                d.world.objects.for_each_in(nums[0] - nums[2], nums[1] - nums[2], nums[0] + nums[2], nums[1] + nums[2], |_, o| {
+                    if (o.x - nums[0]).hypot(o.z - nums[1]) <= nums[2] {
+                        n += 1;
+                        h = h.wrapping_add(u64::from(o.x.to_bits()) ^ u64::from(o.z.to_bits()).rotate_left(21) ^ u64::from(o.model).rotate_left(42));
+                    }
+                });
+                eprintln!("OBJHASH n={n} h={h:x}");
+            }
+        }
         "maskmods" => eprintln!("MASKMODS {}", app.doc.as_ref().map_or(0, |d| d.world.mask_mods.modifiers.len())),
         "avoidroads" if !nums.is_empty() => app.forest_tool.gen.avoid_roads = (nums[0] >= 0.0).then_some(nums[0]),
         "placestate" => {

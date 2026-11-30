@@ -126,9 +126,11 @@ and **Spacing** from the preset's trees per hectare; you can change them after. 
 to undo. `Ctrl` with the brush takes away trees and bushes only, never buildings. Trees of the preset
 that are not on your `P:\` drive are left out, and the panel says how many.
 
-Strokes painted one after another are one forest. When a stroke ends, the edge is worked out again
-for the outline of all of them, so a new stroke next to an earlier one carries the forest on with
-no edge between them. Trees standing there already, and trees the edge took away, count towards the
+Strokes painted one after another are one forest. As the brush moves, the edge is worked out
+around it for the outline of everything painted so far, so what you see while painting is what
+stays, and a new stroke next to (or alongside) an earlier one carries the forest on with no edge
+between them. Only trees within reach of the brush change; the far side of the forest stays as it
+was. Trees standing there already, and trees the edge took away, count towards the
 density, so painting over a forest again does not plant it twice. Any other change (an undo, an edit
 elsewhere) or other settings start a new forest; where it meets trees already standing there is no
 edge either.

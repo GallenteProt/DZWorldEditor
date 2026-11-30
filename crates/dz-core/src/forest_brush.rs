@@ -202,21 +202,32 @@ pub struct ZoneDepth {
 }
 
 impl ZoneDepth {
+    /// The depths over the whole zone.
     pub fn new(dabs: &[([f32; 2], f32)]) -> Self {
-        let dabs = dabs.to_vec();
         let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
-        for (c, r) in &dabs {
+        for (c, r) in dabs {
             lo = [lo[0].min(c[0] - r), lo[1].min(c[1] - r)];
             hi = [hi[0].max(c[0] + r), hi[1].max(c[1] + r)];
         }
-        if dabs.is_empty() {
+        Self::around(dabs, [lo[0], lo[1], hi[0], hi[1]], 0.0)
+    }
+
+    /// The depths in the box `area` (min x, min z, max x, max z), right up to `reach` metres: a
+    /// spot deeper than that is only known to be at least that deep. The grid is half a metre
+    /// whatever the size of the zone, so painting more of it somewhere else never moves the
+    /// depths here.
+    pub fn around(dabs: &[([f32; 2], f32)], area: [f32; 4], reach: f32) -> Self {
+        // The outline that matters is at most `reach` from the area; a cell of margin beyond.
+        let m = reach.max(0.0) + 1.0;
+        let (lo, hi) = ([area[0] - m, area[1] - m], [area[2] + m, area[3] + m]);
+        let dabs: Vec<([f32; 2], f32)> = dabs.iter().copied().filter(|(c, r)| c[0] + r >= lo[0] && c[0] - r <= hi[0] && c[1] + r >= lo[1] && c[1] - r <= hi[1]).collect();
+        if dabs.is_empty() || hi[0] <= lo[0] || hi[1] <= lo[1] {
             return Self { x0: 0.0, z0: 0.0, cell: 1.0, w: 0, h: 0, dist: Vec::new(), dabs };
         }
-        // Half a metre for a small zone, coarser for a large one: at most about 4 million cells.
+        // Half a metre, coarser only for a very large area: at most about 4 million cells.
         let span = ((hi[0] - lo[0]) * (hi[1] - lo[1])).max(1.0);
         let cell = (span / 4.0e6).sqrt().max(0.5);
-        // A cell of margin all round, outside the zone.
-        let (x0, z0) = (lo[0] - cell, lo[1] - cell);
+        let (x0, z0) = (lo[0], lo[1]);
         let (w, h) = (((hi[0] - x0) / cell) as usize + 2, ((hi[1] - z0) / cell) as usize + 2);
         let mut inside = vec![false; w * h];
         for (c, r) in &dabs {
@@ -233,6 +244,7 @@ impl ZoneDepth {
             }
         }
         // Squared distance to the nearest cell outside, by rows then by columns (Felzenszwalb).
+        // Cells past the edge of the grid count as neither: deeper than `reach` is all one.
         const FAR: f64 = 1e18;
         let mut sq: Vec<f64> = inside.iter().map(|i| if *i { FAR } else { 0.0 }).collect();
         let n = w.max(h);
@@ -398,6 +410,11 @@ mod tests {
         }
         let zd = ZoneDepth::new(&dabs);
         let mid = [70.0, 15.0];
+        // Worked out only around a spot, the depths there are the same, up to the reach.
+        let local = ZoneDepth::around(&dabs, [65.0, 10.0, 75.0, 20.0], 40.0);
+        assert!((local.at(mid) - zd.at(mid)).abs() < 0.6, "{} {}", local.at(mid), zd.at(mid));
+        let more: Vec<([f32; 2], f32)> = dabs.iter().copied().chain((0..40).map(|k| ([400.0 + k as f32 * 5.0, 300.0], 20.0))).collect();
+        assert!((ZoneDepth::around(&more, [65.0, 10.0, 75.0, 20.0], 40.0).at(mid) - local.at(mid)).abs() < 1e-4);
         assert!((zone_depth(&dabs, mid) - 5.0).abs() < 0.1);
         // Across the strokes the outline is 35 m away (at z = -20 and 50).
         assert!(zd.at(mid) > 30.0, "{}", zd.at(mid));

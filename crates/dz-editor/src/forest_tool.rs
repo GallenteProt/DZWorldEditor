@@ -2,10 +2,12 @@
 //! own options (`ForestGen`, drawn by the generator's own panel). The logic of the trees, the
 //! edge, clearings and sizes is in `dz_core::forest_brush`; this keeps the strokes together.
 //!
-//! The strokes painted one after another with the same settings are one forest (a session): when
-//! a stroke ends, the edge is worked out again for the whole zone they painted, so a new stroke
-//! next to an earlier one carries the forest on instead of leaving an edge between them. Any other
-//! change to the project (an undo, an edit elsewhere) or other settings start a new forest.
+//! The strokes painted one after another with the same settings are one forest (a session). As
+//! the brush moves, the edge is worked out again around it for the whole zone painted so far, so
+//! what shows while painting is what stays, and a new stroke next to an earlier one carries the
+//! forest on instead of leaving an edge between them. Only the trees near the brush can change:
+//! the rest of the forest stays as it was. Any other change to the project (an undo, an edit
+//! elsewhere) or other settings start a new forest.
 use crate::app::App;
 use crate::i18n::t;
 use dz_core::edit::Change;
@@ -285,6 +287,17 @@ pub(crate) fn dab(app: &mut App, x: f32, z: f32, erase: bool) {
             }
         }
     }
+    // The edge as it now is, around the brush: the rest of the forest is out of its reach.
+    if g.project.edges.enabled {
+        let reach = edge_reach(&g) + radius;
+        shape(app, [x - reach, z - reach, x + reach, z + reach]);
+    }
+}
+
+/// How far in from the outline the edge reaches: its band, the wandering line and the blend.
+fn edge_reach(g: &ForestGen) -> f32 {
+    let e = &g.project.edges;
+    (e.band_width_m.max(0.0) + e.jagged_m.max(0.0) + e.blend_inside_m.max(0.0)) as f32 + 1.0
 }
 
 /// Plants one tree, turned at random, as part of the stroke and of the forest being painted.
@@ -311,15 +324,14 @@ fn begin_stroke(app: &mut App) {
     }
 }
 
-/// The end of a stroke: the edge of the whole forest worked out again, its ground painted, and
-/// all of it one step to undo.
+/// The end of a stroke: its zone joins the forest's, the ground under the trees is painted, and
+/// all of it is one step to undo. The edge was shaped as the brush went.
 pub(crate) fn finish(app: &mut App) {
     let radius = app.forest_tool.radius;
     let painted = !app.place_zone.is_empty() && app.place_stroke.iter().any(|e| e.1.is_none());
     if painted {
         let dabs: Vec<([f32; 2], f32)> = app.place_zone.iter().map(|c| (*c, radius)).collect();
         app.forest_tool.session.dabs.extend(dabs);
-        shape(app);
     }
     app.place_zone.clear();
     app.place_carry = 0.0;
@@ -358,19 +370,21 @@ fn record(stroke: &mut Vec<(u32, Option<Obj>, Option<Obj>)>, id: u32, before: Op
     }
 }
 
-/// Every tree of the forest being painted as the edge of all its strokes wants it: inside, in the
-/// edge band (from an edge preset), or gone; a tree an earlier stroke took away comes back when a
-/// new stroke puts it inside again.
-fn shape(app: &mut App) {
+/// The trees of the forest being painted that stand in `area` (min x, min z, max x, max z), as the
+/// edge of everything painted so far wants them: inside, in the edge band (from an edge preset),
+/// or gone; a tree the edge took away comes back when more painting puts it inside again.
+fn shape(app: &mut App, area: [f32; 4]) {
     let g = app.forest_tool.gen.clone();
     let per_ha = app.forest_tool.density * 100.0;
     let edges: HashMap<String, Arc<ForestBrush>> = g.edge_presets.iter().filter(|e| !e.0.is_empty()).filter_map(|(n, _)| Some((n.clone(), forest_brush_named(app, n)?))).collect();
     let noise = dz_core::noise::Perlin::new(g.project.seed);
-    let e = &g.project.edges;
-    let reach = (e.band_width_m + e.jagged_m.max(0.0) + e.blend_inside_m.max(0.0)) as f32;
+    let reach = edge_reach(&g);
     let mut session = std::mem::take(&mut app.forest_tool.session);
-    // How deep each spot lies in everything painted, strokes side by side included.
-    let depths = fb::ZoneDepth::new(&session.dabs);
+    // How deep each spot lies in everything painted, this stroke so far and strokes side by side
+    // included; on a grid of its own around the brush, so trees far off never change.
+    let radius = app.forest_tool.radius;
+    let dabs: Vec<([f32; 2], f32)> = session.dabs.iter().copied().chain(app.place_zone.iter().map(|c| (*c, radius))).collect();
+    let depths = fb::ZoneDepth::around(&dabs, area, reach);
     let mut stroke = std::mem::take(&mut app.place_stroke);
     let ours: HashSet<u32> = session.trees.iter().filter_map(|t| t.id).collect();
     if let Some(doc) = app.doc.as_mut() {
@@ -378,6 +392,9 @@ fn shape(app: &mut App) {
         for tree in &mut session.trees {
             let b = tree.base;
             let p = [b.x, b.z];
+            if p[0] < area[0] || p[0] > area[2] || p[1] < area[1] || p[1] > area[3] {
+                continue;
+            }
             let depth = depths.at(p);
             let fate = match tree.layer {
                 None => fb::edge_fate(&g, per_ha, p, depth, &noise),
