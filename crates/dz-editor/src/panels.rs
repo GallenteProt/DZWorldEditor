@@ -1617,18 +1617,6 @@ fn forest_mode(app: &mut App, ui: &mut egui::Ui) {
     section(ui, &icons::with(icons::TREE_EVERGREEN, &t("Forest brush")), true, |ui| {
         about(ui, &t("Paint where the trees should grow. Each tree is chosen by the weights of the forest preset and gets the sizes of its species, as the forest generator plants them."));
         ui.add_space(2.0);
-        let mut forest = app.forest_tool.preset.clone().unwrap_or_default();
-        crate::library_ui::place_forest_field(app, ui, &t("Forest"), "forest_tool_preset", &mut forest, t("(none)"));
-        if forest != app.forest_tool.preset.clone().unwrap_or_default() {
-            if forest.is_empty() {
-                app.forest_tool.preset = None;
-            } else {
-                crate::library_ui::use_forest(app, &forest);
-            }
-        }
-        if let Some(missing) = crate::viewport::forest_brush(app).map(|b| b.missing.len()).filter(|n| *n > 0) {
-            about(ui, &tf("{0} trees of this forest were not found on the work drive and are left out.", &[&missing.to_string()]));
-        }
         let f = &mut app.forest_tool;
         slider(ui, &t("Radius"), &mut f.radius, 1.0..=300.0, true);
         slider(ui, &t("Spacing"), &mut f.spacing, 0.3..=60.0, true);
@@ -1637,41 +1625,12 @@ fn forest_mode(app: &mut App, ui: &mut egui::Ui) {
                 .on_hover_text(t("Trees put in 100 m² of the zone you paint while the button is held. Choosing a forest sets it from the trees per hectare of its preset."));
         });
         theme::check_row(ui, &mut f.avoid, t("Skip spots taken by other objects")).on_hover_text(t("Leaves out the places where buildings and other larger objects stand, so nothing is put inside them."));
-        row(ui, &t("Max slope"), |ui| {
-            ui.add(theme::ValueField::new(&mut f.max_slope, 5.0..=90.0).custom_formatter(|v, _| if v >= 90.0 { t("any") } else { format!("{v:.0}°") }).custom_parser(|s| s.trim().trim_end_matches('°').trim().replace(',', ".").parse::<f64>().ok()))
-                .on_hover_text(t("The brush leaves out ground steeper than this, as the forest generator does. 90 places on any slope."));
-        });
-        let st = &mut f.style;
-        row(ui, &t("Scale"), |ui| {
-            ui.columns(2, |c| {
-                c[0].spacing_mut().slider_width = c[0].available_width();
-                c[0].add(theme::ValueField::new(&mut st.scale_min, 0.1..=3.0).step_by(0.01).custom_formatter(|v, _| format!("{} {v:.2}", t("from"))).custom_parser(|s| s.trim().strip_prefix(&t("from")).unwrap_or(s).trim().replace(',', ".").parse::<f64>().ok()));
-                c[1].spacing_mut().slider_width = c[1].available_width();
-                c[1].add(theme::ValueField::new(&mut st.scale_max, 0.1..=3.0).step_by(0.01).custom_formatter(|v, _| format!("{} {v:.2}", t("to"))).custom_parser(|s| s.trim().strip_prefix(&t("to")).unwrap_or(s).trim().replace(',', ".").parse::<f64>().ok()));
-            });
-        });
-        if st.scale_max < st.scale_min { st.scale_max = st.scale_min; }
-        about(ui, &t("Every tree gets a scale between the two; left at 1 to 1, each species keeps the spread its preset gives it."));
-    });
-    let title = if app.forest_tool.style.edge { t("Forest edge") + " ✔" } else { t("Forest edge") };
-    section(ui, &icons::with(icons::TREE_EVERGREEN, &title), false, |ui| {
-        theme::check_row(ui, &mut app.forest_tool.style.edge, t("Forest edge"));
-        about(ui, &t("Shaped along the outline of what you paint when you let the button go. Where a stroke meets trees already standing there is no edge: the forest goes on into them."));
-        let mut preset = app.forest_tool.style.edge_preset.clone();
-        ui.add_enabled_ui(app.forest_tool.style.edge, |ui| {
-            let st = &mut app.forest_tool.style;
-            row(ui, &t("Edge width m"), |ui| { ui.add(theme::ValueField::new(&mut st.edge_width_m, 1.0..=80.0)); });
-            row(ui, &t("Edge density"), |ui| {
-                ui.add(theme::ValueField::new(&mut st.edge_density, 0.0..=1.0).step_by(0.01).custom_formatter(|v, _| format!("{:.0} %", v * 100.0)).custom_parser(|s| s.trim().trim_end_matches('%').trim().replace(',', ".").parse::<f64>().ok().map(|v| v / 100.0)))
-                    .on_hover_text(t("How many trees the edge band keeps, of those the forest has inside."));
-            });
-            row(ui, &t("Jagged edge m"), |ui| { ui.add(theme::ValueField::new(&mut st.jagged_m, 0.0..=60.0)); });
-            row(ui, &t("Blend inward m"), |ui| { ui.add(theme::ValueField::new(&mut st.blend_inside_m, 0.0..=80.0)); });
-        });
-        ui.add_enabled_ui(app.forest_tool.style.edge, |ui| {
-            crate::library_ui::place_forest_field(app, ui, &t("Edge preset"), "place_edge_preset", &mut preset, t("The forest's own trees"));
-        });
-        app.forest_tool.style.edge_preset = preset;
+        if let Some(missing) = crate::forest_tool::forest_brush(app).map(|b| b.missing.len()).filter(|n| *n > 0) {
+            about(ui, &tf("{0} trees of this forest were not found on the work drive and are left out.", &[&missing.to_string()]));
+        }
+        about(ui, &t("Strokes painted one after another are one forest: its edge follows the outline of all of them, and trees standing there already count towards the density."));
+        ui.add_space(2.0);
+        crate::library_ui::forest_brush_options(app, ui);
     });
     // The forest generators of the map, and the forest presets to drag onto a shape for a new one.
     let forests: Vec<(u64, String, &'static str, usize)> = app.doc.as_ref().map(|d| d.world.generators.iter().filter(|g| matches!(g.kind, dz_core::library::GeneratorKind::Forest(_))).map(|g| (g.id, g.name.clone(), g.kind.type_name(), g.objects.len())).collect()).unwrap_or_default();

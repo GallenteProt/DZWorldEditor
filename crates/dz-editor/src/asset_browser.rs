@@ -2633,7 +2633,7 @@ pub fn forest_tiles(app: &mut App, ui: &mut egui::Ui) {
             if !ui.is_rect_visible(rect) { continue; }
             let Pick::Forest(name) = pick else { continue };
             let look = look_of(app, ui.ctx(), pick, &layers);
-            let selected = app.forest_tool.preset.as_deref() == Some(name.as_str());
+            let selected = app.forest_tool.preset() == Some(name.as_str());
             draw_tile(ui, rect, side, &look, selected, resp.hovered(), false);
             let resp = resp.on_hover_text(&look.tooltip);
             if resp.double_clicked() { acts.push(Act::Open(pick.clone())); }

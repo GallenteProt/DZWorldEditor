@@ -12119,21 +12119,9 @@
   "de": "Mit dem Pinsel malen",
   "pl": "Maluj pędzlem"
  },
- "How many trees the edge band keeps, of those the forest has inside.": {
-  "de": "Wie viele Bäume der Randstreifen behält, gemessen an denen im Wald.",
-  "pl": "Ile drzew zostaje w pasie brzegowym w stosunku do wnętrza lasu."
- },
- "Shaped along the outline of what you paint when you let the button go. Where a stroke meets trees already standing there is no edge: the forest goes on into them.": {
-  "de": "Wird entlang des Umrisses des Gemalten geformt, wenn Sie die Taste loslassen. Wo ein Strich auf schon stehende Bäume trifft, gibt es keinen Rand: Der Wald geht in sie über.",
-  "pl": "Kształtowana wzdłuż obrysu tego, co malujesz, po puszczeniu przycisku. Tam, gdzie pociągnięcie styka się z już stojącymi drzewami, granicy nie ma: las przechodzi w nie."
- },
  "The brush leaves out ground steeper than this, as the forest generator does. 90 places on any slope.": {
   "de": "Der Pinsel lässt steileren Boden aus, wie der Waldgenerator. 90 platziert auf jeder Neigung.",
   "pl": "Pędzel pomija teren bardziej stromy niż to, tak jak generator lasu. 90 stawia na każdym nachyleniu."
- },
- "The forest's own trees": {
-  "de": "Die eigenen Bäume des Waldes",
-  "pl": "Drzewa samego lasu"
  },
  "any": {
   "de": "beliebig",
@@ -12210,5 +12198,21 @@
  "Sides lie flat against sides": {
   "de": "Seiten liegen flach an Seiten",
   "pl": "Boki przylegają płasko do boków"
+ },
+ "Paint forest": {
+  "de": "Wald malen",
+  "pl": "Malowanie lasu"
+ },
+ "Strokes painted one after another are one forest: its edge follows the outline of all of them, and trees standing there already count towards the density.": {
+  "de": "Nacheinander gemalte Striche sind ein Wald: Sein Rand folgt dem Umriss aller Striche, und schon stehende Bäume zählen zur Dichte.",
+  "pl": "Kolejne pociągnięcia to jeden las: jego granica idzie wzdłuż obrysu wszystkich, a stojące już drzewa liczą się do gęstości."
+ },
+ "More presets": {
+  "de": "Weitere Vorlagen",
+  "pl": "Więcej presetów"
+ },
+ "Each one is planted where you paint as well, for example undergrowth under the trees.": {
+  "de": "Jede wird ebenfalls dort gepflanzt, wo Sie malen, zum Beispiel Unterholz unter den Bäumen.",
+  "pl": "Każdy jest też sadzony tam, gdzie malujesz, na przykład podszyt pod drzewami."
  }
 }

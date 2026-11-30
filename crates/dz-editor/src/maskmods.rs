@@ -43,10 +43,16 @@ impl App {
 }
 
 /// Gives a generator's mask modifier, or a new one, these tiles. One undo step.
-pub fn store(app: &mut App, generator: Option<u64>, kind: MaskKind, name: String, mut tiles: HashMap<dz_core::maskmod::Key, Tile>) -> Option<u32> {
+pub fn store(app: &mut App, generator: Option<u64>, kind: MaskKind, name: String, tiles: HashMap<dz_core::maskmod::Key, Tile>) -> Option<u32> {
+    let known = app.doc.as_ref().and_then(|d| generator.and_then(|g| d.world.generators.iter().find(|x| x.id == g)).and_then(|g| g.mask_modifier));
+    store_in(app, known, generator, kind, name, tiles)
+}
+
+/// Like [`store`], into the modifier `known` when it is still there (a new one otherwise).
+pub fn store_in(app: &mut App, known: Option<u32>, generator: Option<u64>, kind: MaskKind, name: String, mut tiles: HashMap<dz_core::maskmod::Key, Tile>) -> Option<u32> {
     let d = app.doc.as_mut()?;
     let before = d.world.mask_mods.modifiers.clone();
-    let known = generator.and_then(|g| d.world.generators.iter().find(|x| x.id == g)).and_then(|g| g.mask_modifier).filter(|m| d.world.mask_mods.position(*m).is_some());
+    let known = known.filter(|m| d.world.mask_mods.position(*m).is_some());
     let id = known.unwrap_or_else(|| d.world.mask_mods.add(kind, name.clone()));
     if let Some(at) = d.world.mask_mods.position(id) {
         d.world.mask_mods.modifiers[at].name = name.clone();

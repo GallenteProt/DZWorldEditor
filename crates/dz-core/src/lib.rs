@@ -13,6 +13,7 @@ pub mod dressing;
 pub mod edit;
 pub mod export;
 pub mod export_files;
+pub mod forest_brush;
 pub mod fsutil;
 pub mod gen;
 pub mod goto;

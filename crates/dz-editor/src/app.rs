@@ -214,29 +214,6 @@ pub struct PlaceSettings {
     pub brush_max_slope: f32,
 }
 
-/// The Forest tab: a brush that plants the trees of a forest preset.
-pub struct ForestTool {
-    /// The forest preset whose trees the brush plants.
-    pub preset: Option<String>,
-    pub radius: f32,
-    /// Least distance between trees.
-    pub spacing: f32,
-    /// Trees the brush puts in 100 m² of the zone it paints; 0 for as many as fit.
-    pub density: f32,
-    /// Leaves out the spots that buildings and other larger objects stand on.
-    pub avoid: bool,
-    /// Leaves out ground steeper than this, in degrees; 90 for any.
-    pub max_slope: f32,
-    /// Size and edge of the forest.
-    pub style: dz_core::gen::ForestBrushStyle,
-}
-
-impl Default for ForestTool {
-    fn default() -> Self {
-        Self { preset: None, radius: 20.0, spacing: 4.0, density: 2.0, avoid: true, max_slope: 90.0, style: Default::default() }
-    }
-}
-
 /// A turn of the object about to be placed, Shift held and the mouse moved sideways.
 #[derive(Clone, Copy)]
 pub struct PlaceTurn {
@@ -569,7 +546,7 @@ pub struct App {
     /// The tool that stamps a surface under objects.
     pub mask_tool: crate::maskmods::MaskTool,
     pub place: PlaceSettings,
-    pub forest_tool: ForestTool,
+    pub forest_tool: crate::forest_tool::ForestTool,
     pub line: LineSettings,
     /// The road fitted to the mouse while drawing live.
     pub live: crate::road_draw::LiveFit,
@@ -715,7 +692,7 @@ pub struct App {
     pub place_slow: Option<(egui::Pos2, egui::Pos2)>,
     /// The trees of the forest presets the Place tool plants (the forest and its edge), kept
     /// while the presets stay the same.
-    pub forest_brushes: Vec<(forest_core::user_presets::UserPreset, usize, Arc<dz_core::gen::ForestBrush>)>,
+    pub forest_brushes: Vec<(forest_core::user_presets::UserPreset, usize, Arc<dz_core::forest_brush::ForestBrush>)>,
     /// The centres of the dabs of the brush stroke going on: the zone painted so far.
     pub place_zone: Vec<[f32; 2]>,
     /// The part of an object the zone painted last has not paid yet.

@@ -118,26 +118,37 @@ Forests have a tab of their own, **Forest** (key `0`); see [below](#forest).
 The **Forest** tab (key `0`) paints forests with a brush and lists the forest generators of the
 map.
 
-**Forest brush.** Pick a forest preset in the **Forest** field, click one in the Content Browser,
-or press **Paint with the brush** in its details. Then paint where the trees should grow. Each tree
-is chosen by the weights of the preset and gets the size range of its species and a random turn, as
-the forest generator plants them. Choosing a forest sets **Density** and **Spacing** from the
-preset's trees per hectare; you can change them after. A stroke is one step to undo. `Ctrl` with the
-brush takes away trees and bushes only, never buildings. Trees of the preset that are not on your
-`P:\` drive are left out, and the panel says how many. The brush has the forest generator's own
-options:
+**Forest brush.** Pick a forest preset in the **Forest** field, click one in the Content Browser
+or under **Forest presets**, or press **Paint with the brush** in its details. Then paint where the
+trees should grow. Each tree is chosen by the weights of the preset and gets the size range of its
+species and a random turn, as the forest generator plants them. Choosing a forest sets **Density**
+and **Spacing** from the preset's trees per hectare; you can change them after. A stroke is one step
+to undo. `Ctrl` with the brush takes away trees and bushes only, never buildings. Trees of the preset
+that are not on your `P:\` drive are left out, and the panel says how many.
 
-* **Max slope**: no trees where the ground is steeper. **any** plants on every slope.
-* **Scale**: every tree gets a size between the two. Left at 1 to 1, each species keeps the sizes
-  its preset gives it.
-* **Skip spots taken by other objects**: keeps the trees out of buildings.
-* **Forest edge**: when you let the button go, the outline of the zone you painted gets an edge.
-  **Jagged edge m** makes the line of the forest wander in from the round outline of the brush,
-  **Edge width m** is the band along it, **Edge density** how many trees the band keeps, and
-  **Edge preset** the forest preset its trees come from (bushes or young trees, say; left empty, the
-  band keeps the forest's own trees). Behind the band the forest grows to its full density over
-  **Blend inward m**. Where a stroke meets trees already standing there is no edge, so you can paint
-  a forest in several strokes, or fill gaps in one, without edges inside it.
+Strokes painted one after another are one forest. When a stroke ends, the edge is worked out again
+for the outline of all of them, so a new stroke next to an earlier one carries the forest on with
+no edge between them. Trees standing there already, and trees the edge took away, count towards the
+density, so painting over a forest again does not plant it twice. Any other change (an undo, an edit
+elsewhere) or other settings start a new forest; where it meets trees already standing there is no
+edge either.
+
+Under the brush settings are the forest generator's own options, as the generator shows them:
+
+* **Trees**: **Scale** (left at 1 to 1, each species keeps its sizes), **Clearings** and **Clearing
+  size m**, **Max slope**, **Edge padding m** (kept free along the edges of the map) and **Seed**.
+* **Ground under the trees**: paints a surface under the trees, as a mask modifier of the forest.
+* **More presets**: further presets planted where you paint as well, such as undergrowth, each with
+  its density, spacing, sizes, distance from the trees and its own clearings and slope.
+* **Forest edge**: **Edge width m**, **Edge density** (trees per hectare in the band), **Jagged
+  edge m** (the line of the forest wanders in from the round outline of the brush), **Blend inward
+  m** (the forest grows to full density behind the band), **Edge patch size m** and **Patch
+  coverage** (the band grows in patches), and **Edge preset** with further edge presets and their
+  share.
+* **Keep free of trees**: surfaces of the mask with a margin, and margins from roads and buildings.
+
+What only shapes and masks have (zones from the mask, satellite colours, *Beyond the outline* and
+DayZForests projects) is left out.
 
 **On the map** shows the forest generators of the map, as rows with the same menu as in the
 Outliner (click one to change it in the Details). **Forest presets** shows the forest presets as
