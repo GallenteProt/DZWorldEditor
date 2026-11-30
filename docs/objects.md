@@ -102,6 +102,13 @@ object against the objects next to it. The editor uses the outline of each model
 (its mesh, or its box until the mesh has loaded) and brings a corner of the object onto a corner of
 its neighbour, or onto a side, so walls, fences and buildings meet without a gap. Ends that fit
 together whole win over a single corner. Trees, bushes, road pieces and decals are not snapped to.
+Next to **Snap** the toolbar shows how it snaps; click it, or press `Shift+K`, to switch:
+
+* **Corners**: a corner of the object meets a corner or a side of its neighbour, as above.
+* **Faces**: the object turns (by up to 45 degrees) so one of its sides lies flat against the
+  nearest side of its neighbour, wall against wall, and stays free to slide along it; near an end
+  of that side the ends line up. The side it lies against shows in red. When you move several
+  objects at once they snap by corners.
 Snap works when you drag objects over the ground and for the ghost and the click in **Place one**.
 
 Forests have a tab of their own, **Forest** (key `0`); see [below](#forest).
@@ -132,9 +139,10 @@ options:
   **Blend inward m**. Where a stroke meets trees already standing there is no edge, so you can paint
   a forest in several strokes, or fill gaps in one, without edges inside it.
 
-**Forest generators** lists the forest generators of the map; click one to change it in the
-Details. **Forest generator with this preset** adds a new one with the chosen forest preset, for
-large forests over shapes or surfaces of the mask (see [Generators](generators.md)).
+**Forests** shows the forest generators of the map, as rows with the same menu as in the
+Outliner (click one to change it in the Details), and the forest presets as tiles with the same
+pictures and menu as in the Content Browser. Drag a preset onto a shape to grow a forest generator
+there, double-click it to edit it, or click it to paint with it.
 
 ## DayZ Editor and Object Spawner
 

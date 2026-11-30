@@ -121,6 +121,83 @@ pub fn snap_shift(moving: &[[f32; 2]], others: &[Vec<[f32; 2]>], reach: f32) -> 
     offers.into_iter().map(|(d, penalty)| (d[0].hypot(d[1]) + penalty - meets(d) * reach * 0.5, d)).min_by(|a, b| a.0.total_cmp(&b.0)).map(|b| b.1)
 }
 
+/// Snapping by faces: the object turns so one of its sides lies flat against a side of a
+/// neighbour, wall against wall, and stays free to slide along it; near an end of that side it
+/// lines up with the end.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FaceSnap {
+    /// How far the object moves.
+    pub shift: [f32; 2],
+    /// Degrees added to the object's turn (clockwise seen from above, as objects turn).
+    pub turn: f32,
+    /// The side of the neighbour it lies against.
+    pub face: [[f32; 2]; 2],
+}
+
+/// The most a face snap turns an object, in degrees.
+const MAX_TURN: f32 = 45.0;
+/// Sides shorter than this, in metres, are corners of a rounded outline, not faces.
+const MIN_FACE: f32 = 0.1;
+
+/// The face snap of the outline `moving` (counter-clockwise, as [`hull`] gives it) of an object
+/// standing at `centre`, against the outlines `others`, when a side of it comes within `reach`
+/// metres of a side of theirs and is turned less than 45 degrees from facing it.
+pub fn face_snap(moving: &[[f32; 2]], centre: [f32; 2], others: &[Vec<[f32; 2]>], reach: f32) -> Option<FaceSnap> {
+    if moving.len() < 3 || reach <= 0.0 {
+        return None;
+    }
+    let unit = |d: [f32; 2]| { let l = d[0].hypot(d[1]); [d[0] / l, d[1] / l] };
+    let dot = |a: [f32; 2], b: [f32; 2]| a[0] * b[0] + a[1] * b[1];
+    let turn_about = |p: [f32; 2], a: f32| {
+        let (s, c) = a.sin_cos();
+        let (x, z) = (p[0] - centre[0], p[1] - centre[1]);
+        [centre[0] + x * c - z * s, centre[1] + x * s + z * c]
+    };
+    let mut best: Option<(f32, FaceSnap)> = None;
+    for (a, b) in sides(moving) {
+        let dm = [b[0] - a[0], b[1] - a[1]];
+        if dm[0].hypot(dm[1]) < MIN_FACE {
+            continue;
+        }
+        // Outward of a counter-clockwise outline is to the right of each side.
+        let nm = unit([dm[1], -dm[0]]);
+        for other in others.iter().filter(|o| o.len() >= 3) {
+            for (p, q) in sides(other) {
+                let d = [q[0] - p[0], q[1] - p[1]];
+                let len = d[0].hypot(d[1]);
+                if len < MIN_FACE {
+                    continue;
+                }
+                let (u, no) = (unit(d), unit([d[1], -d[0]]));
+                // Turned to look straight at the neighbour's side.
+                let want = [-no[0], -no[1]];
+                let angle = (nm[0] * want[1] - nm[1] * want[0]).atan2(dot(nm, want));
+                if angle.abs().to_degrees() > MAX_TURN {
+                    continue;
+                }
+                let (a2, b2) = (turn_about(a, angle), turn_about(b, angle));
+                // How far it stands off the side, and where it lies along it.
+                let gap = dot([a2[0] - p[0], a2[1] - p[1]], no);
+                if gap.abs() > reach {
+                    continue;
+                }
+                let (ta, tb) = (dot([a2[0] - p[0], a2[1] - p[1]], u), dot([b2[0] - p[0], b2[1] - p[1]], u));
+                if ta.max(tb) < -reach * 0.5 || ta.min(tb) > len + reach * 0.5 {
+                    continue;
+                }
+                // Near an end of the side, the ends line up.
+                let slide = [0.0 - ta, 0.0 - tb, len - ta, len - tb].into_iter().filter(|v| v.abs() <= reach).min_by(|x, y| x.abs().total_cmp(&y.abs())).unwrap_or(0.0);
+                let shift = [-gap * no[0] + slide * u[0], -gap * no[1] + slide * u[1]];
+                let score = gap.abs() + angle.abs().to_degrees() / MAX_TURN * reach * 0.5;
+                if best.is_none_or(|b| score < b.0) {
+                    best = Some((score, FaceSnap { shift, turn: -angle.to_degrees(), face: [p, q] }));
+                }
+            }
+        }
+    }
+    best.map(|b| b.1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -177,6 +254,28 @@ mod tests {
         let moving = square(0.0, 1.8, 1.0);
         let d = snap_shift(&moving, &fixed, 1.0).unwrap();
         assert!(d[0].abs() < 1e-5 && (d[1] + 0.3).abs() < 1e-5, "{d:?}");
+    }
+
+    #[test]
+    fn a_turned_box_lies_flat_against_a_wall() {
+        // A wall along z at x 10..11; a box 4 by 2 turned 15 degrees, its right side just off
+        // the wall, as in the sketch.
+        let wall = vec![[10.0, -10.0], [11.0, -10.0], [11.0, 10.0], [10.0, 10.0]];
+        let local = vec![[-2.0, -1.0], [2.0, -1.0], [2.0, 1.0], [-2.0, 1.0]];
+        let (x, z, yaw) = (7.7, 0.0, 15.0);
+        let moving = placed(&local, x, z, yaw, 1.0);
+        let f = face_snap(&moving, [x, z], &[wall.clone()], 1.0).unwrap();
+        // Turned back square to the wall, its right side on the wall's face.
+        let yaw2 = yaw + f.turn;
+        assert!(yaw2.rem_euclid(90.0).min(90.0 - yaw2.rem_euclid(90.0)) < 1e-3, "{yaw2}");
+        let after = placed(&local, x + f.shift[0], z + f.shift[1], yaw2, 1.0);
+        let right = after.iter().map(|p| p[0]).fold(f32::MIN, f32::max);
+        assert!((right - 10.0).abs() < 1e-3, "{after:?}");
+        // The face it lies against is the wall's side towards it.
+        assert_eq!(f.face, [[10.0, 10.0], [10.0, -10.0]]);
+        // Far off or turned too far, nothing.
+        assert!(face_snap(&placed(&local, 3.0, 0.0, 15.0, 1.0), [3.0, 0.0], &[wall.clone()], 1.0).is_none());
+        assert!(face_snap(&placed(&local, 7.7, 0.0, 60.0, 1.0), [7.7, 0.0], &[wall], 0.5).is_none());
     }
 
     #[test]

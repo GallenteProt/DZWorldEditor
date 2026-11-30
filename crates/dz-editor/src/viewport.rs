@@ -2048,10 +2048,14 @@ fn apply_object_drag(app: &mut App, v: &View, mouse: Pos2, snap: bool) {
         }
         drag.started = true;
     }
+    let pass = v_pass(app);
+    let mut snap_face = None;
     let Some(doc) = &mut app.doc else { return };
     let world = &mut doc.world;
     let mut area: Option<dz_core::terrain::Rect> = None;
     let (mut dx, mut dy, mut dz, mut dyaw, mut factor) = (0.0, 0.0, 0.0, 0.0, 1.0);
+    // A turn of each object about its own origin, from a snap by faces.
+    let mut own_turn = 0.0;
     match drag.handle {
         Handle::Plane => {
             let (o, d) = v.ray(mouse);
@@ -2068,17 +2072,29 @@ fn apply_object_drag(app: &mut App, v: &View, mouse: Pos2, snap: bool) {
                 }
                 // Pulled against the objects next to it; that wins over the grid when near.
                 if app.settings.object_snap && drag.before.len() <= 200 && app.whole.is_none() {
-                    let corners: Vec<[f32; 2]> = drag.before.iter().flat_map(|(_, b)| {
-                        let info = app.db.get(world.objects.model_path(b));
-                        dz_core::snap::placed(&model_outline(&app.pick_meshes, Some(b.model), &info), b.x + dx, b.z + dz, b.yaw, b.scale)
-                    }).collect();
-                    let moving = dz_core::snap::hull(&corners);
                     let reach = snap_reach(v, [drag.pivot[0] + dx, drag.pivot[1], drag.pivot[2] + dz]);
                     let ids: std::collections::HashSet<u32> = drag.before.iter().map(|(id, _)| *id).collect();
-                    let others = neighbour_outlines(world, &app.db, &app.pick_meshes, &app.hidden_objects, dz_core::snap::bounds(&moving), reach, &|id| ids.contains(&id));
-                    if let Some(d) = dz_core::snap::snap_shift(&moving, &others, reach) {
-                        dx += d[0];
-                        dz += d[1];
+                    if let ([(_, b)], true) = (drag.before.as_slice(), app.settings.snap_faces) {
+                        // One object snapped by faces: turned flat against the side next to it.
+                        let info = app.db.get(world.objects.model_path(b));
+                        let local = model_outline(&app.pick_meshes, Some(b.model), &info);
+                        let area = dz_core::snap::bounds(&dz_core::snap::placed(&local, b.x + dx, b.z + dz, b.yaw, b.scale));
+                        let others = neighbour_outlines(world, &app.db, &app.pick_meshes, &app.hidden_objects, area, reach * 1.5, &|id| ids.contains(&id));
+                        let snapped = snap_outline(true, &local, b.x + dx, b.z + dz, b.yaw, b.scale, &others, reach);
+                        (dx, dz) = (snapped.at[0] - b.x, snapped.at[1] - b.z);
+                        own_turn = snapped.yaw - b.yaw;
+                        snap_face = snapped.face;
+                    } else {
+                        let corners: Vec<[f32; 2]> = drag.before.iter().flat_map(|(_, b)| {
+                            let info = app.db.get(world.objects.model_path(b));
+                            dz_core::snap::placed(&model_outline(&app.pick_meshes, Some(b.model), &info), b.x + dx, b.z + dz, b.yaw, b.scale)
+                        }).collect();
+                        let moving = dz_core::snap::hull(&corners);
+                        let others = neighbour_outlines(world, &app.db, &app.pick_meshes, &app.hidden_objects, dz_core::snap::bounds(&moving), reach, &|id| ids.contains(&id));
+                        if let Some(d) = dz_core::snap::snap_shift(&moving, &others, reach) {
+                            dx += d[0];
+                            dz += d[1];
+                        }
                     }
                 }
             }
@@ -2189,6 +2205,9 @@ fn apply_object_drag(app: &mut App, v: &View, mouse: Pos2, snap: bool) {
             o.z = drag.pivot[2] - rx * sin + rz * cos;
             o.yaw = b.yaw + dyaw;
         }
+        if own_turn != 0.0 {
+            o.yaw = (b.yaw + own_turn).rem_euclid(360.0);
+        }
         o.scale = b.scale * factor;
         updates.push((*id, o));
     }
@@ -2200,7 +2219,7 @@ fn apply_object_drag(app: &mut App, v: &View, mouse: Pos2, snap: bool) {
                 continue;
             }
             let Some(b) = drag.before.iter().find(|(i, _)| i == id).map(|(_, b)| *b) else { continue };
-            (o.yaw, o.pitch, o.roll) = stick_to_ground(&world.height, &b, [o.x, o.z], dyaw);
+            (o.yaw, o.pitch, o.roll) = stick_to_ground(&world.height, &b, [o.x, o.z], dyaw + own_turn);
         }
     }
     for (id, o) in updates {
@@ -2211,9 +2230,17 @@ fn apply_object_drag(app: &mut App, v: &View, mouse: Pos2, snap: bool) {
     }
     doc.dirty.objects = true;
     app.drag = Some(drag);
+    if let Some(face) = snap_face {
+        app.snap_face = Some((face, pass));
+    }
     if let Some(r) = area {
         app.height_changed(r);
     }
+}
+
+/// The pass of the frame being drawn, to tell a snap face of this frame from an old one.
+fn v_pass(app: &App) -> u64 {
+    app.ctx.cumulative_pass_nr()
 }
 
 /// Ends a drag; a release before the mouse moved gives back the click it was.
@@ -4744,20 +4771,43 @@ fn neighbour_outlines(world: &dz_core::world::World, db: &dz_core::model_info::M
     out
 }
 
+/// Where an object lands after Snap to objects: its place, its turn, and the side of a
+/// neighbour it lies against when it snaps by faces.
+pub(crate) struct Snapped {
+    pub at: [f32; 2],
+    pub yaw: f32,
+    pub face: Option<[[f32; 2]; 2]>,
+}
+
+/// How an object with the outline `local` (its model's), standing at (x, z) turned and sized as
+/// given, is pulled against its neighbours `others`: by corners, or turned flat against a side.
+fn snap_outline(faces: bool, local: &[[f32; 2]], x: f32, z: f32, yaw: f32, scale: f32, others: &[Vec<[f32; 2]>], reach: f32) -> Snapped {
+    let moving = dz_core::snap::placed(local, x, z, yaw, scale);
+    if faces {
+        // Sides are caught a little further off than corners.
+        if let Some(f) = dz_core::snap::face_snap(&moving, [x, z], others, reach * 1.5) {
+            return Snapped { at: [x + f.shift[0], z + f.shift[1]], yaw: (yaw + f.turn).rem_euclid(360.0), face: Some(f.face) };
+        }
+        return Snapped { at: [x, z], yaw, face: None };
+    }
+    match dz_core::snap::snap_shift(&moving, others, reach) {
+        Some(d) => Snapped { at: [x + d[0], z + d[1]], yaw, face: None },
+        None => Snapped { at: [x, z], yaw, face: None },
+    }
+}
+
 /// Where an object of `model` turned and sized as given lands near (x, z) with Snap to objects
 /// on: pulled against the objects next to it.
-fn snap_new(app: &App, v: &View, model: &str, x: f32, z: f32, yaw: f32, scale: f32) -> [f32; 2] {
-    let Some(doc) = app.doc.as_ref().filter(|_| app.settings.object_snap) else { return [x, z] };
+fn snap_new(app: &App, v: &View, model: &str, x: f32, z: f32, yaw: f32, scale: f32) -> Snapped {
+    let Some(doc) = app.doc.as_ref().filter(|_| app.settings.object_snap) else { return Snapped { at: [x, z], yaw, face: None } };
     let world = &doc.world;
     let info = app.db.get(model);
     let id = world.objects.models.iter().position(|p| p.path.eq_ignore_ascii_case(model)).map(|i| i as u32);
-    let moving = dz_core::snap::placed(&model_outline(&app.pick_meshes, id, &info), x, z, yaw, scale);
+    let local = model_outline(&app.pick_meshes, id, &info);
     let reach = snap_reach(v, [x, world.height.sample(x, z), z]);
-    let others = neighbour_outlines(world, &app.db, &app.pick_meshes, &app.hidden_objects, dz_core::snap::bounds(&moving), reach, &|_| false);
-    match dz_core::snap::snap_shift(&moving, &others, reach) {
-        Some(d) => [x + d[0], z + d[1]],
-        None => [x, z],
-    }
+    let area = dz_core::snap::bounds(&dz_core::snap::placed(&local, x, z, yaw, scale));
+    let others = neighbour_outlines(world, &app.db, &app.pick_meshes, &app.hidden_objects, area, reach * 1.5, &|_| false);
+    snap_outline(app.settings.snap_faces, &local, x, z, yaw, scale, &others, reach)
 }
 
 /// Held over the view, the key for precise work (Alt) makes the object about to be placed
@@ -4867,9 +4917,10 @@ fn place_click(app: &mut App, v: &View, mouse: Pos2, hit: Option<V3>) {
     app.place_counter = app.place_counter.wrapping_add(1);
     let seed = app.place_counter.wrapping_mul(2654435761);
     match next_place(app, seed) {
-        Some(n) => {
-            let [x, z] = snap_new(app, v, &n.model, h[0], h[2], n.yaw, n.scale);
-            place_next(app, &n, x, z, surface_y);
+        Some(mut n) => {
+            let snapped = snap_new(app, v, &n.model, h[0], h[2], n.yaw, n.scale);
+            n.yaw = snapped.yaw;
+            place_next(app, &n, snapped.at[0], snapped.at[1], surface_y);
         }
         None => {
             let why = nothing_to_place(app);
@@ -4970,7 +5021,11 @@ fn append_place_preview(app: &mut App, ctx: &egui::Context, v: &View, resp: &egu
     }
     // A single object is pulled against its neighbours as the click will pull it.
     if let ([item], false) = (items.as_mut_slice(), from_prefab) {
-        [item.1, item.2] = snap_new(app, v, &item.0, item.1, item.2, item.3, item.6);
+        let snapped = snap_new(app, v, &item.0, item.1, item.2, item.3, item.6);
+        ([item.1, item.2], item.3) = (snapped.at, snapped.yaw);
+        if let Some(face) = snapped.face {
+            app.snap_face = Some((face, ctx.cumulative_pass_nr()));
+        }
     }
 
     let Some(doc) = &app.doc else { return };
@@ -5163,6 +5218,19 @@ fn draw_view(app: &mut App, ui: &mut egui::Ui, rect: Rect, top: bool) {
                 text += &format!("   {}", t("X Y Z: other axis"));
             }
             ui.painter_at(rect).text(m + vec2(16.0, -16.0), egui::Align2::LEFT_BOTTOM, text, egui::FontId::proportional(13.0), Color32::WHITE);
+        }
+    }
+    // The side an object snapped by faces lies against, in red, while it holds.
+    if let Some((face, pass)) = app.snap_face {
+        if pass + 1 >= ctx.cumulative_pass_nr() {
+            if let Some(d) = app.doc.as_ref() {
+                let at = |p: [f32; 2]| v.project([p[0], d.world.height.sample(p[0], p[1]) + 0.3, p[1]]);
+                if let (Some(a), Some(b)) = (at(face[0]), at(face[1])) {
+                    ui.painter_at(rect).line_segment([a, b], Stroke::new(3.0_f32, Color32::from_rgb(230, 40, 40)));
+                }
+            }
+        } else {
+            app.snap_face = None;
         }
     }
     // The turn of the object about to be placed, while Shift and a drag turn it.
@@ -5443,6 +5511,11 @@ fn shortcuts(app: &mut App, ctx: &egui::Context) {
     }
     if k(Action::GizmoSpace) { app.gizmo_local = !app.gizmo_local; }
     if k(Action::TogglePlaceOnSurface) { app.place.snap_surface = !app.place.snap_surface; }
+    if k(Action::ToggleSnapFaces) {
+        app.settings.snap_faces = !app.settings.snap_faces;
+        app.settings.save();
+        app.info(if app.settings.snap_faces { t("Snap by faces") } else { t("Snap by corners") });
+    }
     if k(Action::ToggleObjectSnap) {
         app.settings.object_snap = !app.settings.object_snap;
         app.settings.save();
@@ -6384,6 +6457,7 @@ pub fn run_script(app: &mut App, ctx: &egui::Context) {
         // `forest <preset>`: the Place brush plants that forest; `forest` alone stops it.
         "forest" => if arg.is_empty() { app.forest_tool.preset = None } else { crate::library_ui::use_forest(app, &arg) },
         "objsnap" => app.settings.object_snap = arg != "0",
+        "snapfaces" => app.settings.snap_faces = arg != "0",
         // `forestedge width density jagged blend`: the brush gives its forest an edge; `forestedge 0` none.
         "forestedge" => {
             let st = &mut app.forest_tool.style;

@@ -12143,10 +12143,6 @@
   "de": "beliebig",
   "pl": "dowolne"
  },
- "Adds a forest generator with the chosen forest preset; give it shapes or surfaces in the Details.": {
-  "de": "Fügt einen Waldgenerator mit der gewählten Wald-Vorlage hinzu; geben Sie ihm in den Details Formen oder Oberflächen.",
-  "pl": "Dodaje generator lasu z wybranym presetem; w szczegółach wskaż mu kształty albo powierzchnie."
- },
  "Choose a forest first": {
   "de": "Wählen Sie zuerst einen Wald",
   "pl": "Najpierw wybierz las"
@@ -12154,18 +12150,6 @@
  "Forest brush": {
   "de": "Waldpinsel",
   "pl": "Pędzel lasu"
- },
- "Forest generator with this preset": {
-  "de": "Waldgenerator mit dieser Vorlage",
-  "pl": "Generator lasu z tym presetem"
- },
- "Forest generators": {
-  "de": "Waldgeneratoren",
-  "pl": "Generatory lasu"
- },
- "Large forests over shapes or surfaces of the mask. Click one to change it in the Details.": {
-  "de": "Große Wälder über Formen oder Oberflächen der Maske. Klicken Sie einen an, um ihn in den Details zu ändern.",
-  "pl": "Duże lasy na kształtach albo powierzchniach maski. Kliknij, aby zmienić go w szczegółach."
  },
  "Paint where the trees should grow. Each tree is chosen by the weights of the forest preset and gets the sizes of its species, as the forest generator plants them.": {
   "de": "Malen Sie dort, wo die Bäume wachsen sollen. Jeder Baum wird nach den Gewichten der Wald-Vorlage gewählt und erhält die Größen seiner Art, wie der Waldgenerator sie pflanzt.",
@@ -12182,5 +12166,45 @@
  "Remove trees": {
   "de": "Bäume entfernen",
   "pl": "Usuń drzewa"
+ },
+ "Corners": {
+  "de": "Ecken",
+  "pl": "Narożniki"
+ },
+ "Corners: a corner of the object meets a corner or a side of the next one. Faces: the object turns so its side lies flat against the side of the next one, wall against wall, and slides along it.": {
+  "de": "Ecken: Eine Ecke des Objekts trifft auf eine Ecke oder Seite des nächsten. Flächen: Das Objekt dreht sich, sodass seine Seite flach an der Seite des nächsten liegt, Wand an Wand, und gleitet daran entlang.",
+  "pl": "Narożniki: narożnik obiektu spotyka narożnik albo bok sąsiada. Ściany: obiekt obraca się tak, by jego bok przylegał płasko do boku sąsiada, ściana do ściany, i przesuwa się wzdłuż niego."
+ },
+ "Drag one onto a shape to grow a forest generator there; click one to paint with it.": {
+  "de": "Ziehen Sie eine auf eine Form, um dort einen Waldgenerator anzulegen; klicken Sie eine an, um mit ihr zu malen.",
+  "pl": "Przeciągnij na kształt, aby utworzyć tam generator lasu; kliknij, aby nim malować."
+ },
+ "Faces": {
+  "de": "Flächen",
+  "pl": "Ściany"
+ },
+ "Forest presets": {
+  "de": "Wald-Vorlagen",
+  "pl": "Presety lasów"
+ },
+ "No forest generators on the map yet.": {
+  "de": "Noch keine Waldgeneratoren auf der Karte.",
+  "pl": "Na mapie nie ma jeszcze generatorów lasu."
+ },
+ "On the map ({0})": {
+  "de": "Auf der Karte ({0})",
+  "pl": "Na mapie ({0})"
+ },
+ "Snap by corners": {
+  "de": "Einrasten an Ecken",
+  "pl": "Przyciąganie narożnikami"
+ },
+ "Snap by faces": {
+  "de": "Einrasten an Flächen",
+  "pl": "Przyciąganie ścianami"
+ },
+ "Snap by corners or by faces": {
+  "de": "Einrasten an Ecken oder Flächen",
+  "pl": "Przyciąganie narożnikami albo ścianami"
  }
 }
