@@ -1659,15 +1659,14 @@ fn forest_mode(app: &mut App, ui: &mut egui::Ui) {
     });
     // The forest generators of the map, and the forest presets to drag onto a shape for a new one.
     let forests: Vec<(u64, String, &'static str, usize)> = app.doc.as_ref().map(|d| d.world.generators.iter().filter(|g| matches!(g.kind, dz_core::library::GeneratorKind::Forest(_))).map(|g| (g.id, g.name.clone(), g.kind.type_name(), g.objects.len())).collect()).unwrap_or_default();
-    section(ui, &icons::with(icons::TREE, &t("Forests")), true, |ui| {
-        ui.label(RichText::new(tf("On the map ({0})", &[&forests.len().to_string()])).strong());
+    section(ui, &icons::with(icons::MAGIC_WAND, &tf("On the map ({0})", &[&forests.len().to_string()])), true, |ui| {
         if forests.is_empty() {
             about(ui, &t("No forest generators on the map yet."));
         } else {
             crate::library_ui::outliner_rows(app, ui, &forests, "");
         }
-        ui.add_space(4.0);
-        ui.label(RichText::new(t("Forest presets")).strong());
+    });
+    section(ui, &icons::with(icons::TREE, &t("Forest presets")), true, |ui| {
         about(ui, &t("Drag one onto a shape to grow a forest generator there; click one to paint with it."));
         crate::asset_browser::forest_tiles(app, ui);
     });

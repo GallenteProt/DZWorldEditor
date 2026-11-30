@@ -139,9 +139,9 @@ options:
   **Blend inward m**. Where a stroke meets trees already standing there is no edge, so you can paint
   a forest in several strokes, or fill gaps in one, without edges inside it.
 
-**Forests** shows the forest generators of the map, as rows with the same menu as in the
-Outliner (click one to change it in the Details), and the forest presets as tiles with the same
-pictures and menu as in the Content Browser. Drag a preset onto a shape to grow a forest generator
+**On the map** shows the forest generators of the map, as rows with the same menu as in the
+Outliner (click one to change it in the Details). **Forest presets** shows the forest presets as
+tiles with the same pictures and menu as in the Content Browser. Both fold away. Drag a preset onto a shape to grow a forest generator
 there, double-click it to edit it, or click it to paint with it.
 
 ## DayZ Editor and Object Spawner
