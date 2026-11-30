@@ -4661,15 +4661,20 @@ fn snap_new(app: &App, v: &View, model: &str, x: f32, z: f32, yaw: f32, scale: f
     }
 }
 
-/// Shift and drag in the view turns the object about to be placed, Alt as well to turn it
-/// slowly, Ctrl by angle steps. The object stays where the button went down; letting go
-/// places it with that turn, which later clicks keep until Random rotation is ticked again.
-/// True while a turn is going on, so the click is not taken as well.
+/// Held over the view, Shift turns the object about to be placed as the mouse moves sideways,
+/// with Alt as well slowly and with Ctrl by angle steps; no button is needed. The object stays
+/// where the cursor was when Shift went down, and a click places it there with that turn, which
+/// later clicks keep until Random rotation is ticked again. Letting Shift go brings the object
+/// back under the cursor; Esc gives back the turn it had. True while a turn is going on, so the
+/// click is not taken as well.
 fn place_turn_input(app: &mut App, ctx: &egui::Context, resp: &egui::Response, v: &View, modifiers: egui::Modifiers) -> bool {
+    // Shift also speeds up the camera while a button other than the left one steers it.
+    let (flying, primary_down, pressed) = ctx.input(|i| (i.pointer.secondary_down() || i.pointer.middle_down(), i.pointer.primary_down(), i.pointer.primary_pressed()));
     // Trees of a forest always turn at random.
-    if app.place_turn.is_none() && app.place.forest.is_none() && resp.drag_started_by(PointerButton::Primary) && modifiers.shift {
-        let Some(at) = ctx.input(|i| i.pointer.press_origin()) else { return false };
-        // Starts from the turn the ghost showed.
+    let can_start = modifiers.shift && !flying && !primary_down && app.place.forest.is_none() && resp.hovered() && !ctx.wants_keyboard_input();
+    if app.place_turn.is_none() && can_start {
+        let Some(at) = resp.hover_pos() else { return false };
+        // Starts from the turn the ghost shows.
         let seed = next_seed(app);
         let yaw0 = match app.place.prefab {
             Some(_) => if app.place.turned { app.place.yaw } else { 0.0 },
@@ -4678,42 +4683,47 @@ fn place_turn_input(app: &mut App, ctx: &egui::Context, resp: &egui::Response, v
                 None => return false,
             },
         };
-        app.place_turn = Some(crate::app::PlaceTurn { at, yaw0, virt: (at, at) });
-        app.place.turned = true;
-        app.place.yaw = yaw0;
+        app.place_turn = Some(crate::app::PlaceTurn { at, before: (app.place.turned, app.place.yaw), yaw0, virt: (at, at) });
     }
     let Some(mut turn) = app.place_turn else { return false };
     if ctx.input(|i| i.key_pressed(Key::Escape)) {
-        // Called off: nothing is placed, the turn stays.
+        (app.place.turned, app.place.yaw) = turn.before;
         app.place_turn = None;
         return true;
     }
-    if resp.dragged_by(PointerButton::Primary) {
-        if let Some(mouse) = resp.interact_pointer_pos() {
-            let precise = app.settings.keys.held(Hold::Precise, modifiers);
-            let (seen, last) = turn.virt;
-            let seen = seen + (mouse - last) * if precise { 0.2 } else { 1.0 };
-            turn.virt = (seen, mouse);
+    // Shift let go: the object follows the cursor again. A click that ends now began during the
+    // turn, and placed already.
+    if !modifiers.shift || flying {
+        if !primary_down {
+            app.place_turn = None;
+            return resp.clicked() || resp.drag_stopped();
+        }
+        return true;
+    }
+    if let Some(mouse) = ctx.pointer_latest_pos() {
+        let precise = app.settings.keys.held(Hold::Precise, modifiers);
+        let (seen, last) = turn.virt;
+        let seen = seen + (mouse - last) * if precise { 0.2 } else { 1.0 };
+        turn.virt = (seen, mouse);
+        // Moved, the turn is the user's: random rotation is off from now on.
+        if (seen.x - turn.at.x).abs() >= 1.0 || app.place.turned {
             let mut yaw = turn.yaw0 + (seen.x - turn.at.x) * 0.5;
             if modifiers.ctrl || modifiers.command || app.settings.keys.held(Hold::AngleSnap, modifiers) {
                 let step = app.settings.angle_step.max(0.1);
                 yaw = (yaw / step).round() * step;
             }
+            app.place.turned = true;
             app.place.yaw = yaw.rem_euclid(360.0);
-            app.place_turn = Some(turn);
-            ctx.request_repaint();
         }
-        return true;
+        app.place_turn = Some(turn);
+        ctx.request_repaint();
     }
-    app.place_turn = None;
-    // A turn left behind (the button let go elsewhere, the tool changed) places nothing.
-    if !resp.drag_stopped() {
-        return false;
+    // A click places the object where it stands, with the turn it has.
+    if pressed && resp.is_pointer_button_down_on() {
+        let (o, d) = v.ray(turn.at);
+        let hit = app.doc.as_ref().and_then(|doc| pick_terrain(&doc.world.height, o, d, v.ortho));
+        place_click(app, v, turn.at, hit);
     }
-    // Let go: placed where the button went down.
-    let (o, d) = v.ray(turn.at);
-    let hit = app.doc.as_ref().and_then(|doc| pick_terrain(&doc.world.height, o, d, v.ortho));
-    place_click(app, v, turn.at, hit);
     true
 }
 
@@ -5030,10 +5040,11 @@ fn draw_view(app: &mut App, ui: &mut egui::Ui, rect: Rect, top: bool) {
     if app.mode != Mode::Place || app.place.brush {
         app.place_turn = None;
     }
-    if let (Some(_), Some(m)) = (app.place_turn, ctx.pointer_latest_pos()) {
+    // Shown under the ghost, which stays put while the cursor moves away from it.
+    if let Some(m) = app.place_turn.map(|t| t.at).filter(|at| rect.contains(*at)) {
         let k = &app.settings.keys;
-        let text = tf("Turn {0}°  ·  {1}: slowly  ·  {2}: by steps  ·  Esc: cancel", &[&format!("{:.1}", app.place.yaw), k.hold(Hold::Precise).name(), k.hold(Hold::AngleSnap).name()]);
-        ui.painter_at(rect).text(m + vec2(16.0, -16.0), egui::Align2::LEFT_BOTTOM, text, egui::FontId::proportional(13.0), Color32::WHITE);
+        let text = tf("Turn {0}°  ·  {1}: slowly  ·  {2}: by steps  ·  click: place  ·  Esc: cancel", &[&format!("{:.1}", app.place.yaw), k.hold(Hold::Precise).name(), k.hold(Hold::AngleSnap).name()]);
+        ui.painter_at(rect).text(m + vec2(0.0, 28.0), egui::Align2::CENTER_TOP, text, egui::FontId::proportional(13.0), Color32::WHITE);
     }
     if top {
         camera_marker(app, &ui.painter_at(rect), &v);

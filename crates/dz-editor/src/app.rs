@@ -212,11 +212,13 @@ pub struct PlaceSettings {
     pub forest: Option<String>,
 }
 
-/// A turn of the object about to be placed, Shift held and the mouse dragged sideways.
+/// A turn of the object about to be placed, Shift held and the mouse moved sideways.
 #[derive(Clone, Copy)]
 pub struct PlaceTurn {
-    /// Where the button went down: the object stays there while it turns.
+    /// Where the cursor was when Shift went down: the object stays there while it turns.
     pub at: egui::Pos2,
+    /// `(turned, yaw)` of the Place tool before, given back when Esc calls the turn off.
+    pub before: (bool, f32),
     /// The turn when the drag started.
     pub yaw0: f32,
     /// Virtual cursor `(seen, last real)`, slowed while the key for precise work is held.

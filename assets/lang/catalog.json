@@ -12075,9 +12075,9 @@
   "de": "Keiner der Bäume dieses Waldes wurde auf dem Arbeitslaufwerk gefunden",
   "pl": "Żadnego z drzew tego lasu nie znaleziono na dysku roboczym"
  },
- "Turn {0}°  ·  {1}: slowly  ·  {2}: by steps  ·  Esc: cancel": {
-  "de": "Drehung {0}°  ·  {1}: langsam  ·  {2}: in Schritten  ·  Esc: abbrechen",
-  "pl": "Obrót {0}°  ·  {1}: wolno  ·  {2}: skokowo  ·  Esc: anuluj"
+ "Turn {0}°  ·  {1}: slowly  ·  {2}: by steps  ·  click: place  ·  Esc: cancel": {
+  "de": "Drehung {0}°  ·  {1}: langsam  ·  {2}: in Schritten  ·  Klick: platzieren  ·  Esc: abbrechen",
+  "pl": "Obrót {0}°  ·  {1}: wolno  ·  {2}: skokowo  ·  klik: postaw  ·  Esc: anuluj"
  },
  "Snap to objects on": {
   "de": "An Objekten einrasten: an",
@@ -12115,17 +12115,13 @@
   "de": "Bäume werden zufällig gedreht und erhalten die Größen ihrer Art, wie sie der Waldgenerator pflanzt.",
   "pl": "Drzewa dostają losowy obrót i rozmiary swojego gatunku, tak jak sadzi je generator lasu."
  },
- "The turn objects are placed with. Shift and drag in the view to turn the object before placing it; {0} as well turns it slowly.": {
-  "de": "Die Drehung, mit der Objekte platziert werden. Mit Umschalt und Ziehen in der Ansicht drehen Sie das Objekt vor dem Platzieren; mit {0} dazu langsam.",
-  "pl": "Obrót, z jakim stawiane są obiekty. Shift i przeciągnięcie w widoku obraca obiekt przed postawieniem; z {0} obraca go wolniej."
+ "The turn objects are placed with. Hold Shift and move the mouse in the view to turn the object before placing it; {0} as well turns it slowly.": {
+  "de": "Die Drehung, mit der Objekte platziert werden. Halten Sie Umschalt und bewegen Sie die Maus in der Ansicht, um das Objekt vor dem Platzieren zu drehen; mit {0} dazu langsam.",
+  "pl": "Obrót, z jakim stawiane są obiekty. Przytrzymaj Shift i ruszaj myszą w widoku, aby obrócić obiekt przed postawieniem; z {0} obraca się wolniej."
  },
- "drag": {
-  "de": "ziehen",
-  "pl": "przeciągnij"
- },
- "Turn the object, then place it where the button went down": {
-  "de": "Objekt drehen, dann dort platzieren, wo die Taste gedrückt wurde",
-  "pl": "Obróć obiekt, potem postaw go tam, gdzie wciśnięto przycisk"
+ "Hold and move the mouse to turn the object; a click places it": {
+  "de": "Halten und die Maus bewegen, um das Objekt zu drehen; ein Klick platziert es",
+  "pl": "Przytrzymaj i ruszaj myszą, aby obrócić obiekt; kliknięcie go stawia"
  },
  "Turn it slowly": {
   "de": "Langsam drehen",

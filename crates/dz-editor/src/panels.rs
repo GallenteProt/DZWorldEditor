@@ -1549,7 +1549,7 @@ fn place_mode(app: &mut App, ui: &mut egui::Ui) {
                 let field = theme::ValueField::new(&mut yaw, 0.0..=360.0).step_by(0.1)
                     .custom_formatter(|v, _| format!("{v:.1}°"))
                     .custom_parser(|s| s.trim().trim_end_matches('°').trim().replace(',', ".").parse::<f64>().ok());
-                if ui.add(field).on_hover_text(tf("The turn objects are placed with. Shift and drag in the view to turn the object before placing it; {0} as well turns it slowly.", &[app.settings.keys.hold(Hold::Precise).name()])).changed() {
+                if ui.add(field).on_hover_text(tf("The turn objects are placed with. Hold Shift and move the mouse in the view to turn the object before placing it; {0} as well turns it slowly.", &[app.settings.keys.hold(Hold::Precise).name()])).changed() {
                     app.place.yaw = yaw.rem_euclid(360.0);
                 }
             });
@@ -1601,9 +1601,9 @@ fn place_mode(app: &mut App, ui: &mut egui::Ui) {
         shortcuts(ui, |ui| {
             let k = &app.settings.keys;
             key_hints(ui, &[
-                (format!("Shift+{}", t("drag")), t("Turn the object, then place it where the button went down")),
-                (format!("Shift+{}+{}", k.hold(Hold::Precise).name(), t("drag")), t("Turn it slowly")),
-                (format!("Shift+{}+{}", k.hold(Hold::AngleSnap).name(), t("drag")), t("Turn it by angle steps")),
+                ("Shift".to_string(), t("Hold and move the mouse to turn the object; a click places it")),
+                (format!("Shift+{}", k.hold(Hold::Precise).name()), t("Turn it slowly")),
+                (format!("Shift+{}", k.hold(Hold::AngleSnap).name()), t("Turn it by angle steps")),
                 (k.text(Action::ToggleObjectSnap), t(Action::ToggleObjectSnap.name())),
             ]);
         });

@@ -83,12 +83,14 @@ slope and a scale range apply to every object placed: each object gets a random 
 An **object preset** places one of several models with its own settings; while one is chosen,
 **Rotation and size** shows and changes the preset's settings.
 
-**Turning before placing.** In **Place one** mode hold `Shift` and drag sideways in the view: the
-ghost stays where you pressed the button and turns with the mouse. Hold `Alt` as well to turn it
-slowly, or `Ctrl` to turn it by the angle step. Let go to place the object with exactly that turn;
-`Esc` stops without placing. **Random rotation** turns off by itself, and the next objects (from a
-preset or a prefab too) are placed with the same turn. The **Rotation** field shows the turn and
-lets you type one. Tick **Random rotation** again to go back to random turns.
+**Turning before placing.** In **Place one** mode hold `Shift` over the view and move the mouse
+sideways: no button is needed. The ghost stays where the cursor was when you pressed `Shift` and
+turns with the mouse. Hold `Alt` as well to turn it slowly, or `Ctrl` to turn it by the angle step.
+Click (with `Shift` still held) to place the object there with exactly that turn; let `Shift` go and
+the ghost follows the cursor again with the new turn. `Esc` gives back the turn it had. Once you
+turn it, **Random rotation** turns off by itself, and the next objects (from a preset or a prefab
+too) are placed with the same turn. The **Rotation** field shows the turn and lets you type one.
+Tick **Random rotation** again to go back to random turns.
 
 **Snap** (the magnet button next to **Surface** in the toolbar, or `K`) pulls a moved or placed
 object against the objects next to it. The editor uses the outline of each model seen from above
