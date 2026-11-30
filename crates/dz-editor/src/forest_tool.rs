@@ -297,12 +297,16 @@ fn plant(app: &mut App, model: &str, p: [f32; 2], size: f32, seed: u32, layer: O
 }
 
 /// The first dab of a stroke: it carries on the forest painted before, unless the project or the
-/// settings changed since.
+/// settings changed since, or a tree of that forest is no longer where it was left (an undo took
+/// it away, say).
 fn begin_stroke(app: &mut App) {
     let key = serde_json::to_string(&app.forest_tool.gen).unwrap_or_default();
-    let revision = app.doc.as_ref().map_or(0, |d| d.history.revision);
+    let Some(doc) = app.doc.as_ref() else { return };
+    let revision = doc.history.revision;
+    let world = &doc.world;
     let s = &mut app.forest_tool.session;
-    if s.revision != revision || s.key != key {
+    let intact = s.trees.iter().all(|t| t.id.is_none_or(|id| world.objects.get(id).is_some_and(|o| o.x == t.base.x && o.z == t.base.z)));
+    if s.revision != revision || s.key != key || !intact {
         *s = Session { key, revision, ..Default::default() };
     }
 }
@@ -321,17 +325,20 @@ pub(crate) fn finish(app: &mut App) {
     app.place_carry = 0.0;
     let change = std::mem::take(&mut app.place_stroke);
     let label = t("Paint forest");
-    if !change.is_empty() {
-        if let Some(doc) = &mut app.doc {
-            doc.history.push(label.clone(), Change::Objects(change));
-            doc.dirty.objects = true;
-        }
-        if painted && app.forest_tool.gen.ground.enabled {
-            paint_ground(app, &label);
-        }
+    if change.is_empty() {
+        // Called every frame the button is up: only a stroke of its own moves the forest on, so an
+        // undo in between still ends it.
+        return;
+    }
+    if let Some(doc) = &mut app.doc {
+        doc.history.push(label.clone(), Change::Objects(change));
+        doc.dirty.objects = true;
+    }
+    if painted && app.forest_tool.gen.ground.enabled {
+        paint_ground(app, &label);
     }
     if let Some(doc) = &app.doc {
-        if app.forest_tool.session.revision != u64::MAX {
+        if painted && app.forest_tool.session.revision != u64::MAX {
             app.forest_tool.session.revision = doc.history.revision;
         }
     }
