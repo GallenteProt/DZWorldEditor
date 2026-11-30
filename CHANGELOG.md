@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.6.0
+
+### New
+
+- **Forest tab (key 5): paint forests with a brush.**
+  - Pick a forest preset and paint where the trees should grow. Each tree is chosen by the weights of the preset and gets the sizes of its species, as the forest generator plants them. Choosing a forest sets **Density** and **Spacing** from its trees per hectare.
+  - The brush has the forest generator's own options, in the same panel the generator uses: size of the trees, clearings, max slope, margin from the edges of the map, seed, **Ground under the trees**, **More presets** (undergrowth), **Forest edge** (band width and density, jagged edge, blend inward, patches, edge presets with their share) and **Keep free of trees** (surfaces, roads, buildings).
+  - Strokes painted one after another are one forest: the edge follows the outline of all of them, also when you paint strokes side by side, so there are no seams inside the forest. The edge is shaped as you paint, so the forest keeps the shape you see, and only trees near the brush change.
+  - Trees already standing count towards the density, so painting over a forest does not plant it twice.
+  - **Ctrl** with the forest brush takes away trees and bushes only, never buildings.
+  - **On the map** lists the forest generators of the map, with the same menu as in the Outliner. **Forest presets** shows the forest presets as tiles with pictures: drag one onto a shape to grow a forest generator there, double-click it to edit it, click it to paint with it. Both sections fold away.
+  - Clicking a forest preset in the Content Browser, or **Paint with the brush** in its details, opens the Forest tab with it.
+- **Snap to objects.**
+  - The new **Snap** button next to **Ground** and **Surface** in the toolbar (key **K**) pulls a moved or placed object against the objects next to it, by the outline of their models.
+  - Its value chooses how (or press **Shift+K**): **Corners** brings a corner onto a corner or a side of the next object, so walls and fences meet end to end. **Faces** turns the object (up to 45°) so its side lies flat against the side of the next one, wall against wall, and lets it slide along; the side it lies against shows in red.
+  - Works when dragging objects over the ground and for the ghost and the click of **Place one**. Trees, bushes, road pieces and decals are not snapped to.
+- **Turn an object before placing it.** In **Place one** mode, hold **Shift** and move the mouse: the ghost stays put and turns (**Shift+Alt** slowly, **Shift+Ctrl** by the angle step). Click to place it there with that turn; **Esc** gives back the turn it had. **Random rotation** turns off by itself, and the next objects, presets and prefabs get the same turn. The new **Rotation** field shows the turn and lets you type one.
+- **Place precisely.** Hold **Alt** in **Place one** mode and the ghost follows the mouse five times slower; a click places it where the ghost is.
+- **Max slope** for the object brush of the Place tab.
+
+### Fixed
+
+- **The ghost of Place one shows exactly what the click places.** Before, a random turn, size or model of the ghost could differ from the placed object.
+- **Object presets land on roofs and floors** with **Place on top of objects**, as single models already did.
+
+### Good to know
+
+- Projects from 0.5.3 and earlier open in 0.6.0, and projects saved in 0.6.0 open in 0.5.3. The project format did not change: painted forests are ordinary objects (and a mask modifier for the ground under the trees).
+- **The tab keys follow the toolbar:** 1 Select, 2 Sculpt, 3 Paint, 4 Place, **5 Forest**, **6 Roads**, **7 Shapes**, **8 Key points**, **9 Satellite**, **0 Mission**. Roads, Shapes, Key points, Satellite and Mission each moved one key on.
+- **New keys:** **K** turns Snap on and off, **Shift+K** switches between Corners and Faces. If you gave any of these keys to something else, check **Keyboard shortcuts** (F1).
+- The **Place** tab now has a cube icon; the tree is the Forest tab. With ten tabs, their names show under the icons only when the window is wider than 1700 points.
+- **Snap** and its mode are saved in your editor settings (`settings.json`). The settings of the Forest tab are kept until you close the editor.
+
 ## 0.5.3
 
 ### New
