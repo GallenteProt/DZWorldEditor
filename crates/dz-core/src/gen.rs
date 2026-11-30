@@ -1016,10 +1016,61 @@ pub fn satellite_for_forest(img: &crate::terrain::RgbImage) -> forest_core::mask
     forest_core::mask::MaskImage { width: w as u32, height: h as u32, rgba }
 }
 
-/// Finds a preset by name, the user's own first.
-fn find_preset(name: &str, user: &[forest_core::user_presets::UserPreset]) -> Option<forest_core::user_presets::UserPreset> {
+/// Finds a forest preset by name, the user's own first, then those the program comes with.
+pub fn find_forest_preset(name: &str, user: &[forest_core::user_presets::UserPreset]) -> Option<forest_core::user_presets::UserPreset> {
     use forest_core::user_presets::UserPreset;
     user.iter().find(|p| p.name == name).cloned().or_else(|| forest_core::species::zone_presets().iter().find(|p| p.name == name).map(UserPreset::from_builtin))
+}
+
+/// The trees of a forest preset, to plant one at a time with the Place brush. Each tree is
+/// chosen by the weights of the preset and gets a size in the range of its species, as the
+/// forest generator gives it.
+#[derive(Clone, Debug, Default)]
+pub struct ForestBrush {
+    /// (model path, weight, smallest size, largest size)
+    plants: Vec<(String, f32, f32, f32)>,
+    total: f32,
+    /// Trees the preset puts in a hectare.
+    pub density_per_ha: f32,
+    /// Models of the preset not found on the work drive.
+    pub missing: Vec<String>,
+}
+
+impl ForestBrush {
+    pub fn new(preset: &forest_core::user_presets::UserPreset, assets: &AssetIndex) -> Self {
+        let vanilla = forest_core::species::vanilla_library();
+        let mut b = ForestBrush { density_per_ha: preset.density_per_ha, ..Default::default() };
+        for (model, weight) in preset.weights.iter().filter(|w| w.1 > 0.0) {
+            let Some(path) = assets.resolve(model) else {
+                b.missing.push(model.clone());
+                continue;
+            };
+            let (lo, hi) = vanilla.iter().find(|s| s.model.eq_ignore_ascii_case(model)).map(|s| (s.scale_min, s.scale_max)).unwrap_or((0.9, 1.1));
+            b.plants.push((path.to_string(), *weight, lo.min(hi), hi.max(lo)));
+            b.total += weight;
+        }
+        b
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.plants.is_empty()
+    }
+
+    /// A tree chosen by weight, and its size, from `seed`.
+    pub fn pick(&self, seed: u32) -> Option<(&str, f32)> {
+        let mut left = (seed >> 8) as f32 / (u32::MAX >> 8) as f32 * self.total;
+        let mut chosen = self.plants.first()?;
+        for p in &self.plants {
+            chosen = p;
+            left -= p.1;
+            if left <= 0.0 {
+                break;
+            }
+        }
+        // The size from other bits than the choice, so the two do not go together.
+        let k = (seed.wrapping_mul(0x9E37_79B9) >> 22) as f32 / 1023.0;
+        Some((chosen.0.as_str(), chosen.2 + (chosen.3 - chosen.2) * k))
+    }
 }
 
 /// Weights of a preset for the project's own species list, adding what it lacks.
@@ -1105,13 +1156,13 @@ pub fn generate_forest(w: &mut World, assets: &AssetIndex, req: ForestRequest, j
     project.easting_offset = 0.0;
     project.northing_offset = 0.0;
     for (layer, name) in &req.zones {
-        let preset = find_preset(name, &req.user_presets).with_context(|| format!("Unknown forest preset {name}"))?;
+        let preset = find_forest_preset(name, &req.user_presets).with_context(|| format!("Unknown forest preset {name}"))?;
         let color = w.layers.get(*layer).context("Unknown surface layer")?.color;
         let species_weights = preset_weights(&mut project, &preset, &vanilla);
         project.zones.push(ZoneDef { color: Rgb8(color), label: preset.name.clone(), density_per_ha: preset.density_per_ha, species_weights, preset_mix: Vec::new() });
     }
     for (layer, name) in &req.areas {
-        let preset = find_preset(name, &req.user_presets).with_context(|| format!("Unknown forest preset {name}"))?;
+        let preset = find_forest_preset(name, &req.user_presets).with_context(|| format!("Unknown forest preset {name}"))?;
         let species_weights = preset_weights(&mut project, &preset, &vanilla);
         // An outline that crosses itself would stop the whole forest; it is left out instead,
         // and a hole that does is dropped, as many shapes of a layer (from OpenStreetMap, say)
@@ -1142,7 +1193,7 @@ pub fn generate_forest(w: &mut World, assets: &AssetIndex, req: ForestRequest, j
     if !req.edge_presets.is_empty() {
         project.edges.preset_mix.clear();
         for (name, share) in &req.edge_presets {
-            let preset = find_preset(name, &req.user_presets).with_context(|| format!("Unknown forest preset {name}"))?;
+            let preset = find_forest_preset(name, &req.user_presets).with_context(|| format!("Unknown forest preset {name}"))?;
             let species_weights = preset_weights(&mut project, &preset, &vanilla);
             project.edges.preset_mix.push(MixEntry { name: name.clone(), share: *share, spatial: false, color_filter: None, density_per_ha: project.edges.density_per_ha, species_weights });
         }
@@ -3292,6 +3343,29 @@ pub fn grade_along(base: &mut Heightmap, line: &[[f32; 2]], width: f32, blend: f
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forest_brush_picks_by_weight_in_the_species_sizes() {
+        use forest_core::user_presets::UserPreset;
+        let assets = crate::assets::from_paths(vec!["dz\\plants\\tree\\t_betulapendula_2f.p3d".into(), "dz\\plants\\tree\\t_piceaabies_3f.p3d".into()]);
+        let preset = UserPreset { group: String::new(), name: "Mix".into(), density_per_ha: 300.0, weights: vec![("t_BetulaPendula_2f".into(), 3.0), ("t_PiceaAbies_3f".into(), 1.0), ("t_Missing".into(), 2.0)] };
+        let b = ForestBrush::new(&preset, &assets);
+        assert_eq!(b.missing, vec!["t_Missing".to_string()]);
+        assert_eq!(b.density_per_ha, 300.0);
+        let vanilla = forest_core::species::vanilla_library();
+        let range = |m: &str| vanilla.iter().find(|s| s.model.eq_ignore_ascii_case(m)).map(|s| (s.scale_min, s.scale_max)).unwrap();
+        let mut birches = 0;
+        for i in 0..4000u32 {
+            let (model, scale) = b.pick(i.wrapping_mul(2654435761)).unwrap();
+            let stem = model.rsplit('\\').next().unwrap().trim_end_matches(".p3d");
+            let (lo, hi) = range(stem);
+            assert!(scale >= lo - 1e-5 && scale <= hi + 1e-5, "{stem} {scale}");
+            birches += usize::from(stem == "t_betulapendula_2f");
+        }
+        // Three birches to one spruce.
+        assert!((2700..3300).contains(&birches), "{birches}");
+        assert!(ForestBrush::new(&UserPreset { weights: Vec::new(), ..preset }, &assets).pick(1).is_none());
+    }
 
     #[test]
     fn fence_pieces_meet_the_corners_exactly() {

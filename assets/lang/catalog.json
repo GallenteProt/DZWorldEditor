@@ -12070,5 +12070,77 @@
  "How far from the camera shapes, road lines and terrain modifier markers are drawn in the 3D view. Selected ones always show; at the largest value everything is drawn.": {
   "de": "Wie weit von der Kamera Formen, Straßenlinien und Markierungen der Geländemodifikatoren in der 3D-Ansicht gezeichnet werden. Ausgewählte sind immer sichtbar; beim größten Wert wird alles gezeichnet.",
   "pl": "Jak daleko od kamery kształty, linie dróg i znaczniki modyfikatorów terenu są rysowane w widoku 3D. Zaznaczone są zawsze widoczne; przy największej wartości rysowane jest wszystko."
+ },
+ "None of the trees of this forest were found on the work drive": {
+  "de": "Keiner der Bäume dieses Waldes wurde auf dem Arbeitslaufwerk gefunden",
+  "pl": "Żadnego z drzew tego lasu nie znaleziono na dysku roboczym"
+ },
+ "Turn {0}°  ·  {1}: slowly  ·  {2}: by steps  ·  Esc: cancel": {
+  "de": "Drehung {0}°  ·  {1}: langsam  ·  {2}: in Schritten  ·  Esc: abbrechen",
+  "pl": "Obrót {0}°  ·  {1}: wolno  ·  {2}: skokowo  ·  Esc: anuluj"
+ },
+ "Snap to objects on": {
+  "de": "An Objekten einrasten: an",
+  "pl": "Przyciąganie do obiektów: wł."
+ },
+ "Snap to objects off": {
+  "de": "An Objekten einrasten: aus",
+  "pl": "Przyciąganie do obiektów: wył."
+ },
+ "Snap to objects": {
+  "de": "An Objekten einrasten",
+  "pl": "Przyciągaj do obiektów"
+ },
+ "Moved and placed objects are pulled against the corners and sides of the objects next to them, so walls, fences and buildings meet without a gap.": {
+  "de": "Verschobene und platzierte Objekte rasten an den Ecken und Seiten der Objekte daneben ein, sodass Mauern, Zäune und Gebäude lückenlos aneinanderstoßen.",
+  "pl": "Przesuwane i stawiane obiekty przyciągają się do narożników i boków obiektów obok, więc mury, płoty i budynki stykają się bez szczeliny."
+ },
+ "Snap": {
+  "de": "Einrasten",
+  "pl": "Przyciąganie"
+ },
+ "Plants the forest {0}": {
+  "de": "Pflanzt den Wald {0}",
+  "pl": "Sadzi las {0}"
+ },
+ "Plants the trees of a forest preset, each chosen by the weights of the preset and in the sizes of its species. Choosing one sets the brush to its density.": {
+  "de": "Pflanzt die Bäume einer Wald-Vorlage, jeden nach den Gewichten der Vorlage und in den Größen seiner Art. Die Auswahl stellt den Pinsel auf ihre Dichte ein.",
+  "pl": "Sadzi drzewa z presetu lasu: każde wybrane według wag presetu i w rozmiarach swojego gatunku. Wybranie presetu ustawia pędzel na jego gęstość."
+ },
+ "{0} trees of this forest were not found on the work drive and are left out.": {
+  "de": "{0} Bäume dieses Waldes wurden auf dem Arbeitslaufwerk nicht gefunden und werden ausgelassen.",
+  "pl": "{0} drzew tego lasu nie znaleziono na dysku roboczym; zostaną pominięte."
+ },
+ "Trees turn at random and get the sizes of their species, as the forest generator plants them.": {
+  "de": "Bäume werden zufällig gedreht und erhalten die Größen ihrer Art, wie sie der Waldgenerator pflanzt.",
+  "pl": "Drzewa dostają losowy obrót i rozmiary swojego gatunku, tak jak sadzi je generator lasu."
+ },
+ "The turn objects are placed with. Shift and drag in the view to turn the object before placing it; {0} as well turns it slowly.": {
+  "de": "Die Drehung, mit der Objekte platziert werden. Mit Umschalt und Ziehen in der Ansicht drehen Sie das Objekt vor dem Platzieren; mit {0} dazu langsam.",
+  "pl": "Obrót, z jakim stawiane są obiekty. Shift i przeciągnięcie w widoku obraca obiekt przed postawieniem; z {0} obraca go wolniej."
+ },
+ "drag": {
+  "de": "ziehen",
+  "pl": "przeciągnij"
+ },
+ "Turn the object, then place it where the button went down": {
+  "de": "Objekt drehen, dann dort platzieren, wo die Taste gedrückt wurde",
+  "pl": "Obróć obiekt, potem postaw go tam, gdzie wciśnięto przycisk"
+ },
+ "Turn it slowly": {
+  "de": "Langsam drehen",
+  "pl": "Obracaj wolno"
+ },
+ "Turn it by angle steps": {
+  "de": "In Winkelschritten drehen",
+  "pl": "Obracaj o krok kąta"
+ },
+ "Paint with the brush": {
+  "de": "Mit dem Pinsel malen",
+  "pl": "Maluj pędzlem"
+ },
+ "The brush of the Place tool plants the trees of this preset where you paint.": {
+  "de": "Der Pinsel des Platzieren-Werkzeugs pflanzt die Bäume dieser Vorlage dort, wo Sie malen.",
+  "pl": "Pędzel narzędzia Place sadzi drzewa tego presetu tam, gdzie malujesz."
  }
 }

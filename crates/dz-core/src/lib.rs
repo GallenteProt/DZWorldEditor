@@ -38,6 +38,7 @@ pub mod real_terrain;
 pub mod satgen;
 pub mod satmod;
 pub mod shapes;
+pub mod snap;
 pub mod surfaces;
 pub mod team;
 pub mod terrain;

@@ -176,6 +176,8 @@ pub struct PickMesh {
     triangles: Vec<u32>,
     /// Where the model stands, for keeping grass out from under it.
     pub footprint: Footprint,
+    /// The model seen from above: the convex hull of its mesh, for snapping to it.
+    pub outline: Vec<[f32; 2]>,
 }
 
 impl PickMesh {
@@ -336,7 +338,8 @@ pub fn remember_pick_mesh(meshes: &mut HashMap<u32, std::sync::Arc<PickMesh>>, m
     }
     let positions: Vec<[f32; 3]> = m.vertices.chunks_exact(10).map(|v| [v[0], v[1], v[2]]).collect();
     let footprint = Footprint::of(&positions, &m.indices);
-    meshes.insert(m.key.0, std::sync::Arc::new(PickMesh { positions, triangles: m.indices.clone(), footprint }));
+    let outline = dz_core::snap::hull(&positions.iter().map(|p| [p[0], p[2]]).collect::<Vec<_>>());
+    meshes.insert(m.key.0, std::sync::Arc::new(PickMesh { positions, triangles: m.indices.clone(), footprint, outline }));
 }
 
 /// Ray parameter of the nearest triangle hit, in the units of `d`.
@@ -1421,6 +1424,19 @@ fn brush_objects(app: &mut App, x: f32, z: f32, erase: bool) {
         }
         app.place_counter = app.place_counter.wrapping_add(1);
         let h = app.place_counter.wrapping_mul(2654435761);
+        // A forest plants its trees, each in the sizes of its species.
+        if app.place.forest.is_some() {
+            let Some(n) = next_place(app, h) else {
+                let why = nothing_to_place(app);
+                app.warn(why);
+                return;
+            };
+            if let Some(object) = insert_posed(app, &n.model, px, pz, None, n.yaw, n.scale, false) {
+                app.place_stroke.push((object.0, None, Some(object.1)));
+                placed += 1;
+            }
+            continue;
+        }
         let model = match app.place.preset {
             Some(id) => match crate::library_ui::pick_from_preset(app, id, h) {
                 Some((m, s)) => {
@@ -1462,7 +1478,26 @@ fn finish_place_stroke(app: &mut App) {
 /// Adds an object with the placement options in force. When `surface_y` is given, places the
 /// object's base on that world height (for example a roof, floor or deck).
 pub(crate) fn insert_placed_at(app: &mut App, model: &str, x: f32, z: f32, surface_y: Option<f32>) -> Option<(u32, Obj)> {
-    let (random, align, smin, smax) = (app.place.random_yaw, app.place.align, app.place.scale_min, app.place.scale_max);
+    let seed = (x.to_bits() ^ z.to_bits().rotate_left(13)).wrapping_mul(2654435761);
+    let (yaw, scale) = pose(app, seed, app.place.random_yaw, app.place.scale_min, app.place.scale_max);
+    insert_posed(app, model, x, z, surface_y, yaw, scale, app.place.align)
+}
+
+/// The turn and size an object placed with `seed` gets: a random turn unless the object was
+/// turned by hand, and a size in the range.
+pub(crate) fn pose(app: &App, seed: u32, random: bool, smin: f32, smax: f32) -> (f32, f32) {
+    let mut yaw = if random && !app.place.turned { (seed >> 7) as f32 / (u32::MAX >> 7) as f32 * 360.0 } else { app.place.yaw };
+    // With the snap key held the turn goes by whole angle steps.
+    if app.settings.keys.held(Hold::AngleSnap, app.modifiers_now) {
+        let step = app.settings.angle_step.max(0.1);
+        yaw = ((yaw / step).round() * step).rem_euclid(360.0);
+    }
+    let k = ((seed >> 3) & 1023) as f32 / 1023.0;
+    (yaw, smin + (smax - smin) * k)
+}
+
+/// Adds an object turned and sized as given, on the target layer.
+pub(crate) fn insert_posed(app: &mut App, model: &str, x: f32, z: f32, surface_y: Option<f32>, yaw: f32, scale: f32, align: bool) -> Option<(u32, Obj)> {
     let info = app.db.get(model);
     let doc = app.doc.as_mut()?;
     let layer = doc.world.target_layer();
@@ -1472,18 +1507,18 @@ pub(crate) fn insert_placed_at(app: &mut App, model: &str, x: f32, z: f32, surfa
         return None;
     }
     let model_id = doc.world.objects.intern(model);
-    let seed = (x.to_bits() ^ z.to_bits().rotate_left(13)).wrapping_mul(2654435761);
-    let mut yaw = if random { (seed >> 7) as f32 / (u32::MAX >> 7) as f32 * 360.0 } else { 0.0 };
-    // With the snap key held a random turn goes by whole angle steps.
-    if app.settings.keys.held(Hold::AngleSnap, app.modifiers_now) {
-        let step = app.settings.angle_step.max(0.1);
-        yaw = ((yaw / step).round() * step).rem_euclid(360.0);
-    }
-    let k = ((seed >> 3) & 1023) as f32 / 1023.0;
-    let scale = smin + (smax - smin) * k;
+    let mut o = posed_object(&doc.world.height, &info, x, z, surface_y, yaw, scale, align);
+    o.model = model_id;
+    o.set_layer(layer);
+    Some((doc.world.objects.insert(o), o))
+}
+
+/// An object of a model at (x, z) turned and sized as given, resting on the ground or on
+/// `surface_y`; its model is left 0.
+fn posed_object(height: &dz_core::terrain::Heightmap, info: &dz_core::model_info::ModelInfo, x: f32, z: f32, surface_y: Option<f32>, yaw: f32, scale: f32, align: bool) -> Obj {
     // Models with a placement property are fitted to the ground by the game; tilting them too
     // would make them lean. When snapping onto another object, keep the object level.
-    let (pitch, roll) = if surface_y.is_none() && align && !info.placement.skews() { gen::slope_angles(&doc.world.height, x, z, yaw) } else { (0.0, 0.0) };
+    let (pitch, roll) = if surface_y.is_none() && align && !info.placement.skews() { gen::slope_angles(height, x, z, yaw) } else { (0.0, 0.0) };
     // The model rests on its land contact points (or its bounding-box bottom on another object).
     let base_elev = if info.contact_count > 0 {
         -info.contact_y * scale
@@ -1493,12 +1528,10 @@ pub(crate) fn insert_placed_at(app: &mut App, model: &str, x: f32, z: f32, surfa
         0.0
     };
     let elevation = match surface_y {
-        Some(sy) => (sy - doc.world.height.sample(x, z)) + base_elev,
+        Some(sy) => (sy - height.sample(x, z)) + base_elev,
         None => base_elev,
     };
-    let mut o = Obj { x, z, elevation, yaw, pitch, roll, scale, model: model_id, flags: 0 };
-    o.set_layer(layer);
-    Some((doc.world.objects.insert(o), o))
+    Obj { x, z, elevation, yaw, pitch, roll, scale, model: 0, flags: 0 }
 }
 
 /// Adds an object with the placement options in force.
@@ -1951,6 +1984,21 @@ fn apply_object_drag(app: &mut App, v: &View, mouse: Pos2, snap: bool) {
                     let g = app.settings.grid_step.max(0.01);
                     dx = ((drag.pivot[0] + dx) / g).round() * g - drag.pivot[0];
                     dz = ((drag.pivot[2] + dz) / g).round() * g - drag.pivot[2];
+                }
+                // Pulled against the objects next to it; that wins over the grid when near.
+                if app.settings.object_snap && drag.before.len() <= 200 && app.whole.is_none() {
+                    let corners: Vec<[f32; 2]> = drag.before.iter().flat_map(|(_, b)| {
+                        let info = app.db.get(world.objects.model_path(b));
+                        dz_core::snap::placed(&model_outline(&app.pick_meshes, Some(b.model), &info), b.x + dx, b.z + dz, b.yaw, b.scale)
+                    }).collect();
+                    let moving = dz_core::snap::hull(&corners);
+                    let reach = snap_reach(v, [drag.pivot[0] + dx, drag.pivot[1], drag.pivot[2] + dz]);
+                    let ids: std::collections::HashSet<u32> = drag.before.iter().map(|(id, _)| *id).collect();
+                    let others = neighbour_outlines(world, &app.db, &app.pick_meshes, &app.hidden_objects, dz_core::snap::bounds(&moving), reach, &|id| ids.contains(&id));
+                    if let Some(d) = dz_core::snap::snap_shift(&moving, &others, reach) {
+                        dx += d[0];
+                        dz += d[1];
+                    }
                 }
             }
         }
@@ -2444,25 +2492,11 @@ fn tool_input(app: &mut App, ctx: &egui::Context, resp: &egui::Response, v: &Vie
             }
         }
         Mode::Place => {
+            if place_turn_input(app, ctx, resp, v, modifiers) {
+                return;
+            }
             if resp.clicked() && !modifiers.alt {
-                let (target, surface_y) = place_target(app, v, mouse, hit);
-                if let (Some(id), Some(h)) = (app.place.prefab, target) {
-                    app.place_prefab(id, h[0], h[2]);
-                    return;
-                }
-                if let (Some(id), Some(h)) = (app.place.preset, target) {
-                    crate::library_ui::place_preset(app, id, h[0], h[2]);
-                    return;
-                }
-                app.place_counter = app.place_counter.wrapping_add(1);
-                let pick = pool_model(app, app.place_counter.wrapping_mul(2654435761));
-                match (pick, target) {
-                    (Some(m), Some(h)) => {
-                        place_model_at(app, &m, h[0], h[2], surface_y);
-                    }
-                    (None, _) => app.warn(t("Choose a model in the Content Browser first")),
-                    _ => {}
-                }
+                place_click(app, v, mouse, hit);
             }
         }
         Mode::Lines if app.line.action == LineAction::Road && app.line.roundabout_armed => {
@@ -4490,18 +4524,245 @@ fn place_target(app: &App, v: &View, mouse: Pos2, terrain_hit: Option<V3>) -> (O
     (surface.or(terrain_hit), surface.map(|p| p[1]))
 }
 
+/// What one click of the Place tool puts down next, the same the ghost shows.
+pub(crate) struct NextPlace {
+    pub model: String,
+    pub yaw: f32,
+    pub scale: f32,
+    /// Leans with the slope of the ground.
+    pub align: bool,
+}
+
+/// The model, turn and size the click with `seed` places: a tree of the forest, a model of the
+/// preset, or the chosen model. None when there is nothing to place.
+pub(crate) fn next_place(app: &mut App, seed: u32) -> Option<NextPlace> {
+    // The turn and size from other bits than the choice of model, so the two do not go together.
+    let pose_seed = seed.wrapping_mul(0x85EB_CA6B).rotate_left(13);
+    if app.place.forest.is_some() {
+        let brush = forest_brush(app)?;
+        let (model, scale) = brush.pick(seed)?;
+        // Trees always turn at random, as the forest generator plants them.
+        let yaw = (pose_seed >> 7) as f32 / (u32::MAX >> 7) as f32 * 360.0;
+        return Some(NextPlace { model: model.to_string(), yaw, scale, align: false });
+    }
+    if let Some(id) = app.place.preset {
+        let (model, (random, align, lo, hi)) = crate::library_ui::pick_in_preset(app.object_preset(id)?, seed)?;
+        let (yaw, scale) = pose(app, pose_seed, random, lo, hi);
+        return Some(NextPlace { model, yaw, scale, align });
+    }
+    let model = pool_model(app, seed)?;
+    let (yaw, scale) = pose(app, pose_seed, app.place.random_yaw, app.place.scale_min, app.place.scale_max);
+    Some(NextPlace { model, yaw, scale, align: app.place.align })
+}
+
+/// The trees of the forest preset the Place tool plants; built again when the preset or the
+/// models found on the work drive change.
+pub(crate) fn forest_brush(app: &mut App) -> Option<std::sync::Arc<gen::ForestBrush>> {
+    let name = app.place.forest.as_deref()?;
+    let key = std::sync::Arc::as_ptr(&app.assets) as usize;
+    let own = app.library.forest_presets.iter().find(|p| p.name == name);
+    if let Some((p, k, b)) = &app.forest_brush {
+        if p.name == name && *k == key && own.is_none_or(|o| o == p) {
+            return Some(b.clone());
+        }
+    }
+    let preset = crate::library_ui::forest_preset(app, name)?;
+    let brush = std::sync::Arc::new(gen::ForestBrush::new(&preset, &app.assets));
+    app.forest_brush = Some((preset, key, brush.clone()));
+    Some(brush)
+}
+
+/// Why nothing can be placed: no model chosen, or a preset or forest with nothing in it.
+fn nothing_to_place(app: &App) -> String {
+    if app.place.forest.is_some() {
+        t("None of the trees of this forest were found on the work drive")
+    } else if app.place.preset.is_some() {
+        t("This preset has no models yet")
+    } else {
+        t("Choose a model in the Content Browser first")
+    }
+}
+
+/// Puts down what `next_place` chose at (x, z), as one step to undo.
+fn place_next(app: &mut App, n: &NextPlace, x: f32, z: f32, surface_y: Option<f32>) {
+    let (auto_pad, falloff) = (app.place.auto_pad, app.place.pad_falloff);
+    let Some((id, o)) = insert_posed(app, &n.model, x, z, surface_y, n.yaw, n.scale, n.align) else { return };
+    let Some(doc) = &mut app.doc else { return };
+    doc.history.push(t("Place object"), Change::Objects(vec![(id, None, Some(o))]));
+    doc.dirty.objects = true;
+    if auto_pad && surface_y.is_none() {
+        app.add_pads(&[id], falloff);
+    }
+}
+
+/// The seed of the next click of the Place tool; the ghost shows what it places.
+fn next_seed(app: &App) -> u32 {
+    app.place_counter.wrapping_add(1).wrapping_mul(2654435761)
+}
+
+/// The outline of a model seen from above, in its own coordinates: the hull of its mesh once
+/// loaded, its box until then. Empty for a model not known.
+fn model_outline(meshes: &HashMap<u32, std::sync::Arc<PickMesh>>, model: Option<u32>, info: &dz_core::model_info::ModelInfo) -> Vec<[f32; 2]> {
+    match model.and_then(|m| meshes.get(&m)).filter(|m| m.outline.len() >= 2) {
+        Some(m) => m.outline.clone(),
+        None if info.known => dz_core::snap::box_outline(info.min, info.max),
+        None => Vec::new(),
+    }
+}
+
+/// How far, in metres, an object is pulled onto its neighbours near `p`: about 14 pixels.
+fn snap_reach(v: &View, p: V3) -> f32 {
+    (gizmo_size(v, p) * 0.16).clamp(0.02, 25.0)
+}
+
+/// The outlines on the map of the objects whose outlines come within `reach` of the box
+/// `area`, leaving out those `skip` names. Plants, road parts and decals are not snapped to.
+fn neighbour_outlines(world: &dz_core::world::World, db: &dz_core::model_info::ModelDb, meshes: &HashMap<u32, std::sync::Arc<PickMesh>>, hidden: &std::collections::HashSet<u32>, area: [f32; 4], reach: f32, skip: &dyn Fn(u32) -> bool) -> Vec<Vec<[f32; 2]>> {
+    // Origins this far out may still have a side in reach: large buildings.
+    const MARGIN: f32 = 40.0;
+    let mut found: Vec<Obj> = Vec::new();
+    world.objects.for_each_in(area[0] - reach - MARGIN, area[1] - reach - MARGIN, area[2] + reach + MARGIN, area[3] + reach + MARGIN, |id, o| {
+        if found.len() < 600 && !skip(id) && !hidden.contains(&id) && world.object_visible(o) {
+            let path = world.objects.model_path(o);
+            if !path.contains(r"\roads\parts\") && !is_plant(path) {
+                found.push(*o);
+            }
+        }
+    });
+    let mut out = Vec::new();
+    for o in found {
+        let path = world.objects.model_path(&o);
+        let info = db.get(path);
+        if crate::models::is_decal_model(path, &info) {
+            continue;
+        }
+        let outline = dz_core::snap::placed(&model_outline(meshes, Some(o.model), &info), o.x, o.z, o.yaw, o.scale);
+        let b = dz_core::snap::bounds(&outline);
+        if !outline.is_empty() && b[0] <= area[2] + reach && b[2] >= area[0] - reach && b[1] <= area[3] + reach && b[3] >= area[1] - reach {
+            out.push(outline);
+        }
+    }
+    out
+}
+
+/// Where an object of `model` turned and sized as given lands near (x, z) with Snap to objects
+/// on: pulled against the objects next to it.
+fn snap_new(app: &App, v: &View, model: &str, x: f32, z: f32, yaw: f32, scale: f32) -> [f32; 2] {
+    let Some(doc) = app.doc.as_ref().filter(|_| app.settings.object_snap) else { return [x, z] };
+    let world = &doc.world;
+    let info = app.db.get(model);
+    let id = world.objects.models.iter().position(|p| p.path.eq_ignore_ascii_case(model)).map(|i| i as u32);
+    let moving = dz_core::snap::placed(&model_outline(&app.pick_meshes, id, &info), x, z, yaw, scale);
+    let reach = snap_reach(v, [x, world.height.sample(x, z), z]);
+    let others = neighbour_outlines(world, &app.db, &app.pick_meshes, &app.hidden_objects, dz_core::snap::bounds(&moving), reach, &|_| false);
+    match dz_core::snap::snap_shift(&moving, &others, reach) {
+        Some(d) => [x + d[0], z + d[1]],
+        None => [x, z],
+    }
+}
+
+/// Shift and drag in the view turns the object about to be placed, Alt as well to turn it
+/// slowly, Ctrl by angle steps. The object stays where the button went down; letting go
+/// places it with that turn, which later clicks keep until Random rotation is ticked again.
+/// True while a turn is going on, so the click is not taken as well.
+fn place_turn_input(app: &mut App, ctx: &egui::Context, resp: &egui::Response, v: &View, modifiers: egui::Modifiers) -> bool {
+    // Trees of a forest always turn at random.
+    if app.place_turn.is_none() && app.place.forest.is_none() && resp.drag_started_by(PointerButton::Primary) && modifiers.shift {
+        let Some(at) = ctx.input(|i| i.pointer.press_origin()) else { return false };
+        // Starts from the turn the ghost showed.
+        let seed = next_seed(app);
+        let yaw0 = match app.place.prefab {
+            Some(_) => if app.place.turned { app.place.yaw } else { 0.0 },
+            None => match next_place(app, seed) {
+                Some(n) => n.yaw,
+                None => return false,
+            },
+        };
+        app.place_turn = Some(crate::app::PlaceTurn { at, yaw0, virt: (at, at) });
+        app.place.turned = true;
+        app.place.yaw = yaw0;
+    }
+    let Some(mut turn) = app.place_turn else { return false };
+    if ctx.input(|i| i.key_pressed(Key::Escape)) {
+        // Called off: nothing is placed, the turn stays.
+        app.place_turn = None;
+        return true;
+    }
+    if resp.dragged_by(PointerButton::Primary) {
+        if let Some(mouse) = resp.interact_pointer_pos() {
+            let precise = app.settings.keys.held(Hold::Precise, modifiers);
+            let (seen, last) = turn.virt;
+            let seen = seen + (mouse - last) * if precise { 0.2 } else { 1.0 };
+            turn.virt = (seen, mouse);
+            let mut yaw = turn.yaw0 + (seen.x - turn.at.x) * 0.5;
+            if modifiers.ctrl || modifiers.command || app.settings.keys.held(Hold::AngleSnap, modifiers) {
+                let step = app.settings.angle_step.max(0.1);
+                yaw = (yaw / step).round() * step;
+            }
+            app.place.yaw = yaw.rem_euclid(360.0);
+            app.place_turn = Some(turn);
+            ctx.request_repaint();
+        }
+        return true;
+    }
+    app.place_turn = None;
+    // A turn left behind (the button let go elsewhere, the tool changed) places nothing.
+    if !resp.drag_stopped() {
+        return false;
+    }
+    // Let go: placed where the button went down.
+    let (o, d) = v.ray(turn.at);
+    let hit = app.doc.as_ref().and_then(|doc| pick_terrain(&doc.world.height, o, d, v.ortho));
+    place_click(app, v, turn.at, hit);
+    true
+}
+
+/// A click of the Place tool (not the brush) at `mouse`.
+fn place_click(app: &mut App, v: &View, mouse: Pos2, hit: Option<V3>) {
+    let (target, surface_y) = place_target(app, v, mouse, hit);
+    let Some(h) = target else { return };
+    if let Some(id) = app.place.prefab {
+        app.place_prefab(id, h[0], h[2]);
+        return;
+    }
+    app.place_counter = app.place_counter.wrapping_add(1);
+    let seed = app.place_counter.wrapping_mul(2654435761);
+    match next_place(app, seed) {
+        Some(n) => {
+            let [x, z] = snap_new(app, v, &n.model, h[0], h[2], n.yaw, n.scale);
+            place_next(app, &n, x, z, surface_y);
+        }
+        None => {
+            let why = nothing_to_place(app);
+            app.warn(why);
+        }
+    }
+}
+
+/// The objects of a prefab for its ghost at `target`, turned by `yaw` degrees about its middle:
+/// (model, x, z, yaw, pitch, roll, scale, surface height).
+fn prefab_ghost(pf: &dz_core::library::Prefab, target: V3, surface_y: Option<f32>, yaw: f32) -> Vec<(String, f32, f32, f32, f32, f32, f32, Option<f32>)> {
+    let m = dz_core::world::Motion { pivot: [0.0, 0.0], yaw, shift: [target[0], target[2]] };
+    pf.items.iter().map(|it| {
+        let p = m.apply([it.x, it.z]);
+        (it.model.clone(), p[0], p[1], it.yaw + yaw, it.pitch, it.roll, it.scale, surface_y.map(|sy| sy + it.elevation))
+    }).collect()
+}
+
 /// Appends a 3D ghost preview of the object (or prefab) about to be placed either in `Mode::Place`
 /// (`Place one` mode) or while dragging models/presets/prefabs out of the Content Browser,
 /// resting on the terrain or on top of another object when `snap_surface` is on.
 fn append_place_preview(app: &mut App, ctx: &egui::Context, v: &View, resp: &egui::Response, hover: Option<V3>, objects: &mut ObjectDraw) {
     let dragging = egui::DragAndDrop::has_any_payload(ctx) && resp.contains_pointer();
-    let place_one = app.mode == Mode::Place && !app.place.brush && resp.hovered();
+    let place_one = app.mode == Mode::Place && !app.place.brush && (resp.hovered() || app.place_turn.is_some());
     if !dragging && !place_one {
         return;
     }
-    let mouse = if dragging { ctx.pointer_latest_pos() } else { resp.hover_pos() };
+    // While it is turned the object stays where the button went down.
+    let turning = app.place_turn.filter(|_| !dragging).map(|t| t.at);
+    let mouse = if dragging { ctx.pointer_latest_pos() } else { turning.or(resp.hover_pos()) };
     let Some(mouse) = mouse else { return };
-    let terrain_hit = if dragging {
+    let terrain_hit = if dragging || turning.is_some() {
         let Some(d) = app.doc.as_ref() else { return };
         let (ro, rd) = v.ray(mouse);
         pick_terrain(&d.world.height, ro, rd, v.ortho)
@@ -4513,8 +4774,11 @@ fn append_place_preview(app: &mut App, ctx: &egui::Context, v: &View, resp: &egu
 
     // Collect (model_path, world_x, world_z, yaw, pitch, roll, scale, surface_y) items to ghost.
     let mut items: Vec<(String, f32, f32, f32, f32, f32, f32, Option<f32>)> = Vec::new();
-    let seed = app.place_counter.wrapping_add(1).wrapping_mul(2654435761);
+    let seed = next_seed(app);
     let mut from_prefab = false;
+    let mut align = app.place.align;
+    // Turned by hand, everything placed takes that turn.
+    let turned = app.place.turned.then_some(app.place.yaw);
 
     if dragging {
         use crate::asset_browser::Pick;
@@ -4536,9 +4800,7 @@ fn append_place_preview(app: &mut App, ctx: &egui::Context, v: &View, resp: &egu
                 Pick::Prefab(id) => {
                     if let Some(pf) = app.prefab(*id) {
                         from_prefab = true;
-                        for it in &pf.items {
-                            items.push((it.model.clone(), target[0] + it.x, target[2] + it.z, it.yaw, it.pitch, it.roll, it.scale, surface_y.map(|sy| sy + it.elevation)));
-                        }
+                        items.extend(prefab_ghost(pf, target, surface_y, turned.unwrap_or(0.0)));
                     }
                 }
                 _ => {}
@@ -4547,36 +4809,29 @@ fn append_place_preview(app: &mut App, ctx: &egui::Context, v: &View, resp: &egu
         if !models.is_empty() {
             let layout = crate::asset_browser::drop_layout(app, &models.iter().map(|(m, smax, _, _)| (m.clone(), *smax)).collect::<Vec<_>>());
             for ((m, _, rand_yaw, scale), (_, dx, dz)) in models.into_iter().zip(layout) {
-                let yaw = if rand_yaw { (seed >> 7) as f32 / (u32::MAX >> 7) as f32 * 360.0 } else { 0.0 };
+                let yaw = match turned {
+                    Some(y) => y,
+                    None if rand_yaw => (seed >> 7) as f32 / (u32::MAX >> 7) as f32 * 360.0,
+                    None => app.place.yaw,
+                };
                 items.push((m, target[0] + dx, target[2] + dz, yaw, 0.0, 0.0, scale, surface_y));
             }
         }
     } else if let Some(pid) = app.place.prefab {
         if let Some(pf) = app.prefab(pid) {
             from_prefab = true;
-            for it in &pf.items {
-                items.push((it.model.clone(), target[0] + it.x, target[2] + it.z, it.yaw, it.pitch, it.roll, it.scale, surface_y.map(|sy| sy + it.elevation)));
-            }
+            items.extend(prefab_ghost(pf, target, surface_y, turned.unwrap_or(0.0)));
         }
-    } else if let Some(pid) = app.place.preset {
-        if let Some(pr) = app.object_preset(pid) {
-            if let Some((m, _)) = pr.items.first() {
-                let yaw = if pr.random_yaw { (seed >> 7) as f32 / (u32::MAX >> 7) as f32 * 360.0 } else { 0.0 };
-                let scale = (pr.scale_min + pr.scale_max) * 0.5;
-                items.push((m.clone(), target[0], target[2], yaw, 0.0, 0.0, scale, surface_y));
-            }
-        }
-    } else if let Some(m) = pool_model(app, seed) {
-        let mut yaw = if app.place.random_yaw { (seed >> 7) as f32 / (u32::MAX >> 7) as f32 * 360.0 } else { 0.0 };
-        if app.settings.keys.held(Hold::AngleSnap, app.modifiers_now) {
-            let step = app.settings.angle_step.max(0.1);
-            yaw = ((yaw / step).round() * step).rem_euclid(360.0);
-        }
-        let scale = (app.place.scale_min + app.place.scale_max) * 0.5;
-        items.push((m, target[0], target[2], yaw, 0.0, 0.0, scale, surface_y));
+    } else if let Some(n) = next_place(app, seed) {
+        align = n.align;
+        items.push((n.model, target[0], target[2], n.yaw, 0.0, 0.0, n.scale, surface_y));
     }
     if items.is_empty() {
         return;
+    }
+    // A single object is pulled against its neighbours as the click will pull it.
+    if let ([item], false) = (items.as_mut_slice(), from_prefab) {
+        [item.1, item.2] = snap_new(app, v, &item.0, item.1, item.2, item.3, item.6);
     }
 
     let Some(doc) = &app.doc else { return };
@@ -4589,24 +4844,12 @@ fn append_place_preview(app: &mut App, ctx: &egui::Context, v: &View, resp: &egu
     let mut requests: Vec<(u32, String)> = Vec::new();
     const GHOST_TINT: [f32; 4] = [0.45, 1.0, 0.65, 0.32];
 
-    for (model, x, z, yaw, mut pitch, mut roll, scale, sy) in items {
+    for (model, x, z, yaw, pitch, roll, scale, sy) in items {
         let info = app.db.get(&model);
-        if sy.is_none() && app.place.align && !from_prefab && !info.placement.skews() {
-            (pitch, roll) = gen::slope_angles(&world.height, x, z, yaw);
+        let mut o = posed_object(&world.height, &info, x, z, sy, yaw, scale, align && !from_prefab);
+        if from_prefab {
+            (o.pitch, o.roll) = (pitch, roll);
         }
-        let base_elev = if info.contact_count > 0 {
-            -info.contact_y * scale
-        } else if sy.is_some() && info.known {
-            -info.min[1] * scale
-        } else {
-            0.0
-        };
-        let ground = world.height.sample(x, z);
-        let elevation = match sy {
-            Some(y) => (y - ground) + base_elev,
-            None => base_elev,
-        };
-        let o = Obj { x, z, elevation, yaw, pitch, roll, scale, model: 0, flags: 0 };
         let y = ObjectStore::origin_y(&o, &world.height);
         let (placed_m, placed_y) = placed_matrix(&o, &info, &world.height, y);
 
@@ -4782,6 +5025,15 @@ fn draw_view(app: &mut App, ui: &mut egui::Ui, rect: Rect, top: bool) {
             }
             ui.painter_at(rect).text(m + vec2(16.0, -16.0), egui::Align2::LEFT_BOTTOM, text, egui::FontId::proportional(13.0), Color32::WHITE);
         }
+    }
+    // The turn of the object about to be placed, while Shift and a drag turn it.
+    if app.mode != Mode::Place || app.place.brush {
+        app.place_turn = None;
+    }
+    if let (Some(_), Some(m)) = (app.place_turn, ctx.pointer_latest_pos()) {
+        let k = &app.settings.keys;
+        let text = tf("Turn {0}°  ·  {1}: slowly  ·  {2}: by steps  ·  Esc: cancel", &[&format!("{:.1}", app.place.yaw), k.hold(Hold::Precise).name(), k.hold(Hold::AngleSnap).name()]);
+        ui.painter_at(rect).text(m + vec2(16.0, -16.0), egui::Align2::LEFT_BOTTOM, text, egui::FontId::proportional(13.0), Color32::WHITE);
     }
     if top {
         camera_marker(app, &ui.painter_at(rect), &v);
@@ -5040,6 +5292,11 @@ fn shortcuts(app: &mut App, ctx: &egui::Context) {
     }
     if k(Action::GizmoSpace) { app.gizmo_local = !app.gizmo_local; }
     if k(Action::TogglePlaceOnSurface) { app.place.snap_surface = !app.place.snap_surface; }
+    if k(Action::ToggleObjectSnap) {
+        app.settings.object_snap = !app.settings.object_snap;
+        app.settings.save();
+        app.info(if app.settings.object_snap { t("Snap to objects on") } else { t("Snap to objects off") });
+    }
     for (a, v) in [(Action::View3d, ViewMode::Perspective), (Action::View2d, ViewMode::Top), (Action::ViewSplit, ViewMode::Split)] {
         if k(a) { app.view_mode = v; }
     }
@@ -5972,6 +6229,16 @@ pub fn run_script(app: &mut App, ctx: &egui::Context) {
             }
         }
         "model" => app.place.model = Some(arg),
+        // `forest <preset>`: the Place brush plants that forest; `forest` alone stops it.
+        "forest" => if arg.is_empty() { app.place.forest = None } else { crate::library_ui::use_forest(app, &arg) },
+        "objsnap" => app.settings.object_snap = arg != "0",
+        // `placeyaw 30`: objects are placed turned 30 degrees, as after a turn by hand.
+        "placeyaw" if !nums.is_empty() => (app.place.turned, app.place.yaw) = (true, nums[0]),
+        "bodydrag" => app.settings.drag_by_body = arg != "0",
+        "placestate" => {
+            let n = app.doc.as_ref().map_or(0, |d| d.world.objects.len());
+            eprintln!("PLACESTATE cursor={:?} yaw={:.2} turned={} random={} forest={:?} brush={} density={:.2} spacing={:.2} objects={n} undo={:?}", app.cursor_ground, app.place.yaw, app.place.turned, app.place.random_yaw, app.place.forest, app.place.brush, app.place.brush_density, app.place.brush_spacing, app.doc.as_ref().and_then(|d| d.history.undo_label()));
+        }
         // The scale range of the Place tool: `placescale 0.8 1.4`.
         "placescale" if nums.len() >= 2 => (app.place.scale_min, app.place.scale_max) = (nums[0], nums[1]),
         "undo" => app.undo(),

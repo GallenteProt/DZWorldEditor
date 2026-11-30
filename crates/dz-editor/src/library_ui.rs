@@ -1543,9 +1543,23 @@ pub(crate) fn duplicate_object_preset(app: &mut App, id: u64) {
 }
 
 /// A forest preset as it stands now, from the library or the ones the program comes with.
-fn forest_preset(app: &App, name: &str) -> Option<forest_core::user_presets::UserPreset> {
-    use forest_core::user_presets::UserPreset;
-    app.library.forest_presets.iter().find(|p| p.name == name).cloned().or_else(|| forest_core::species::zone_presets().iter().find(|p| p.name == name).map(UserPreset::from_builtin))
+pub(crate) fn forest_preset(app: &App, name: &str) -> Option<forest_core::user_presets::UserPreset> {
+    gen::find_forest_preset(name, &app.library.forest_presets)
+}
+
+/// The Place tool plants the trees of this forest preset with its brush, at the density of
+/// the preset.
+pub(crate) fn use_forest(app: &mut App, name: &str) {
+    app.place.forest = Some(name.to_string());
+    app.place.preset = None;
+    app.place.prefab = None;
+    app.place.brush = true;
+    if let Some(p) = forest_preset(app, name) {
+        // Per hectare to per 100 m², and room enough between the trees to reach it.
+        let per_100 = (p.density_per_ha / 100.0).clamp(0.05, 40.0);
+        app.place.brush_density = per_100;
+        app.place.brush_spacing = ((100.0 / per_100).sqrt() * 0.5).clamp(1.0, 12.0);
+    }
 }
 
 pub(crate) fn duplicate_forest_preset(app: &mut App, name: &str) {
@@ -1562,6 +1576,11 @@ pub(crate) fn remove_forest_preset(app: &mut App, name: &str) {
     app.lib_dirty = true;
 }
 
+/// The button that takes a forest preset to the brush of the Place tool.
+fn paint_forest_button(ui: &mut egui::Ui) -> bool {
+    ui.button(t("Paint with the brush")).on_hover_text(t("The brush of the Place tool plants the trees of this preset where you paint.")).clicked()
+}
+
 fn forest_preset_details(app: &mut App, ui: &mut egui::Ui, name: &str) {
     let Some(current) = forest_preset(app, name) else { app.edit_forest = None; return };
     let index = app.library.forest_presets.iter().position(|p| p.name == name);
@@ -1572,6 +1591,7 @@ fn forest_preset_details(app: &mut App, ui: &mut egui::Ui, name: &str) {
         ui.label(format!("{}: {:.0}", t("Per hectare"), current.density_per_ha));
         for (m, k) in current.weights.iter().take(30) { ui.label(format!("{k:.2}  {m}")); }
         ui.horizontal_wrapped(|ui| {
+            if paint_forest_button(ui) { use_forest(app, name); app.mode = crate::app::Mode::Place; }
             if ui.button(t("Duplicate")).clicked() { duplicate_forest_preset(app, name); }
             if ui.button(t("Add to the project")).clicked() { add_forest(app, name, None); }
         });
@@ -1608,6 +1628,7 @@ fn forest_preset_details(app: &mut App, ui: &mut egui::Ui, name: &str) {
     if changed { app.lib_dirty = true; }
     if let Some(n) = renamed { app.edit_forest = Some(n); }
     ui.horizontal_wrapped(|ui| {
+        if paint_forest_button(ui) { let n = app.library.forest_presets[index].name.clone(); use_forest(app, &n); app.mode = crate::app::Mode::Place; }
         if ui.button(t("Duplicate")).clicked() { let n = app.library.forest_presets[index].name.clone(); duplicate_forest_preset(app, &n); }
         if ui.button(t("Add to the project")).clicked() { let n = app.library.forest_presets[index].name.clone(); add_forest(app, &n, None); }
         if ui.button(t("Delete")).clicked() { let n = app.library.forest_presets[index].name.clone(); remove_forest_preset(app, &n); }
@@ -2848,20 +2869,29 @@ pub fn take_sample(app: &mut App, x: f32, z: f32) {
 
 /// A model of an object preset chosen by weight, with the preset's placement options.
 pub fn pick_from_preset(app: &mut App, id: u64, seed: u32) -> Option<(String, (bool, bool, f32, f32))> {
-    let p = app.object_preset(id).cloned()?;
+    let p = app.object_preset(id)?;
+    let pick = pick_in_preset(p, seed);
+    if pick.is_none() {
+        app.warn(t("This preset has no models yet"));
+    }
+    pick
+}
+
+/// A model of an object preset chosen by weight from `seed`, with the preset's options
+/// (random rotation, align to slope, smallest and largest size).
+pub fn pick_in_preset(p: &dz_core::library::ObjectPreset, seed: u32) -> Option<(String, (bool, bool, f32, f32))> {
     let total: f32 = p.items.iter().map(|i| i.1).sum();
     if p.items.is_empty() || total <= 0.0 {
-        app.warn(t("This preset has no models yet"));
         return None;
     }
     let mut pick = ((seed >> 8) as f32 / (u32::MAX >> 8) as f32) * total;
-    let mut model = p.items[0].0.clone();
+    let mut model = &p.items[0].0;
     for (m, w) in &p.items {
-        model = m.clone();
+        model = m;
         pick -= w;
         if pick <= 0.0 { break; }
     }
-    Some((model, (p.random_yaw, p.align, p.scale_min, p.scale_max)))
+    Some((model.clone(), (p.random_yaw, p.align, p.scale_min, p.scale_max)))
 }
 
 /// Places one model of an object preset.

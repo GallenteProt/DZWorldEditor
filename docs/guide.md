@@ -25,8 +25,8 @@ tab has a page of its own:
 * **Toolbar**: Save, Undo and Redo, the nine tabs (keys 1-9), the gizmo (Move, Rotate, Scale, Copy in
   a row, and World or Local axes), snapping (the grid: when on, moving along an arrow or over the
   ground goes by its step, 1 m at first, as Ctrl does while held; the angle step that Ctrl turns
-  by; **Ground**, objects that stick to the ground; and **Surface**, placing objects on top of other
-  objects, `Shift+End`), the views (3D, 2D, 3D | 2D) and **Build** and **Play**.
+  by; **Ground**, objects that stick to the ground; **Surface**, placing objects on top of other
+  objects, `Shift+End`; and **Snap**, objects pulled against the objects next to them, `K`), the views (3D, 2D, 3D | 2D) and **Build** and **Play**.
 * **Tools** (left): the settings of the current tab. The panel is named after the tab.
 * **Viewport**: the map in 3D, in 2D, or both side by side, with a thin yellow frame.
 * **Outliner** (right): terrain, mask and satellite modifiers, generators, roads and object

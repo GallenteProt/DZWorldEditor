@@ -574,6 +574,12 @@ pub(crate) fn toolbar_contents(app: &mut App, ui: &mut egui::Ui) {
             if snap_pill(ui, surface, icons::STACK, tip.clone(), |ui| {
                 if ui.add(egui::Label::new(RichText::new(t("Surface")).color(if surface { theme::TEXT } else { theme::TEXT_DIM })).sense(egui::Sense::click())).on_hover_text(tip).clicked() { app.place.snap_surface = !surface; }
             }) { app.place.snap_surface = !surface; }
+            let snap = app.settings.object_snap;
+            let tip = format!("{}
+{}", keys.tip(Action::ToggleObjectSnap), t("Moved and placed objects are pulled against the corners and sides of the objects next to them, so walls, fences and buildings meet without a gap."));
+            if snap_pill(ui, snap, icons::MAGNET, tip.clone(), |ui| {
+                if ui.add(egui::Label::new(RichText::new(t("Snap")).color(if snap { theme::TEXT } else { theme::TEXT_DIM })).sense(egui::Sense::click())).on_hover_text(tip).clicked() { app.settings.object_snap = !snap; changed = true; }
+            }) { app.settings.object_snap = !snap; changed = true; }
             if changed { app.settings.save(); }
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
@@ -1413,6 +1419,7 @@ fn place_mode(app: &mut App, ui: &mut egui::Ui) {
     section(ui, &icons::with(icons::TREE_EVERGREEN, &t("Place objects")), true, |ui| {
         let preset = app.place.preset.and_then(|id| app.object_preset(id)).map(|p| app.object_preset_name(p));
         let (badge_icon, badge_text, active) = match (&preset, &app.place.model) {
+            _ if app.place.forest.is_some() => (icons::TREE, tf("Plants the forest {0}", &[app.place.forest.as_deref().unwrap_or_default()]), true),
             (Some(p), _) => (icons::PACKAGE, tf("Places the preset {0}", &[p]), true),
             (None, Some(m)) => (icons::CUBE, tf("Places {0}", &[m.rsplit('\\').next().unwrap_or(m)]), true),
             (None, None) => (icons::TREE_EVERGREEN, t("Choose a model in the Content Browser"), false),
@@ -1428,9 +1435,31 @@ fn place_mode(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(2.0);
         let items = crate::library_ui::preset_items(app);
         let (thumbs, selected) = (app.thumbs.handle(), app.browser.presets().first().copied());
+        let before = app.place.preset;
         crate::library_ui::object_preset_slot(ui, &t("Object preset"), "place_preset", &mut app.place.preset, &items, &thumbs, selected);
+        if app.place.preset.is_some() && app.place.preset != before {
+            app.place.forest = None;
+        }
+        // The trees of a forest preset, planted by the brush as the forest generator plants them.
+        row(ui, &t("Forest"), |ui| {
+            let names: Vec<String> = app.library.forest_presets.iter().map(|p| p.name.clone()).chain(dz_core::gen::forest_preset_names()).collect();
+            let shown = app.place.forest.clone().unwrap_or_else(|| t("(none)"));
+            egui::ComboBox::from_id_salt("place_forest").selected_text(shown).width(ui.available_width()).show_ui(ui, |ui| {
+                if ui.selectable_label(app.place.forest.is_none(), t("(none)")).clicked() {
+                    app.place.forest = None;
+                }
+                for n in names {
+                    if ui.selectable_label(app.place.forest.as_deref() == Some(n.as_str()), &n).clicked() {
+                        crate::library_ui::use_forest(app, &n);
+                    }
+                }
+            }).response.on_hover_text(t("Plants the trees of a forest preset, each chosen by the weights of the preset and in the sizes of its species. Choosing one sets the brush to its density."));
+        });
+        if let Some(missing) = crate::viewport::forest_brush(app).map(|b| b.missing.len()).filter(|n| *n > 0) {
+            about(ui, &tf("{0} trees of this forest were not found on the work drive and are left out.", &[&missing.to_string()]));
+        }
         let pool = app.place.pool.len();
-        if app.place.preset.is_none() && pool > 1 && app.place.model.as_ref().is_some_and(|m| app.place.pool.contains(m)) {
+        if app.place.preset.is_none() && app.place.forest.is_none() && pool > 1 && app.place.model.as_ref().is_some_and(|m| app.place.pool.contains(m)) {
             ui.add_space(2.0);
             theme::card(ui, theme::BORDER, |ui| {
                 ui.horizontal(|ui| {
@@ -1481,6 +1510,10 @@ fn place_mode(app: &mut App, ui: &mut egui::Ui) {
         }
     });
     section(ui, &icons::with(icons::ARROWS_CLOCKWISE, &t("Rotation and size")), true, |ui| {
+        if app.place.forest.is_some() {
+            about(ui, &t("Trees turn at random and get the sizes of their species, as the forest generator plants them."));
+            return;
+        }
         // A preset places its models with its own options, so those are the ones shown here.
         let own_preset = app.place.preset.and_then(|id| app.library.objects.iter().position(|p| p.id == id));
         let built_in_preset = if own_preset.is_none() {
@@ -1498,8 +1531,30 @@ fn place_mode(app: &mut App, ui: &mut egui::Ui) {
         } else if built_in_preset.is_some() {
             about(ui, &t("A built-in preset. Duplicate it to make your own version."));
         }
+        // Turned by hand, the turn is used instead of a random one until this is ticked again.
+        let random_now = random && !app.place.turned;
+        let mut ticked = random_now;
+        ui.add_enabled_ui(built_in_preset.is_none() || app.place.turned, |ui| {
+            theme::check_row(ui, &mut ticked, t("Random rotation"));
+        });
+        if ticked != random_now {
+            if ticked {
+                app.place.turned = false;
+            }
+            random = ticked;
+        }
+        if !(random && !app.place.turned) {
+            row(ui, &t("Rotation"), |ui| {
+                let mut yaw = app.place.yaw;
+                let field = theme::ValueField::new(&mut yaw, 0.0..=360.0).step_by(0.1)
+                    .custom_formatter(|v, _| format!("{v:.1}°"))
+                    .custom_parser(|s| s.trim().trim_end_matches('°').trim().replace(',', ".").parse::<f64>().ok());
+                if ui.add(field).on_hover_text(tf("The turn objects are placed with. Shift and drag in the view to turn the object before placing it; {0} as well turns it slowly.", &[app.settings.keys.hold(Hold::Precise).name()])).changed() {
+                    app.place.yaw = yaw.rem_euclid(360.0);
+                }
+            });
+        }
         ui.add_enabled_ui(built_in_preset.is_none(), |ui| {
-            theme::check_row(ui, &mut random, t("Random rotation"));
             theme::check_row(ui, &mut align, t("Align to slope"));
             row(ui, &t("Scale"), |ui| {
                 let tip = t("Each placed object gets a random size in this range.");
@@ -1542,6 +1597,16 @@ fn place_mode(app: &mut App, ui: &mut egui::Ui) {
     });
     if app.place.brush {
         shortcuts(ui, |ui| brush_hints(app, ui, Some("Remove objects"), false, true, false));
+    } else {
+        shortcuts(ui, |ui| {
+            let k = &app.settings.keys;
+            key_hints(ui, &[
+                (format!("Shift+{}", t("drag")), t("Turn the object, then place it where the button went down")),
+                (format!("Shift+{}+{}", k.hold(Hold::Precise).name(), t("drag")), t("Turn it slowly")),
+                (format!("Shift+{}+{}", k.hold(Hold::AngleSnap).name(), t("drag")), t("Turn it by angle steps")),
+                (k.text(Action::ToggleObjectSnap), t(Action::ToggleObjectSnap.name())),
+            ]);
+        });
     }
 }
 

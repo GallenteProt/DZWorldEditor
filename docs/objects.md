@@ -83,6 +83,28 @@ slope and a scale range apply to every object placed: each object gets a random 
 An **object preset** places one of several models with its own settings; while one is chosen,
 **Rotation and size** shows and changes the preset's settings.
 
+**Turning before placing.** In **Place one** mode hold `Shift` and drag sideways in the view: the
+ghost stays where you pressed the button and turns with the mouse. Hold `Alt` as well to turn it
+slowly, or `Ctrl` to turn it by the angle step. Let go to place the object with exactly that turn;
+`Esc` stops without placing. **Random rotation** turns off by itself, and the next objects (from a
+preset or a prefab too) are placed with the same turn. The **Rotation** field shows the turn and
+lets you type one. Tick **Random rotation** again to go back to random turns.
+
+**Snap** (the magnet button next to **Surface** in the toolbar, or `K`) pulls a moved or placed
+object against the objects next to it. The editor uses the outline of each model seen from above
+(its mesh, or its box until the mesh has loaded) and brings a corner of the object onto a corner of
+its neighbour, or onto a side, so walls, fences and buildings meet without a gap. Ends that fit
+together whole win over a single corner. Trees, bushes, road pieces and decals are not snapped to.
+Snap works when you drag objects over the ground and for the ghost and the click in **Place one**.
+
+**Forests with the brush.** Pick a forest preset in the **Forest** list of the Place panel, click
+it in the Content Browser, or press **Paint with the brush** in its details. The brush then plants
+the trees of the preset: each tree is chosen by the weights of the preset, gets the size range of
+its species and a random turn, as the forest generator plants them. Choosing a forest sets
+**Density** and **Spacing** from the preset's trees per hectare; you can change them after. A
+stroke is one step to undo, and `Ctrl` with the brush removes trees as it removes other objects.
+Trees of the preset that are not on your `P:\` drive are left out, and the panel says how many.
+
 ## DayZ Editor and Object Spawner
 
 `File > Import` and `File > Export` also read and write **DayZ Editor** (`.dze`) and
