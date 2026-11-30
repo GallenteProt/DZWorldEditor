@@ -369,6 +369,8 @@ fn shape(app: &mut App) {
     let e = &g.project.edges;
     let reach = (e.band_width_m + e.jagged_m.max(0.0) + e.blend_inside_m.max(0.0)) as f32;
     let mut session = std::mem::take(&mut app.forest_tool.session);
+    // How deep each spot lies in everything painted, strokes side by side included.
+    let depths = fb::ZoneDepth::new(&session.dabs);
     let mut stroke = std::mem::take(&mut app.place_stroke);
     let ours: HashSet<u32> = session.trees.iter().filter_map(|t| t.id).collect();
     if let Some(doc) = app.doc.as_mut() {
@@ -376,7 +378,7 @@ fn shape(app: &mut App) {
         for tree in &mut session.trees {
             let b = tree.base;
             let p = [b.x, b.z];
-            let depth = fb::zone_depth(&session.dabs, p);
+            let depth = depths.at(p);
             let fate = match tree.layer {
                 None => fb::edge_fate(&g, per_ha, p, depth, &noise),
                 Some(_) if fb::layer_stays(&g, p, depth, &noise) => EdgeFate::Inside,

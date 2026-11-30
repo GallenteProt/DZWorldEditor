@@ -186,6 +186,124 @@ pub fn zone_depth(dabs: &[([f32; 2], f32)], p: [f32; 2]) -> f32 {
     dabs.iter().map(|(c, r)| r - (c[0] - p[0]).hypot(c[1] - p[1])).fold(f32::MIN, f32::max)
 }
 
+/// How deep points lie inside the zone painted by dabs `(centre, radius)`: the distance to its
+/// outline, worked out on a grid over the whole zone. Where strokes lie side by side, a point
+/// between them is near the rim of each circle but deep inside the zone, and this says so;
+/// [`zone_depth`] alone would make a band of edge there.
+pub struct ZoneDepth {
+    x0: f32,
+    z0: f32,
+    cell: f32,
+    w: usize,
+    h: usize,
+    /// Distance in metres from each cell's middle to the outline; 0 outside.
+    dist: Vec<f32>,
+    dabs: Vec<([f32; 2], f32)>,
+}
+
+impl ZoneDepth {
+    pub fn new(dabs: &[([f32; 2], f32)]) -> Self {
+        let dabs = dabs.to_vec();
+        let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+        for (c, r) in &dabs {
+            lo = [lo[0].min(c[0] - r), lo[1].min(c[1] - r)];
+            hi = [hi[0].max(c[0] + r), hi[1].max(c[1] + r)];
+        }
+        if dabs.is_empty() {
+            return Self { x0: 0.0, z0: 0.0, cell: 1.0, w: 0, h: 0, dist: Vec::new(), dabs };
+        }
+        // Half a metre for a small zone, coarser for a large one: at most about 4 million cells.
+        let span = ((hi[0] - lo[0]) * (hi[1] - lo[1])).max(1.0);
+        let cell = (span / 4.0e6).sqrt().max(0.5);
+        // A cell of margin all round, outside the zone.
+        let (x0, z0) = (lo[0] - cell, lo[1] - cell);
+        let (w, h) = (((hi[0] - x0) / cell) as usize + 2, ((hi[1] - z0) / cell) as usize + 2);
+        let mut inside = vec![false; w * h];
+        for (c, r) in &dabs {
+            let (i0, i1) = (((c[0] - r - x0) / cell).floor().max(0.0) as usize, (((c[0] + r - x0) / cell).ceil() as usize).min(w - 1));
+            let (j0, j1) = (((c[1] - r - z0) / cell).floor().max(0.0) as usize, (((c[1] + r - z0) / cell).ceil() as usize).min(h - 1));
+            for j in j0..=j1 {
+                let pz = z0 + (j as f32 + 0.5) * cell;
+                for i in i0..=i1 {
+                    let px = x0 + (i as f32 + 0.5) * cell;
+                    if (px - c[0]).powi(2) + (pz - c[1]).powi(2) <= r * r {
+                        inside[j * w + i] = true;
+                    }
+                }
+            }
+        }
+        // Squared distance to the nearest cell outside, by rows then by columns (Felzenszwalb).
+        const FAR: f64 = 1e18;
+        let mut sq: Vec<f64> = inside.iter().map(|i| if *i { FAR } else { 0.0 }).collect();
+        let n = w.max(h);
+        let (mut f, mut d, mut v, mut z) = (vec![0.0; n], vec![0.0; n], vec![0usize; n], vec![0.0; n + 1]);
+        for j in 0..h {
+            f[..w].copy_from_slice(&sq[j * w..(j + 1) * w]);
+            edt_1d(&f[..w], &mut d[..w], &mut v, &mut z);
+            sq[j * w..(j + 1) * w].copy_from_slice(&d[..w]);
+        }
+        for i in 0..w {
+            for j in 0..h {
+                f[j] = sq[j * w + i];
+            }
+            edt_1d(&f[..h], &mut d[..h], &mut v, &mut z);
+            for j in 0..h {
+                sq[j * w + i] = d[j];
+            }
+        }
+        // From the middle of a cell inside to the outline, halfway to the cell outside.
+        let dist = sq.iter().map(|s| if *s > 0.0 { ((s.sqrt() - 0.5) * cell as f64).max(0.0) as f32 } else { 0.0 }).collect();
+        Self { x0, z0, cell, w, h, dist, dabs }
+    }
+
+    /// How far `p` lies inside the zone, in metres; negative outside it.
+    pub fn at(&self, p: [f32; 2]) -> f32 {
+        // The circles alone never say deeper than it is, and are exact near a single rim.
+        let near = zone_depth(&self.dabs, p);
+        if near < 0.0 || self.w == 0 {
+            return near;
+        }
+        let (i, j) = (((p[0] - self.x0) / self.cell) as usize, ((p[1] - self.z0) / self.cell) as usize);
+        let grid = if i < self.w && j < self.h { self.dist[j * self.w + i] } else { 0.0 };
+        near.max(grid)
+    }
+}
+
+/// One pass of the squared distance transform over a line of cells (Felzenszwalb and
+/// Huttenlocher): `d[q]` becomes the least `(q - p)² + f[p]`.
+fn edt_1d(f: &[f64], d: &mut [f64], v: &mut [usize], z: &mut [f64]) {
+    let n = f.len();
+    if n == 0 {
+        return;
+    }
+    let mut k = 0usize;
+    v[0] = 0;
+    z[0] = f64::NEG_INFINITY;
+    z[1] = f64::INFINITY;
+    for q in 1..n {
+        let qf = q as f64;
+        // Where the parabola of q passes the last one kept; z[0] is minus infinity, so k stops at 0.
+        let cross = |k: usize| { let p = v[k] as f64; ((f[q] + qf * qf) - (f[v[k]] + p * p)) / (2.0 * qf - 2.0 * p) };
+        let mut s = cross(k);
+        while s <= z[k] {
+            k -= 1;
+            s = cross(k);
+        }
+        k += 1;
+        v[k] = q;
+        z[k] = s;
+        z[k + 1] = f64::INFINITY;
+    }
+    k = 0;
+    for (q, out) in d.iter_mut().enumerate().take(n) {
+        while z[k + 1] < q as f64 {
+            k += 1;
+        }
+        let p = v[k] as f64;
+        *out = (q as f64 - p).powi(2) + f[v[k]];
+    }
+}
+
 /// The distance from `p` to the nearest of the lines.
 pub fn distance_to_lines(lines: &[Vec<[f32; 2]>], p: [f32; 2]) -> f32 {
     let mut best = f32::MAX;
@@ -267,6 +385,34 @@ mod tests {
         }
         assert!((zone_depth(&[([0.0, 0.0], 20.0), ([10.0, 0.0], 20.0)], [10.0, 0.0]) - 20.0).abs() < 1e-5);
         assert!(zone_depth(&[([0.0, 0.0], 20.0)], [30.0, 0.0]) < 0.0);
+    }
+
+    #[test]
+    fn strokes_side_by_side_are_deep_between_them() {
+        // Two strokes 30 m apart with a brush of 20 m: between them the circles' rims are 5 m
+        // off, but the zone they make together reaches 35 m further each way.
+        let mut dabs = Vec::new();
+        for k in 0..30 {
+            dabs.push(([k as f32 * 5.0, 0.0], 20.0));
+            dabs.push(([k as f32 * 5.0, 30.0], 20.0));
+        }
+        let zd = ZoneDepth::new(&dabs);
+        let mid = [70.0, 15.0];
+        assert!((zone_depth(&dabs, mid) - 5.0).abs() < 0.1);
+        // Across the strokes the outline is 35 m away (at z = -20 and 50).
+        assert!(zd.at(mid) > 30.0, "{}", zd.at(mid));
+        // Near a rim it says what the circle says, and outside is outside.
+        assert!((zd.at([70.0, -18.0]) - 2.0).abs() < 1.0, "{}", zd.at([70.0, -18.0]));
+        assert!(zd.at([70.0, -25.0]) < 0.0);
+        // A single circle: its own depth.
+        let one = ZoneDepth::new(&[([0.0, 0.0], 10.0)]);
+        for p in [[0.0, 0.0], [3.0, 4.0], [7.0, 0.0]] {
+            assert!((one.at(p) - zone_depth(&[([0.0, 0.0], 10.0)], p)).abs() < 1.0, "{p:?} {}", one.at(p));
+        }
+        let mut d = vec![0.0; 5];
+        let (mut v, mut z) = (vec![0; 5], vec![0.0; 6]);
+        edt_1d(&[1e18, 0.0, 1e18, 1e18, 1e18], &mut d, &mut v, &mut z);
+        assert_eq!(d, vec![1.0, 0.0, 1.0, 4.0, 9.0]);
     }
 
     #[test]
