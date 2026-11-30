@@ -2492,10 +2492,18 @@ fn tool_input(app: &mut App, ctx: &egui::Context, resp: &egui::Response, v: &Vie
             }
         }
         Mode::Place => {
+            place_slow_input(app, ctx, resp, modifiers);
             if place_turn_input(app, ctx, resp, v, modifiers) {
                 return;
             }
-            if resp.clicked() && !modifiers.alt {
+            if let Some((at, _)) = app.place_slow {
+                // Held for precise work, the click places where the slowed object stands.
+                if resp.clicked() {
+                    let (o, d) = v.ray(at);
+                    let hit = app.doc.as_ref().and_then(|doc| pick_terrain(&doc.world.height, o, d, v.ortho));
+                    place_click(app, v, at, hit);
+                }
+            } else if resp.clicked() && !modifiers.alt {
                 place_click(app, v, mouse, hit);
             }
         }
@@ -4661,6 +4669,31 @@ fn snap_new(app: &App, v: &View, model: &str, x: f32, z: f32, yaw: f32, scale: f
     }
 }
 
+/// Held over the view, the key for precise work (Alt) makes the object about to be placed
+/// follow the mouse five times slower, as it slows moving objects. When the key is let go the
+/// cursor is put where the object is, so nothing jumps.
+fn place_slow_input(app: &mut App, ctx: &egui::Context, resp: &egui::Response, modifiers: egui::Modifiers) {
+    let flying = ctx.input(|i| i.pointer.secondary_down() || i.pointer.middle_down());
+    // With Shift as well the key slows the turn instead, and the object stays put.
+    let held = app.settings.keys.held(Hold::Precise, modifiers) && !flying && !ctx.wants_keyboard_input();
+    let Some(mouse) = ctx.pointer_latest_pos().filter(|_| held && (resp.hovered() || app.place_slow.is_some())) else {
+        if let Some((seen, _)) = app.place_slow.take() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CursorPosition(seen));
+        }
+        return;
+    };
+    // Begun during a turn, it goes on from where the object stands.
+    let (seen, last) = app.place_slow.unwrap_or((app.place_turn.map_or(mouse, |t| t.at), mouse));
+    let step = if modifiers.shift || app.place_turn.is_some() { vec2(0.0, 0.0) } else { (mouse - last) * 0.2 };
+    app.place_slow = Some((seen + step, mouse));
+    ctx.request_repaint();
+}
+
+/// Where the Place tool points: the slowed cursor while the key for precise work is held.
+fn place_pointer(app: &App, mouse: Option<Pos2>) -> Option<Pos2> {
+    app.place_slow.map(|s| s.0).or(mouse)
+}
+
 /// Held over the view, Shift turns the object about to be placed as the mouse moves sideways,
 /// with Alt as well slowly and with Ctrl by angle steps; no button is needed. The object stays
 /// where the cursor was when Shift went down, and a click places it there with that turn, which
@@ -4673,7 +4706,7 @@ fn place_turn_input(app: &mut App, ctx: &egui::Context, resp: &egui::Response, v
     // Trees of a forest always turn at random.
     let can_start = modifiers.shift && !flying && !primary_down && app.place.forest.is_none() && resp.hovered() && !ctx.wants_keyboard_input();
     if app.place_turn.is_none() && can_start {
-        let Some(at) = resp.hover_pos() else { return false };
+        let Some(at) = place_pointer(app, resp.hover_pos()) else { return false };
         // Starts from the turn the ghost shows.
         let seed = next_seed(app);
         let yaw0 = match app.place.prefab {
@@ -4696,6 +4729,12 @@ fn place_turn_input(app: &mut App, ctx: &egui::Context, resp: &egui::Response, v
     if !modifiers.shift || flying {
         if !primary_down {
             app.place_turn = None;
+            // The object stays where it was turned: the cursor goes there, or the slowed one.
+            match app.place_slow.as_mut() {
+                Some(slow) => slow.0 = turn.at,
+                None if !flying => ctx.send_viewport_cmd(egui::ViewportCommand::CursorPosition(turn.at)),
+                None => {}
+            }
             return resp.clicked() || resp.drag_stopped();
         }
         return true;
@@ -4770,9 +4809,9 @@ fn append_place_preview(app: &mut App, ctx: &egui::Context, v: &View, resp: &egu
     }
     // While it is turned the object stays where the button went down.
     let turning = app.place_turn.filter(|_| !dragging).map(|t| t.at);
-    let mouse = if dragging { ctx.pointer_latest_pos() } else { turning.or(resp.hover_pos()) };
+    let mouse = if dragging { ctx.pointer_latest_pos() } else { turning.or(place_pointer(app, resp.hover_pos())) };
     let Some(mouse) = mouse else { return };
-    let terrain_hit = if dragging || turning.is_some() {
+    let terrain_hit = if dragging || turning.is_some() || app.place_slow.is_some() {
         let Some(d) = app.doc.as_ref() else { return };
         let (ro, rd) = v.ray(mouse);
         pick_terrain(&d.world.height, ro, rd, v.ortho)
@@ -5039,6 +5078,11 @@ fn draw_view(app: &mut App, ui: &mut egui::Ui, rect: Rect, top: bool) {
     // The turn of the object about to be placed, while Shift and a drag turn it.
     if app.mode != Mode::Place || app.place.brush {
         app.place_turn = None;
+        app.place_slow = None;
+    }
+    // A small mark at the cursor while the object follows it slowly.
+    if let (Some(_), Some(m)) = (app.place_slow.filter(|_| app.place_turn.is_none()), ctx.pointer_latest_pos()) {
+        ui.painter_at(rect).circle_stroke(m, 4.0, Stroke::new(1.0_f32, Color32::from_white_alpha(140)));
     }
     // Shown under the ghost, which stays put while the cursor moves away from it.
     if let Some(m) = app.place_turn.map(|t| t.at).filter(|at| rect.contains(*at)) {

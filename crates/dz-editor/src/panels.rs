@@ -1601,6 +1601,7 @@ fn place_mode(app: &mut App, ui: &mut egui::Ui) {
         shortcuts(ui, |ui| {
             let k = &app.settings.keys;
             key_hints(ui, &[
+                (k.hold(Hold::Precise).name().to_string(), t("Move and turn slowly")),
                 ("Shift".to_string(), t("Hold and move the mouse to turn the object; a click places it")),
                 (format!("Shift+{}", k.hold(Hold::Precise).name()), t("Turn it slowly")),
                 (format!("Shift+{}", k.hold(Hold::AngleSnap).name()), t("Turn it by angle steps")),

@@ -87,10 +87,15 @@ An **object preset** places one of several models with its own settings; while o
 sideways: no button is needed. The ghost stays where the cursor was when you pressed `Shift` and
 turns with the mouse. Hold `Alt` as well to turn it slowly, or `Ctrl` to turn it by the angle step.
 Click (with `Shift` still held) to place the object there with exactly that turn; let `Shift` go and
-the ghost follows the cursor again with the new turn. `Esc` gives back the turn it had. Once you
+the cursor jumps to the ghost, which then follows it again with the new turn. `Esc` gives back the turn it had. Once you
 turn it, **Random rotation** turns off by itself, and the next objects (from a preset or a prefab
 too) are placed with the same turn. The **Rotation** field shows the turn and lets you type one.
 Tick **Random rotation** again to go back to random turns.
+
+**Placing precisely.** Hold `Alt` in **Place one** mode and the ghost follows the mouse five times
+slower, as objects do when you move them with `Alt`; a small ring shows where the cursor really is.
+Click with `Alt` held to place the object where the ghost is. Let `Alt` go and the cursor jumps to
+the ghost, so nothing moves.
 
 **Snap** (the magnet button next to **Surface** in the toolbar, or `K`) pulls a moved or placed
 object against the objects next to it. The editor uses the outline of each model seen from above
