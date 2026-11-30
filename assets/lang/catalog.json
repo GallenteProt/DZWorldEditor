@@ -12095,10 +12095,6 @@
   "de": "Verschobene und platzierte Objekte rasten an den Ecken und Seiten der Objekte daneben ein, sodass Mauern, Zäune und Gebäude lückenlos aneinanderstoßen.",
   "pl": "Przesuwane i stawiane obiekty przyciągają się do narożników i boków obiektów obok, więc mury, płoty i budynki stykają się bez szczeliny."
  },
- "Snap": {
-  "de": "Einrasten",
-  "pl": "Przyciąganie"
- },
  "{0} trees of this forest were not found on the work drive and are left out.": {
   "de": "{0} Bäume dieses Waldes wurden auf dem Arbeitslaufwerk nicht gefunden und werden ausgelassen.",
   "pl": "{0} drzew tego lasu nie znaleziono na dysku roboczym; zostaną pominięte."
@@ -12206,5 +12202,13 @@
  "Snap by corners or by faces": {
   "de": "Einrasten an Ecken oder Flächen",
   "pl": "Przyciąganie narożnikami albo ścianami"
+ },
+ "Corners meet corners or sides": {
+  "de": "Ecken treffen auf Ecken oder Seiten",
+  "pl": "Narożniki do narożników albo boków"
+ },
+ "Sides lie flat against sides": {
+  "de": "Seiten liegen flach an Seiten",
+  "pl": "Boki przylegają płasko do boków"
  }
 }

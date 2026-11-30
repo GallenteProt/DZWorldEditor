@@ -579,12 +579,28 @@ pub(crate) fn toolbar_contents(app: &mut App, ui: &mut egui::Ui) {
             let tip = format!("{}
 {}", keys.tip(Action::ToggleObjectSnap), t("Moved and placed objects are pulled against the corners and sides of the objects next to them, so walls, fences and buildings meet without a gap."));
             if snap_pill(ui, snap, icons::MAGNET, tip.clone(), |ui| {
-                if ui.add(egui::Label::new(RichText::new(t("Snap")).color(if snap { theme::TEXT } else { theme::TEXT_DIM })).sense(egui::Sense::click())).on_hover_text(tip).clicked() { app.settings.object_snap = !snap; changed = true; }
-                // By corners, or turned flat against a side.
+                // The way it snaps is its value, as the grid shows its step: a menu of the two.
                 let faces = app.settings.snap_faces;
-                let (icon, name) = if faces { (icons::ALIGN_RIGHT, t("Faces")) } else { (icons::CORNERS_IN, t("Corners")) };
-                let mode_tip = format!("{}\n{}", keys.tip(Action::ToggleSnapFaces), t("Corners: a corner of the object meets a corner or a side of the next one. Faces: the object turns so its side lies flat against the side of the next one, wall against wall, and slides along it."));
-                if ui.add(egui::Label::new(RichText::new(format!("{icon} {name}")).color(if snap { theme::TEXT } else { theme::TEXT_DIM })).sense(egui::Sense::click())).on_hover_text(mode_tip).clicked() { app.settings.snap_faces = !faces; changed = true; }
+                let name = if faces { t("Faces") } else { t("Corners") };
+                let mut text = egui::text::LayoutJob::default();
+                text.append(&name, 0.0, egui::TextFormat { font_id: egui::FontId::proportional(13.0), color: if snap { theme::TEXT } else { theme::TEXT_DIM }, ..Default::default() });
+                text.append(icons::CARET_DOWN, 4.0, egui::TextFormat { font_id: egui::FontId::proportional(10.0), color: theme::TEXT_DIM, valign: egui::Align::Center, ..Default::default() });
+                let mode_tip = format!("{}
+{}", keys.tip(Action::ToggleSnapFaces), t("Corners: a corner of the object meets a corner or a side of the next one. Faces: the object turns so its side lies flat against the side of the next one, wall against wall, and slides along it."));
+                ui.menu_button(text, |ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                    for (value, icon, label, about) in [(false, icons::CORNERS_IN, t("Corners"), t("Corners meet corners or sides")), (true, icons::ALIGN_RIGHT, t("Faces"), t("Sides lie flat against sides"))] {
+                        let mut job = egui::text::LayoutJob::default();
+                        job.append(&format!("{icon}  {label}"), 0.0, egui::TextFormat { font_id: egui::FontId::proportional(13.0), color: theme::TEXT_BRIGHT, ..Default::default() });
+                        job.append(&about, 10.0, egui::TextFormat { font_id: egui::FontId::proportional(12.0), color: theme::TEXT_DIM, ..Default::default() });
+                        if ui.add(egui::SelectableLabel::new(faces == value, job)).clicked() {
+                            app.settings.snap_faces = value;
+                            app.settings.object_snap = true;
+                            changed = true;
+                            ui.close_menu();
+                        }
+                    }
+                }).response.on_hover_text(mode_tip);
             }) { app.settings.object_snap = !snap; changed = true; }
             if changed { app.settings.save(); }
         });

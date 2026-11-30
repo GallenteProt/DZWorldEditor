@@ -102,7 +102,7 @@ object against the objects next to it. The editor uses the outline of each model
 (its mesh, or its box until the mesh has loaded) and brings a corner of the object onto a corner of
 its neighbour, or onto a side, so walls, fences and buildings meet without a gap. Ends that fit
 together whole win over a single corner. Trees, bushes, road pieces and decals are not snapped to.
-Next to **Snap** the toolbar shows how it snaps; click it, or press `Shift+K`, to switch:
+The magnet button shows how it snaps, **Corners** or **Faces**; click that to choose, or press `Shift+K`:
 
 * **Corners**: a corner of the object meets a corner or a side of its neighbour, as above.
 * **Faces**: the object turns (by up to 45 degrees) so one of its sides lies flat against the
