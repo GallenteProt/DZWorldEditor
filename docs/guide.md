@@ -22,11 +22,11 @@ tab has a page of its own:
   has unsaved changes), *Check for updates* and the buttons of the window. Drag it to move the window,
   double click it to fill the screen. `Edit > Settings > Display > Own title bar` brings back the
   usual Windows title bar.
-* **Toolbar**: Save, Undo and Redo, the nine tabs (keys 1-9), the gizmo (Move, Rotate, Scale, Copy in
+* **Toolbar**: Save, Undo and Redo, the ten tabs (keys 1-9 and 0), the gizmo (Move, Rotate, Scale, Copy in
   a row, and World or Local axes), snapping (the grid: when on, moving along an arrow or over the
   ground goes by its step, 1 m at first, as Ctrl does while held; the angle step that Ctrl turns
-  by; **Ground**, objects that stick to the ground; and **Surface**, placing objects on top of other
-  objects, `Shift+End`), the views (3D, 2D, 3D | 2D) and **Build** and **Play**.
+  by; **Ground**, objects that stick to the ground; **Surface**, placing objects on top of other
+  objects, `Shift+End`; and **Snap**, objects pulled against the objects next to them, `K`), the views (3D, 2D, 3D | 2D) and **Build** and **Play**.
 * **Tools** (left): the settings of the current tab. The panel is named after the tab.
 * **Viewport**: the map in 3D, in 2D, or both side by side, with a thin yellow frame.
 * **Outliner** (right): terrain, mask and satellite modifiers, generators, roads and object
@@ -111,6 +111,11 @@ Paints the surface mask, reads it from the satellite, stamps surfaces under obje
 ### 4 Place
 
 Places models and object presets with a click or a brush. See [Objects](objects.md#place).
+
+### 0 Forest
+
+Paints forests from forest presets with a brush, with the forest generator's slope, size and edge
+options, and lists the forest generators of the map. See [Objects](objects.md#forest).
 
 ### 5 Roads
 

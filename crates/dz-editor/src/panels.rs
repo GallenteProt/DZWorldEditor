@@ -492,11 +492,12 @@ fn mode_button(ui: &mut egui::Ui, active: bool, icon: &str, name: Option<&str>, 
 }
 
 /// The modes with their icons and keys.
-pub const MODES: [(Mode, &str, &str, Action); 9] = [
+pub const MODES: [(Mode, &str, &str, Action); 10] = [
     (Mode::Select, icons::CURSOR, "Select", Action::ModeSelect),
     (Mode::Landscape, icons::MOUNTAINS, "Sculpt", Action::ModeSculpt),
     (Mode::Paint, icons::PAINT_BRUSH, "Paint", Action::ModePaint),
-    (Mode::Place, icons::TREE_EVERGREEN, "Place", Action::ModePlace),
+    (Mode::Place, icons::CUBE, "Place", Action::ModePlace),
+    (Mode::Forest, icons::TREE_EVERGREEN, "Forest", Action::ModeForest),
     (Mode::Lines, icons::ROAD_HORIZON, "Roads", Action::ModeRoads),
     (Mode::Shapes, icons::POLYGON, "Shapes", Action::ModeShapes),
     (Mode::KeyPoints, icons::MAP_PIN, "Key points", Action::ModeKeyPoints),
@@ -532,7 +533,7 @@ pub(crate) fn toolbar_contents(app: &mut App, ui: &mut egui::Ui) {
         });
         centred(ui, "divider", tool_divider);
         // The modes on a plate, their names under them while there is room.
-        let named = wide > 1280.0;
+        let named = wide > 1700.0;
         centred(ui, "modes", |ui| theme::tool_group(ui, |ui| {
             for (m, icon, name, action) in MODES {
                 if !app.mode_enabled(m) { continue; }
@@ -574,6 +575,33 @@ pub(crate) fn toolbar_contents(app: &mut App, ui: &mut egui::Ui) {
             if snap_pill(ui, surface, icons::STACK, tip.clone(), |ui| {
                 if ui.add(egui::Label::new(RichText::new(t("Surface")).color(if surface { theme::TEXT } else { theme::TEXT_DIM })).sense(egui::Sense::click())).on_hover_text(tip).clicked() { app.place.snap_surface = !surface; }
             }) { app.place.snap_surface = !surface; }
+            let snap = app.settings.object_snap;
+            let tip = format!("{}
+{}", keys.tip(Action::ToggleObjectSnap), t("Moved and placed objects are pulled against the corners and sides of the objects next to them, so walls, fences and buildings meet without a gap."));
+            if snap_pill(ui, snap, icons::MAGNET, tip.clone(), |ui| {
+                // The way it snaps is its value, as the grid shows its step: a menu of the two.
+                let faces = app.settings.snap_faces;
+                let name = if faces { t("Faces") } else { t("Corners") };
+                let mut text = egui::text::LayoutJob::default();
+                text.append(&name, 0.0, egui::TextFormat { font_id: egui::FontId::proportional(13.0), color: if snap { theme::TEXT } else { theme::TEXT_DIM }, ..Default::default() });
+                text.append(icons::CARET_DOWN, 4.0, egui::TextFormat { font_id: egui::FontId::proportional(10.0), color: theme::TEXT_DIM, valign: egui::Align::Center, ..Default::default() });
+                let mode_tip = format!("{}
+{}", keys.tip(Action::ToggleSnapFaces), t("Corners: a corner of the object meets a corner or a side of the next one. Faces: the object turns so its side lies flat against the side of the next one, wall against wall, and slides along it."));
+                ui.menu_button(text, |ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                    for (value, icon, label, about) in [(false, icons::CORNERS_IN, t("Corners"), t("Corners meet corners or sides")), (true, icons::ALIGN_RIGHT, t("Faces"), t("Sides lie flat against sides"))] {
+                        let mut job = egui::text::LayoutJob::default();
+                        job.append(&format!("{icon}  {label}"), 0.0, egui::TextFormat { font_id: egui::FontId::proportional(13.0), color: theme::TEXT_BRIGHT, ..Default::default() });
+                        job.append(&about, 10.0, egui::TextFormat { font_id: egui::FontId::proportional(12.0), color: theme::TEXT_DIM, ..Default::default() });
+                        if ui.add(egui::SelectableLabel::new(faces == value, job)).clicked() {
+                            app.settings.snap_faces = value;
+                            app.settings.object_snap = true;
+                            changed = true;
+                            ui.close_menu();
+                        }
+                    }
+                }).response.on_hover_text(mode_tip);
+            }) { app.settings.object_snap = !snap; changed = true; }
             if changed { app.settings.save(); }
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
@@ -787,6 +815,7 @@ pub(crate) fn modes_panel(app: &mut App, ui: &mut egui::Ui) {
         Mode::Landscape => sculpt_mode(app, ui),
         Mode::Paint => paint_mode(app, ui),
         Mode::Place => place_mode(app, ui),
+        Mode::Forest => forest_mode(app, ui),
         Mode::Lines => lines_mode(app, ui),
         Mode::Generate => {}
         Mode::Shapes => shapes_mode(app, ui),
@@ -1478,6 +1507,10 @@ fn place_mode(app: &mut App, ui: &mut egui::Ui) {
                 ui.add_space(2.0);
             }
             theme::check_row(ui, &mut app.place.brush_avoid, t("Skip spots taken by other objects")).on_hover_text(t("Leaves out the places where buildings and other larger objects stand, so nothing is put inside them."));
+            row(ui, &t("Max slope"), |ui| {
+                ui.add(theme::ValueField::new(&mut app.place.brush_max_slope, 5.0..=90.0).custom_formatter(|v, _| if v >= 90.0 { t("any") } else { format!("{v:.0}°") }).custom_parser(|s| s.trim().trim_end_matches('°').trim().replace(',', ".").parse::<f64>().ok()))
+                    .on_hover_text(t("The brush leaves out ground steeper than this, as the forest generator does. 90 places on any slope."));
+            });
         }
     });
     section(ui, &icons::with(icons::ARROWS_CLOCKWISE, &t("Rotation and size")), true, |ui| {
@@ -1498,8 +1531,30 @@ fn place_mode(app: &mut App, ui: &mut egui::Ui) {
         } else if built_in_preset.is_some() {
             about(ui, &t("A built-in preset. Duplicate it to make your own version."));
         }
+        // Turned by hand, the turn is used instead of a random one until this is ticked again.
+        let random_now = random && !app.place.turned;
+        let mut ticked = random_now;
+        ui.add_enabled_ui(built_in_preset.is_none() || app.place.turned, |ui| {
+            theme::check_row(ui, &mut ticked, t("Random rotation"));
+        });
+        if ticked != random_now {
+            if ticked {
+                app.place.turned = false;
+            }
+            random = ticked;
+        }
+        if !(random && !app.place.turned) {
+            row(ui, &t("Rotation"), |ui| {
+                let mut yaw = app.place.yaw;
+                let field = theme::ValueField::new(&mut yaw, 0.0..=360.0).step_by(0.1)
+                    .custom_formatter(|v, _| format!("{v:.1}°"))
+                    .custom_parser(|s| s.trim().trim_end_matches('°').trim().replace(',', ".").parse::<f64>().ok());
+                if ui.add(field).on_hover_text(tf("The turn objects are placed with. Hold Shift and move the mouse in the view to turn the object before placing it; {0} as well turns it slowly.", &[app.settings.keys.hold(Hold::Precise).name()])).changed() {
+                    app.place.yaw = yaw.rem_euclid(360.0);
+                }
+            });
+        }
         ui.add_enabled_ui(built_in_preset.is_none(), |ui| {
-            theme::check_row(ui, &mut random, t("Random rotation"));
             theme::check_row(ui, &mut align, t("Align to slope"));
             row(ui, &t("Scale"), |ui| {
                 let tip = t("Each placed object gets a random size in this range.");
@@ -1542,7 +1597,55 @@ fn place_mode(app: &mut App, ui: &mut egui::Ui) {
     });
     if app.place.brush {
         shortcuts(ui, |ui| brush_hints(app, ui, Some("Remove objects"), false, true, false));
+    } else {
+        shortcuts(ui, |ui| {
+            let k = &app.settings.keys;
+            key_hints(ui, &[
+                (k.hold(Hold::Precise).name().to_string(), t("Move and turn slowly")),
+                ("Shift".to_string(), t("Hold and move the mouse to turn the object; a click places it")),
+                (format!("Shift+{}", k.hold(Hold::Precise).name()), t("Turn it slowly")),
+                (format!("Shift+{}", k.hold(Hold::AngleSnap).name()), t("Turn it by angle steps")),
+                (k.text(Action::ToggleObjectSnap), t(Action::ToggleObjectSnap.name())),
+            ]);
+        });
     }
+}
+
+/// The Forest tab: a brush that plants the trees of a forest preset, and the forest generators
+/// of the map.
+fn forest_mode(app: &mut App, ui: &mut egui::Ui) {
+    section(ui, &icons::with(icons::TREE_EVERGREEN, &t("Forest brush")), true, |ui| {
+        about(ui, &t("Paint where the trees should grow. Each tree is chosen by the weights of the forest preset and gets the sizes of its species, as the forest generator plants them."));
+        ui.add_space(2.0);
+        let f = &mut app.forest_tool;
+        slider(ui, &t("Radius"), &mut f.radius, 1.0..=300.0, true);
+        slider(ui, &t("Spacing"), &mut f.spacing, 0.3..=60.0, true);
+        row(ui, &t("Density"), |ui| {
+            ui.add(crate::theme::ValueField::new(&mut f.density, 0.0..=40.0).custom_formatter(|v, _| if v <= 0.0 { t("no limit") } else { format!("{v:.1}") }).custom_parser(|s| s.trim().parse::<f64>().ok()))
+                .on_hover_text(t("Trees put in 100 m² of the zone you paint while the button is held. Choosing a forest sets it from the trees per hectare of its preset."));
+        });
+        theme::check_row(ui, &mut f.avoid, t("Skip spots taken by other objects")).on_hover_text(t("Leaves out the places where buildings and other larger objects stand, so nothing is put inside them."));
+        if let Some(missing) = crate::forest_tool::forest_brush(app).map(|b| b.missing.len()).filter(|n| *n > 0) {
+            about(ui, &tf("{0} trees of this forest were not found on the work drive and are left out.", &[&missing.to_string()]));
+        }
+        about(ui, &t("Strokes painted one after another are one forest: its edge follows the outline of all of them, and trees standing there already count towards the density."));
+        ui.add_space(2.0);
+        crate::library_ui::forest_brush_options(app, ui);
+    });
+    // The forest generators of the map, and the forest presets to drag onto a shape for a new one.
+    let forests: Vec<(u64, String, &'static str, usize)> = app.doc.as_ref().map(|d| d.world.generators.iter().filter(|g| matches!(g.kind, dz_core::library::GeneratorKind::Forest(_))).map(|g| (g.id, g.name.clone(), g.kind.type_name(), g.objects.len())).collect()).unwrap_or_default();
+    section(ui, &icons::with(icons::MAGIC_WAND, &tf("On the map ({0})", &[&forests.len().to_string()])), true, |ui| {
+        if forests.is_empty() {
+            about(ui, &t("No forest generators on the map yet."));
+        } else {
+            crate::library_ui::outliner_rows(app, ui, &forests, "");
+        }
+    });
+    section(ui, &icons::with(icons::TREE, &t("Forest presets")), true, |ui| {
+        about(ui, &t("Drag one onto a shape to grow a forest generator there; click one to paint with it."));
+        crate::asset_browser::forest_tiles(app, ui);
+    });
+    shortcuts(ui, |ui| brush_hints(app, ui, Some("Remove trees"), false, true, false));
 }
 
 /// Places of the camera kept in the project, to go back to.

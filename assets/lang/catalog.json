@@ -12070,5 +12070,149 @@
  "How far from the camera shapes, road lines and terrain modifier markers are drawn in the 3D view. Selected ones always show; at the largest value everything is drawn.": {
   "de": "Wie weit von der Kamera Formen, Straßenlinien und Markierungen der Geländemodifikatoren in der 3D-Ansicht gezeichnet werden. Ausgewählte sind immer sichtbar; beim größten Wert wird alles gezeichnet.",
   "pl": "Jak daleko od kamery kształty, linie dróg i znaczniki modyfikatorów terenu są rysowane w widoku 3D. Zaznaczone są zawsze widoczne; przy największej wartości rysowane jest wszystko."
+ },
+ "None of the trees of this forest were found on the work drive": {
+  "de": "Keiner der Bäume dieses Waldes wurde auf dem Arbeitslaufwerk gefunden",
+  "pl": "Żadnego z drzew tego lasu nie znaleziono na dysku roboczym"
+ },
+ "Turn {0}°  ·  {1}: slowly  ·  {2}: by steps  ·  click: place  ·  Esc: cancel": {
+  "de": "Drehung {0}°  ·  {1}: langsam  ·  {2}: in Schritten  ·  Klick: platzieren  ·  Esc: abbrechen",
+  "pl": "Obrót {0}°  ·  {1}: wolno  ·  {2}: skokowo  ·  klik: postaw  ·  Esc: anuluj"
+ },
+ "Snap to objects on": {
+  "de": "An Objekten einrasten: an",
+  "pl": "Przyciąganie do obiektów: wł."
+ },
+ "Snap to objects off": {
+  "de": "An Objekten einrasten: aus",
+  "pl": "Przyciąganie do obiektów: wył."
+ },
+ "Snap to objects": {
+  "de": "An Objekten einrasten",
+  "pl": "Przyciągaj do obiektów"
+ },
+ "Moved and placed objects are pulled against the corners and sides of the objects next to them, so walls, fences and buildings meet without a gap.": {
+  "de": "Verschobene und platzierte Objekte rasten an den Ecken und Seiten der Objekte daneben ein, sodass Mauern, Zäune und Gebäude lückenlos aneinanderstoßen.",
+  "pl": "Przesuwane i stawiane obiekty przyciągają się do narożników i boków obiektów obok, więc mury, płoty i budynki stykają się bez szczeliny."
+ },
+ "{0} trees of this forest were not found on the work drive and are left out.": {
+  "de": "{0} Bäume dieses Waldes wurden auf dem Arbeitslaufwerk nicht gefunden und werden ausgelassen.",
+  "pl": "{0} drzew tego lasu nie znaleziono na dysku roboczym; zostaną pominięte."
+ },
+ "The turn objects are placed with. Hold Shift and move the mouse in the view to turn the object before placing it; {0} as well turns it slowly.": {
+  "de": "Die Drehung, mit der Objekte platziert werden. Halten Sie Umschalt und bewegen Sie die Maus in der Ansicht, um das Objekt vor dem Platzieren zu drehen; mit {0} dazu langsam.",
+  "pl": "Obrót, z jakim stawiane są obiekty. Przytrzymaj Shift i ruszaj myszą w widoku, aby obrócić obiekt przed postawieniem; z {0} obraca się wolniej."
+ },
+ "Hold and move the mouse to turn the object; a click places it": {
+  "de": "Halten und die Maus bewegen, um das Objekt zu drehen; ein Klick platziert es",
+  "pl": "Przytrzymaj i ruszaj myszą, aby obrócić obiekt; kliknięcie go stawia"
+ },
+ "Turn it slowly": {
+  "de": "Langsam drehen",
+  "pl": "Obracaj wolno"
+ },
+ "Turn it by angle steps": {
+  "de": "In Winkelschritten drehen",
+  "pl": "Obracaj o krok kąta"
+ },
+ "Paint with the brush": {
+  "de": "Mit dem Pinsel malen",
+  "pl": "Maluj pędzlem"
+ },
+ "The brush leaves out ground steeper than this, as the forest generator does. 90 places on any slope.": {
+  "de": "Der Pinsel lässt steileren Boden aus, wie der Waldgenerator. 90 platziert auf jeder Neigung.",
+  "pl": "Pędzel pomija teren bardziej stromy niż to, tak jak generator lasu. 90 stawia na każdym nachyleniu."
+ },
+ "any": {
+  "de": "beliebig",
+  "pl": "dowolne"
+ },
+ "Choose a forest first": {
+  "de": "Wählen Sie zuerst einen Wald",
+  "pl": "Najpierw wybierz las"
+ },
+ "Forest brush": {
+  "de": "Waldpinsel",
+  "pl": "Pędzel lasu"
+ },
+ "Paint where the trees should grow. Each tree is chosen by the weights of the forest preset and gets the sizes of its species, as the forest generator plants them.": {
+  "de": "Malen Sie dort, wo die Bäume wachsen sollen. Jeder Baum wird nach den Gewichten der Wald-Vorlage gewählt und erhält die Größen seiner Art, wie der Waldgenerator sie pflanzt.",
+  "pl": "Maluj tam, gdzie mają rosnąć drzewa. Każde drzewo jest wybierane według wag presetu lasu i dostaje rozmiary swojego gatunku, tak jak sadzi je generator lasu."
+ },
+ "The brush of the Forest tab plants the trees of this preset where you paint.": {
+  "de": "Der Pinsel des Wald-Reiters pflanzt die Bäume dieser Vorlage dort, wo Sie malen.",
+  "pl": "Pędzel zakładki Forest sadzi drzewa tego presetu tam, gdzie malujesz."
+ },
+ "Trees put in 100 m² of the zone you paint while the button is held. Choosing a forest sets it from the trees per hectare of its preset.": {
+  "de": "Bäume pro 100 m² der Zone, die Sie bei gedrückter Taste malen. Die Wahl eines Waldes stellt sie aus den Bäumen pro Hektar seiner Vorlage ein.",
+  "pl": "Drzewa na 100 m² malowanej strefy przy wciśniętym przycisku. Wybór lasu ustawia ją z liczby drzew na hektar w jego presecie."
+ },
+ "Remove trees": {
+  "de": "Bäume entfernen",
+  "pl": "Usuń drzewa"
+ },
+ "Corners": {
+  "de": "Ecken",
+  "pl": "Narożniki"
+ },
+ "Corners: a corner of the object meets a corner or a side of the next one. Faces: the object turns so its side lies flat against the side of the next one, wall against wall, and slides along it.": {
+  "de": "Ecken: Eine Ecke des Objekts trifft auf eine Ecke oder Seite des nächsten. Flächen: Das Objekt dreht sich, sodass seine Seite flach an der Seite des nächsten liegt, Wand an Wand, und gleitet daran entlang.",
+  "pl": "Narożniki: narożnik obiektu spotyka narożnik albo bok sąsiada. Ściany: obiekt obraca się tak, by jego bok przylegał płasko do boku sąsiada, ściana do ściany, i przesuwa się wzdłuż niego."
+ },
+ "Drag one onto a shape to grow a forest generator there; click one to paint with it.": {
+  "de": "Ziehen Sie eine auf eine Form, um dort einen Waldgenerator anzulegen; klicken Sie eine an, um mit ihr zu malen.",
+  "pl": "Przeciągnij na kształt, aby utworzyć tam generator lasu; kliknij, aby nim malować."
+ },
+ "Faces": {
+  "de": "Flächen",
+  "pl": "Ściany"
+ },
+ "Forest presets": {
+  "de": "Wald-Vorlagen",
+  "pl": "Presety lasów"
+ },
+ "No forest generators on the map yet.": {
+  "de": "Noch keine Waldgeneratoren auf der Karte.",
+  "pl": "Na mapie nie ma jeszcze generatorów lasu."
+ },
+ "On the map ({0})": {
+  "de": "Auf der Karte ({0})",
+  "pl": "Na mapie ({0})"
+ },
+ "Snap by corners": {
+  "de": "Einrasten an Ecken",
+  "pl": "Przyciąganie narożnikami"
+ },
+ "Snap by faces": {
+  "de": "Einrasten an Flächen",
+  "pl": "Przyciąganie ścianami"
+ },
+ "Snap by corners or by faces": {
+  "de": "Einrasten an Ecken oder Flächen",
+  "pl": "Przyciąganie narożnikami albo ścianami"
+ },
+ "Corners meet corners or sides": {
+  "de": "Ecken treffen auf Ecken oder Seiten",
+  "pl": "Narożniki do narożników albo boków"
+ },
+ "Sides lie flat against sides": {
+  "de": "Seiten liegen flach an Seiten",
+  "pl": "Boki przylegają płasko do boków"
+ },
+ "Paint forest": {
+  "de": "Wald malen",
+  "pl": "Malowanie lasu"
+ },
+ "Strokes painted one after another are one forest: its edge follows the outline of all of them, and trees standing there already count towards the density.": {
+  "de": "Nacheinander gemalte Striche sind ein Wald: Sein Rand folgt dem Umriss aller Striche, und schon stehende Bäume zählen zur Dichte.",
+  "pl": "Kolejne pociągnięcia to jeden las: jego granica idzie wzdłuż obrysu wszystkich, a stojące już drzewa liczą się do gęstości."
+ },
+ "More presets": {
+  "de": "Weitere Vorlagen",
+  "pl": "Więcej presetów"
+ },
+ "Each one is planted where you paint as well, for example undergrowth under the trees.": {
+  "de": "Jede wird ebenfalls dort gepflanzt, wo Sie malen, zum Beispiel Unterholz unter den Bäumen.",
+  "pl": "Każdy jest też sadzony tam, gdzie malujesz, na przykład podszyt pod drzewami."
  }
 }

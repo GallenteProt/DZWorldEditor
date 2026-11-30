@@ -1659,12 +1659,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                                             if ui.button(t("Show in its folder")).clicked() { acts.push(Act::Go(Source::Drive(m.rsplit_once('\\').map_or("", |x| x.0).to_string()))); ui.close_menu(); }
                                             if ui.button(t("Copy the path")).clicked() { ui.ctx().copy_text(m.clone()); ui.close_menu(); }
                                         }
-                                        if matches!(pick, Pick::Generator(_) | Pick::Forest(_) | Pick::Preset(_) | Pick::Prefab(_)) {
-                                            if ui.button(if locked { t("Edit a copy") } else { t("Edit") }).clicked() { acts.push(if locked { Act::Duplicate(pick.clone()) } else { Act::Open(pick.clone()) }); ui.close_menu(); }
-                                            if ui.button(t("Duplicate")).clicked() { acts.push(Act::Duplicate(pick.clone())); ui.close_menu(); }
-                                        }
-                                        if !locked && matches!(pick, Pick::Generator(_) | Pick::Forest(_) | Pick::Preset(_) | Pick::Prefab(_)) && ui.button(t("Delete")).clicked() { acts.push(Act::Delete(pick.clone())); ui.close_menu(); }
-                                        if locked { locked_note(ui); }
+                                        edit_menu(ui, pick, locked, &mut acts);
                                     }
                                     ui.separator();
                                     if ui.button(t("Select all")).clicked() { acts.push(Act::SelectAll); ui.close_menu(); }
@@ -2065,7 +2060,14 @@ fn activate(app: &mut App, pick: &Pick, single: bool) {
             app.line.action = LineAction::Road;
             if single { app.mode = Mode::Lines; }
         }
-        Pick::Generator(_) | Pick::Forest(_) | Pick::Biome(_) | Pick::Modifier(_) => {}
+        // A forest is planted by the brush of the Forest tab.
+        Pick::Forest(n) => {
+            if app.mode == Mode::Forest || single {
+                crate::library_ui::use_forest(app, n);
+            }
+            if single && matches!(app.mode, Mode::Select | Mode::Place) { app.mode = Mode::Forest; }
+        }
+        Pick::Generator(_) | Pick::Biome(_) | Pick::Modifier(_) => {}
     }
 }
 
@@ -2600,6 +2602,55 @@ pub fn script(app: &mut App, cmd: &str, arg: &str) {
         "templates" => Source::Templates(rest.parse().ok()),
         _ => Source::Group(Group::BuiltIn),
     });
+}
+
+/// Edit, Duplicate and Delete of a generator, preset or prefab of the library; one that comes
+/// with the program is edited as a copy and cannot be deleted.
+fn edit_menu(ui: &mut egui::Ui, pick: &Pick, locked: bool, acts: &mut Vec<Act>) {
+    if matches!(pick, Pick::Generator(_) | Pick::Forest(_) | Pick::Preset(_) | Pick::Prefab(_)) {
+        if ui.button(if locked { t("Edit a copy") } else { t("Edit") }).clicked() { acts.push(if locked { Act::Duplicate(pick.clone()) } else { Act::Open(pick.clone()) }); ui.close_menu(); }
+        if ui.button(t("Duplicate")).clicked() { acts.push(Act::Duplicate(pick.clone())); ui.close_menu(); }
+    }
+    if !locked && matches!(pick, Pick::Generator(_) | Pick::Forest(_) | Pick::Preset(_) | Pick::Prefab(_)) && ui.button(t("Delete")).clicked() { acts.push(Act::Delete(pick.clone())); ui.close_menu(); }
+    if locked { locked_note(ui); }
+}
+
+/// The forest presets as the Content Browser shows them, the library's own first: the same
+/// tiles and pictures, dragged onto a shape to make a forest generator there, with the same
+/// menu. A click takes one to the forest brush.
+pub fn forest_tiles(app: &mut App, ui: &mut egui::Ui) {
+    let own: Vec<String> = app.library.forest_presets.iter().map(|p| p.name.clone()).collect();
+    let picks: Vec<Pick> = own.iter().cloned().chain(dz_core::gen::forest_preset_names().into_iter().filter(|n| !own.contains(n))).map(Pick::Forest).collect();
+    let layers: Vec<(String, [u8; 3])> = app.doc.as_ref().map(|d| d.world.layers.iter().map(|l| (l.name.clone(), l.color)).collect()).unwrap_or_default();
+    let side = (app.settings.library_tile * 0.75).clamp(48.0, 96.0);
+    let cell = vec2(side + 8.0, side + 26.0);
+    let mut acts = Vec::new();
+    let mut chosen = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
+        for pick in &picks {
+            let (rect, resp) = ui.allocate_exact_size(cell, egui::Sense::click_and_drag());
+            if !ui.is_rect_visible(rect) { continue; }
+            let Pick::Forest(name) = pick else { continue };
+            let look = look_of(app, ui.ctx(), pick, &layers);
+            let selected = app.forest_tool.preset() == Some(name.as_str());
+            draw_tile(ui, rect, side, &look, selected, resp.hovered(), false);
+            let resp = resp.on_hover_text(&look.tooltip);
+            if resp.double_clicked() { acts.push(Act::Open(pick.clone())); }
+            else if resp.clicked() { chosen = Some(name.clone()); }
+            resp.dnd_set_drag_payload(LibDrag::ForestPreset(name.clone()));
+            if resp.drag_started() {
+                app.browser.ghost = Some((look.images.iter().take(1).copied().collect(), look.name.clone(), look.color, look.letter));
+            }
+            let locked = look.locked;
+            resp.context_menu(|ui| {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                edit_menu(ui, pick, locked, &mut acts);
+            });
+        }
+    });
+    if let Some(n) = chosen { crate::library_ui::use_forest(app, &n); }
+    apply(app, acts, &picks);
 }
 
 fn locked_note(ui: &mut egui::Ui) {

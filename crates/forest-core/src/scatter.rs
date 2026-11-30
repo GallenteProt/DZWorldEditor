@@ -1852,6 +1852,12 @@ fn fbm2(x: f64, y: f64, seed: u64) -> f64 {
         / 0.875
 }
 
+/// Whether (x, y) falls in a clearing: `strength` is the share of the ground left open (0..0.95)
+/// and `scale_m` the size of the clearings, as the generator makes them with `seed`.
+pub fn in_clearing(x: f64, y: f64, strength: f64, scale_m: f64, seed: u64) -> bool {
+    strength > 0.0 && scale_m > 0.0 && fbm2(x / scale_m, y / scale_m, seed ^ 0x5DEECE66D) < clearing_threshold(strength)
+}
+
 /// Próg fbm tak, aby odrzucona część obszaru ? `strength`.
 /// LUT odpowiada przybliżonej dystrybuancie fbm (mu~0.5, sigma~0.12).
 fn clearing_threshold(strength: f64) -> f64 {

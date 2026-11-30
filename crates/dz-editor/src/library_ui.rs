@@ -64,6 +64,8 @@ struct KindContext {
     surface_layers: Vec<dz_core::world::SurfaceLayer>,
     /// Index of a biome picked in the `Surface painting` combo box during this frame.
     picked_biome: std::cell::Cell<Option<usize>>,
+    /// Drawn for the forest brush of the Forest tab: what only shapes and masks have is left out.
+    brush: bool,
 }
 
 fn context(app: &App, user: &[forest_core::user_presets::UserPreset]) -> KindContext {
@@ -91,6 +93,7 @@ fn context(app: &App, user: &[forest_core::user_presets::UserPreset]) -> KindCon
         db: app.db.clone(),
         surface_layers: doc.map(|d| d.world.layers.clone()).unwrap_or_default(),
         picked_biome: Default::default(),
+        brush: false,
     }
 }
 
@@ -129,6 +132,24 @@ fn forest_items(app: &App, user: &[forest_core::user_presets::UserPreset]) -> Ve
     for p in &app.library.objects { if !p.items.is_empty() { add(&p.name, t("Object preset"), p.items.first().map(|m| m.0.clone())); } }
     for (name, group, model) in built_in { add(name, format!("{} · {}", t("Built-in"), group), model.as_deref().and_then(|m| app.assets.resolve(m)).map(str::to_string)); }
     out
+}
+
+/// The forest generator's options for the brush of the Forest tab, drawn as the generator draws
+/// them, without what only shapes and masks have.
+pub(crate) fn forest_brush_options(app: &mut App, ui: &mut egui::Ui) {
+    let mut cx = context(app, &[]);
+    cx.brush = true;
+    let before = app.forest_tool.gen.preset.clone();
+    let mut kind = GeneratorKind::Forest(Box::new(std::mem::take(&mut app.forest_tool.gen)));
+    kind_ui(ui, &mut kind, &cx);
+    if let GeneratorKind::Forest(g) = kind {
+        app.forest_tool.gen = *g;
+    }
+    keep_forest_presets(&mut app.library, &mut app.lib_dirty, cx.loaded.take());
+    let now = app.forest_tool.gen.preset.clone();
+    if now != before && !now.is_empty() {
+        use_forest(app, &now);
+    }
 }
 
 /// A field holding a forest preset; `none` is the choice of none, if there is one.
@@ -331,8 +352,9 @@ fn kind_ui(ui: &mut egui::Ui, kind: &mut GeneratorKind, cx: &KindContext) -> boo
         GeneratorKind::Forest(g) => {
             let p = &mut g.project;
             group(ui, "trees", t("Trees"), true, |ui| {
-                forest_field(ui, &t("Preset in shapes"), "area", &mut g.preset, cx, None, None);
-                number64(ui, t("Spacing"), &mut p.spacing_multiplier, 0.3..=4.0);
+                forest_field(ui, &if cx.brush { t("Forest") } else { t("Preset in shapes") }, "area", &mut g.preset, cx, None, None);
+                // The brush has a spacing of its own, in metres.
+                if !cx.brush { number64(ui, t("Spacing"), &mut p.spacing_multiplier, 0.3..=4.0); }
                 range_row(ui, t("Scale"), &mut p.scale_min, &mut p.scale_max, 0.1..=3.0, 0.01);
                 ui.weak(t("Every tree gets a scale between the two; left at 1 to 1, each species keeps the spread its preset gives it."));
                 number64(ui, t("Clearings"), &mut p.clearing_strength, 0.0..=0.95);
@@ -358,8 +380,9 @@ fn kind_ui(ui: &mut egui::Ui, kind: &mut GeneratorKind, cx: &KindContext) -> boo
                     crate::maskmods::stamp_ui(ui, &mut g.ground.stamp, "ground_shape", false);
                 });
             });
-            group(ui, "layers", format!("{} ({})", t("More presets in shapes"), g.layers.len()), false, |ui| {
-                ui.weak(t("Each one fills the whole shape as well, for example undergrowth under the trees."));
+            let layers_title = if cx.brush { t("More presets") } else { t("More presets in shapes") };
+            group(ui, "layers", format!("{} ({})", layers_title, g.layers.len()), false, |ui| {
+                ui.weak(if cx.brush { t("Each one is planted where you paint as well, for example undergrowth under the trees.") } else { t("Each one fills the whole shape as well, for example undergrowth under the trees.") });
                 let mut remove = None;
                 for (i, l) in g.layers.iter_mut().enumerate() {
                     ui.push_id(("layer", i), |ui| {
@@ -386,6 +409,7 @@ fn kind_ui(ui: &mut egui::Ui, kind: &mut GeneratorKind, cx: &KindContext) -> boo
                     g.layers.push(dz_core::library::ForestLayer { preset: cx.presets.first().cloned().unwrap_or_default(), ..Default::default() });
                 }
             });
+            if !cx.brush {
             group(ui, "zones", format!("{} ({})", t("Zones from the mask"), g.zones.len()), false, |ui| {
                 ui.weak(t("A surface of the mask and the preset planted where it is."));
                 let mut remove = None;
@@ -405,6 +429,7 @@ fn kind_ui(ui: &mut egui::Ui, kind: &mut GeneratorKind, cx: &KindContext) -> boo
                     g.zones.push((cx.layers.first().cloned().unwrap_or_default(), cx.presets.first().cloned().unwrap_or_default()));
                 }
             });
+            }
             let edge = if g.project.edges.enabled { t("Forest edge") + " ✔" } else { t("Forest edge") };
             group(ui, "edge", edge, false, |ui| {
                 ui.checkbox(&mut g.project.edges.enabled, t("Forest edge"));
@@ -413,9 +438,11 @@ fn kind_ui(ui: &mut egui::Ui, kind: &mut GeneratorKind, cx: &KindContext) -> boo
                     number(ui, t("Edge density"), &mut g.project.edges.density_per_ha, 0.0..=600.0);
                     number64(ui, t("Jagged edge m"), &mut g.project.edges.jagged_m, 0.0..=120.0);
                     number64(ui, t("Blend inward m"), &mut g.project.edges.blend_inside_m, 0.0..=150.0);
-                    let mut outside = g.project.edges.outside_m.unwrap_or(0.0);
-                    number64(ui, t("Beyond the outline m"), &mut outside, 0.0..=80.0);
-                    g.project.edges.outside_m = Some(outside);
+                    if !cx.brush {
+                        let mut outside = g.project.edges.outside_m.unwrap_or(0.0);
+                        number64(ui, t("Beyond the outline m"), &mut outside, 0.0..=80.0);
+                        g.project.edges.outside_m = Some(outside);
+                    }
                     number64(ui, t("Edge patch size m"), &mut g.project.edges.patch_size_m, 0.0..=200.0);
                     if g.project.edges.patch_size_m > 0.0 {
                         number64(ui, t("Patch coverage"), &mut g.project.edges.patch_cover, 0.05..=1.0);
@@ -465,6 +492,7 @@ fn kind_ui(ui: &mut egui::Ui, kind: &mut GeneratorKind, cx: &KindContext) -> boo
                 margin_field(ui, t("Roads"), &mut g.avoid_roads);
                 margin_field(ui, t("Buildings"), &mut g.avoid_buildings);
             });
+            if !cx.brush {
             let colours = if g.color_filter.is_some() { t("Only on satellite colours") + " ✔" } else { t("Only on satellite colours") };
             group(ui, "colours", colours, false, |ui| {
                 let mut filtered = g.color_filter.is_some();
@@ -520,6 +548,7 @@ fn kind_ui(ui: &mut egui::Ui, kind: &mut GeneratorKind, cx: &KindContext) -> boo
                     }
                 });
             });
+            }
         }
         GeneratorKind::SurfacePaint { rules, seed } => {
             if !cx.surface_layers.is_empty() {
@@ -1543,9 +1572,20 @@ pub(crate) fn duplicate_object_preset(app: &mut App, id: u64) {
 }
 
 /// A forest preset as it stands now, from the library or the ones the program comes with.
-fn forest_preset(app: &App, name: &str) -> Option<forest_core::user_presets::UserPreset> {
-    use forest_core::user_presets::UserPreset;
-    app.library.forest_presets.iter().find(|p| p.name == name).cloned().or_else(|| forest_core::species::zone_presets().iter().find(|p| p.name == name).map(UserPreset::from_builtin))
+pub(crate) fn forest_preset(app: &App, name: &str) -> Option<forest_core::user_presets::UserPreset> {
+    gen::find_forest_preset(name, &app.library.forest_presets)
+}
+
+/// The brush of the Forest tab plants the trees of this forest preset, at the density of the
+/// preset.
+pub(crate) fn use_forest(app: &mut App, name: &str) {
+    app.forest_tool.gen.preset = name.to_string();
+    if let Some(p) = forest_preset(app, name) {
+        // Per hectare to per 100 m², and room enough between the trees to reach it.
+        let per_100 = (p.density_per_ha / 100.0).clamp(0.05, 40.0);
+        app.forest_tool.density = per_100;
+        app.forest_tool.spacing = ((100.0 / per_100).sqrt() * 0.5).clamp(1.0, 12.0);
+    }
 }
 
 pub(crate) fn duplicate_forest_preset(app: &mut App, name: &str) {
@@ -1562,6 +1602,11 @@ pub(crate) fn remove_forest_preset(app: &mut App, name: &str) {
     app.lib_dirty = true;
 }
 
+/// The button that takes a forest preset to the brush of the Place tool.
+fn paint_forest_button(ui: &mut egui::Ui) -> bool {
+    ui.button(t("Paint with the brush")).on_hover_text(t("The brush of the Forest tab plants the trees of this preset where you paint.")).clicked()
+}
+
 fn forest_preset_details(app: &mut App, ui: &mut egui::Ui, name: &str) {
     let Some(current) = forest_preset(app, name) else { app.edit_forest = None; return };
     let index = app.library.forest_presets.iter().position(|p| p.name == name);
@@ -1572,6 +1617,7 @@ fn forest_preset_details(app: &mut App, ui: &mut egui::Ui, name: &str) {
         ui.label(format!("{}: {:.0}", t("Per hectare"), current.density_per_ha));
         for (m, k) in current.weights.iter().take(30) { ui.label(format!("{k:.2}  {m}")); }
         ui.horizontal_wrapped(|ui| {
+            if paint_forest_button(ui) { use_forest(app, name); app.mode = crate::app::Mode::Forest; }
             if ui.button(t("Duplicate")).clicked() { duplicate_forest_preset(app, name); }
             if ui.button(t("Add to the project")).clicked() { add_forest(app, name, None); }
         });
@@ -1608,6 +1654,7 @@ fn forest_preset_details(app: &mut App, ui: &mut egui::Ui, name: &str) {
     if changed { app.lib_dirty = true; }
     if let Some(n) = renamed { app.edit_forest = Some(n); }
     ui.horizontal_wrapped(|ui| {
+        if paint_forest_button(ui) { let n = app.library.forest_presets[index].name.clone(); use_forest(app, &n); app.mode = crate::app::Mode::Forest; }
         if ui.button(t("Duplicate")).clicked() { let n = app.library.forest_presets[index].name.clone(); duplicate_forest_preset(app, &n); }
         if ui.button(t("Add to the project")).clicked() { let n = app.library.forest_presets[index].name.clone(); add_forest(app, &n, None); }
         if ui.button(t("Delete")).clicked() { let n = app.library.forest_presets[index].name.clone(); remove_forest_preset(app, &n); }
@@ -2848,20 +2895,29 @@ pub fn take_sample(app: &mut App, x: f32, z: f32) {
 
 /// A model of an object preset chosen by weight, with the preset's placement options.
 pub fn pick_from_preset(app: &mut App, id: u64, seed: u32) -> Option<(String, (bool, bool, f32, f32))> {
-    let p = app.object_preset(id).cloned()?;
+    let p = app.object_preset(id)?;
+    let pick = pick_in_preset(p, seed);
+    if pick.is_none() {
+        app.warn(t("This preset has no models yet"));
+    }
+    pick
+}
+
+/// A model of an object preset chosen by weight from `seed`, with the preset's options
+/// (random rotation, align to slope, smallest and largest size).
+pub fn pick_in_preset(p: &dz_core::library::ObjectPreset, seed: u32) -> Option<(String, (bool, bool, f32, f32))> {
     let total: f32 = p.items.iter().map(|i| i.1).sum();
     if p.items.is_empty() || total <= 0.0 {
-        app.warn(t("This preset has no models yet"));
         return None;
     }
     let mut pick = ((seed >> 8) as f32 / (u32::MAX >> 8) as f32) * total;
-    let mut model = p.items[0].0.clone();
+    let mut model = &p.items[0].0;
     for (m, w) in &p.items {
-        model = m.clone();
+        model = m;
         pick -= w;
         if pick <= 0.0 { break; }
     }
-    Some((model, (p.random_yaw, p.align, p.scale_min, p.scale_max)))
+    Some((model.clone(), (p.random_yaw, p.align, p.scale_min, p.scale_max)))
 }
 
 /// Places one model of an object preset.

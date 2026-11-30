@@ -83,6 +83,80 @@ slope and a scale range apply to every object placed: each object gets a random 
 An **object preset** places one of several models with its own settings; while one is chosen,
 **Rotation and size** shows and changes the preset's settings.
 
+**Turning before placing.** In **Place one** mode hold `Shift` over the view and move the mouse
+sideways: no button is needed. The ghost stays where the cursor was when you pressed `Shift` and
+turns with the mouse. Hold `Alt` as well to turn it slowly, or `Ctrl` to turn it by the angle step.
+Click (with `Shift` still held) to place the object there with exactly that turn; let `Shift` go and
+the cursor jumps to the ghost, which then follows it again with the new turn. `Esc` gives back the turn it had. Once you
+turn it, **Random rotation** turns off by itself, and the next objects (from a preset or a prefab
+too) are placed with the same turn. The **Rotation** field shows the turn and lets you type one.
+Tick **Random rotation** again to go back to random turns.
+
+**Placing precisely.** Hold `Alt` in **Place one** mode and the ghost follows the mouse five times
+slower, as objects do when you move them with `Alt`; a small ring shows where the cursor really is.
+Click with `Alt` held to place the object where the ghost is. Let `Alt` go and the cursor jumps to
+the ghost, so nothing moves.
+
+**Snap** (the magnet button next to **Surface** in the toolbar, or `K`) pulls a moved or placed
+object against the objects next to it. The editor uses the outline of each model seen from above
+(its mesh, or its box until the mesh has loaded) and brings a corner of the object onto a corner of
+its neighbour, or onto a side, so walls, fences and buildings meet without a gap. Ends that fit
+together whole win over a single corner. Trees, bushes, road pieces and decals are not snapped to.
+The magnet button shows how it snaps, **Corners** or **Faces**; click that to choose, or press `Shift+K`:
+
+* **Corners**: a corner of the object meets a corner or a side of its neighbour, as above.
+* **Faces**: the object turns (by up to 45 degrees) so one of its sides lies flat against the
+  nearest side of its neighbour, wall against wall, and stays free to slide along it; near an end
+  of that side the ends line up. The side it lies against shows in red. When you move several
+  objects at once they snap by corners.
+Snap works when you drag objects over the ground and for the ghost and the click in **Place one**.
+
+Forests have a tab of their own, **Forest** (key `0`); see [below](#forest).
+
+## Forest
+
+The **Forest** tab (key `0`) paints forests with a brush and lists the forest generators of the
+map.
+
+**Forest brush.** Pick a forest preset in the **Forest** field, click one in the Content Browser
+or under **Forest presets**, or press **Paint with the brush** in its details. Then paint where the
+trees should grow. Each tree is chosen by the weights of the preset and gets the size range of its
+species and a random turn, as the forest generator plants them. Choosing a forest sets **Density**
+and **Spacing** from the preset's trees per hectare; you can change them after. A stroke is one step
+to undo. `Ctrl` with the brush takes away trees and bushes only, never buildings. Trees of the preset
+that are not on your `P:\` drive are left out, and the panel says how many.
+
+Strokes painted one after another are one forest. As the brush moves, the edge is worked out
+around it for the outline of everything painted so far, so what you see while painting is what
+stays, and a new stroke next to (or alongside) an earlier one carries the forest on with no edge
+between them. Only trees within reach of the brush change; the far side of the forest stays as it
+was. Trees standing there already, and trees the edge took away, count towards the
+density, so painting over a forest again does not plant it twice. Any other change (an undo, an edit
+elsewhere) or other settings start a new forest; where it meets trees already standing there is no
+edge either.
+
+Under the brush settings are the forest generator's own options, as the generator shows them:
+
+* **Trees**: **Scale** (left at 1 to 1, each species keeps its sizes), **Clearings** and **Clearing
+  size m**, **Max slope**, **Edge padding m** (kept free along the edges of the map) and **Seed**.
+* **Ground under the trees**: paints a surface under the trees, as a mask modifier of the forest.
+* **More presets**: further presets planted where you paint as well, such as undergrowth, each with
+  its density, spacing, sizes, distance from the trees and its own clearings and slope.
+* **Forest edge**: **Edge width m**, **Edge density** (trees per hectare in the band), **Jagged
+  edge m** (the line of the forest wanders in from the round outline of the brush), **Blend inward
+  m** (the forest grows to full density behind the band), **Edge patch size m** and **Patch
+  coverage** (the band grows in patches), and **Edge preset** with further edge presets and their
+  share.
+* **Keep free of trees**: surfaces of the mask with a margin, and margins from roads and buildings.
+
+What only shapes and masks have (zones from the mask, satellite colours, *Beyond the outline* and
+DayZForests projects) is left out.
+
+**On the map** shows the forest generators of the map, as rows with the same menu as in the
+Outliner (click one to change it in the Details). **Forest presets** shows the forest presets as
+tiles with the same pictures and menu as in the Content Browser. Both fold away. Drag a preset onto a shape to grow a forest generator
+there, double-click it to edit it, or click it to paint with it.
+
 ## DayZ Editor and Object Spawner
 
 `File > Import` and `File > Export` also read and write **DayZ Editor** (`.dze`) and

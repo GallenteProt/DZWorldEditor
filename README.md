@@ -16,7 +16,7 @@ generate forests and rivers, edit the server mission, then build the map and sta
 - **Surface painting** with per-tile limits that match what the game can render (up to six surfaces per tile, with excess-pixel highlighting and configurable tile fixes in Project settings) and a view that shows the surfaces as the built map will
 - **Map surfaces** (`CfgSurfaces`): new surfaces for your own textures and changes to the game's, with grass, sounds and physics, and a material window for each layer
 - **Satellite image** editing: bake objects, roads, water and decals into it, paint realistic ocean, river and pond water (with depth shading, ripples, shoreline foam, and above-water object awareness), a clone brush, a satellite painted from the surface mask and a surface mask read from the satellite (by colour groups, by the natural colours of a real photo, or by colours you pick), all as modifiers that can be hidden, deleted or, for brush strokes, merged
-- **Object placement** from a searchable library of your `P:\` drive, with gizmos, angle snapping, surface snapping ("place on top of objects" and Drop onto surface), hide/isolate selection, painting objects with a brush, prefabs, replacing models and undo
+- **Object placement** from a searchable library of your `P:\` drive, with gizmos, angle snapping, surface snapping ("place on top of objects" and Drop onto surface), snapping objects against each other by their outlines, turning an object with Shift before placing it, hide/isolate selection, painting objects with a brush, a Forest tab that paints forests from forest presets, prefabs, replacing models and undo
 - **Rows of walls and fences**: drag copies out in a row with the copy gizmo, turn them about their joint, join them to the next piece with a gap, copy the direction of another object, and take the copies from an object preset (a broken fence now and then)
 - **Roads and railways** fitted from the game's own parts, with embankments, bridges, level crossings and roundabouts
 - **Every vanilla road type** of Chernarus, Livonia, Sakhal and Takistan, and **crossroads** (`kr_*`) that roads start from or that go into a road
@@ -71,6 +71,7 @@ You need Windows 10 or 11 and a graphics card with OpenGL 3.3. The model library
 | 2 | Sculpt | Raise, lower, smooth, flatten, noise, ramp, set height, terrain holes and terrain stamps; Ctrl inverts, Shift smooths |
 | 3 | Paint | Paint mask surfaces, with layers from `P:\dz\surfaces*`; surfaces from the satellite; the map's own surfaces and layer materials |
 | 4 | Place | Click, paint a zone with a brush, or drag a model from the library |
+| 0 | Forest | Paint forests from forest presets, with max slope, size and a forest edge; the forest generators of the map |
 | 5 | Roads | Roads, railways and objects along a line, by points, live or piece by piece |
 | 6 | Shapes | Draw polygons, lines and points that generators can work on |
 | 7 | Key points | Add, move and edit named places |

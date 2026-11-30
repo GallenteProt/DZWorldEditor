@@ -7,6 +7,7 @@ mod camera;
 mod crossroads;
 mod deleting;
 mod exporting;
+mod forest_tool;
 mod i18n;
 mod icons;
 mod keys;

@@ -1016,8 +1016,8 @@ pub fn satellite_for_forest(img: &crate::terrain::RgbImage) -> forest_core::mask
     forest_core::mask::MaskImage { width: w as u32, height: h as u32, rgba }
 }
 
-/// Finds a preset by name, the user's own first.
-fn find_preset(name: &str, user: &[forest_core::user_presets::UserPreset]) -> Option<forest_core::user_presets::UserPreset> {
+/// Finds a forest preset by name, the user's own first, then those the program comes with.
+pub fn find_forest_preset(name: &str, user: &[forest_core::user_presets::UserPreset]) -> Option<forest_core::user_presets::UserPreset> {
     use forest_core::user_presets::UserPreset;
     user.iter().find(|p| p.name == name).cloned().or_else(|| forest_core::species::zone_presets().iter().find(|p| p.name == name).map(UserPreset::from_builtin))
 }
@@ -1105,13 +1105,13 @@ pub fn generate_forest(w: &mut World, assets: &AssetIndex, req: ForestRequest, j
     project.easting_offset = 0.0;
     project.northing_offset = 0.0;
     for (layer, name) in &req.zones {
-        let preset = find_preset(name, &req.user_presets).with_context(|| format!("Unknown forest preset {name}"))?;
+        let preset = find_forest_preset(name, &req.user_presets).with_context(|| format!("Unknown forest preset {name}"))?;
         let color = w.layers.get(*layer).context("Unknown surface layer")?.color;
         let species_weights = preset_weights(&mut project, &preset, &vanilla);
         project.zones.push(ZoneDef { color: Rgb8(color), label: preset.name.clone(), density_per_ha: preset.density_per_ha, species_weights, preset_mix: Vec::new() });
     }
     for (layer, name) in &req.areas {
-        let preset = find_preset(name, &req.user_presets).with_context(|| format!("Unknown forest preset {name}"))?;
+        let preset = find_forest_preset(name, &req.user_presets).with_context(|| format!("Unknown forest preset {name}"))?;
         let species_weights = preset_weights(&mut project, &preset, &vanilla);
         // An outline that crosses itself would stop the whole forest; it is left out instead,
         // and a hole that does is dropped, as many shapes of a layer (from OpenStreetMap, say)
@@ -1142,7 +1142,7 @@ pub fn generate_forest(w: &mut World, assets: &AssetIndex, req: ForestRequest, j
     if !req.edge_presets.is_empty() {
         project.edges.preset_mix.clear();
         for (name, share) in &req.edge_presets {
-            let preset = find_preset(name, &req.user_presets).with_context(|| format!("Unknown forest preset {name}"))?;
+            let preset = find_forest_preset(name, &req.user_presets).with_context(|| format!("Unknown forest preset {name}"))?;
             let species_weights = preset_weights(&mut project, &preset, &vanilla);
             project.edges.preset_mix.push(MixEntry { name: name.clone(), share: *share, spatial: false, color_filter: None, density_per_ha: project.edges.density_per_ha, species_weights });
         }
