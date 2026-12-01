@@ -137,6 +137,7 @@ uniform float u_cell;
 uniform float u_clip_y;
 uniform vec3 u_eye;
 uniform float u_range[20];
+uniform vec3 u_cam;
 out vec3 v_world;
 float H(vec2 t){ return texture(u_height, (t + 0.5) / u_size).r; }
 void main(){
@@ -149,7 +150,7 @@ void main(){
   vec2 m = i_patch.xy + g * i_patch.z;
   float y = H(min(m, u_size - 1.0));
   v_world = vec3(m.x * u_cell, y, m.y * u_cell);
-  gl_Position = u_vp * vec4(v_world, 1.0);
+  gl_Position = u_vp * vec4(v_world - u_cam, 1.0);
 }"#;
 
 const TERRAIN_FS: &str = r#"#version 330 core
@@ -480,6 +481,8 @@ void main(){
 
 /// Terrain rendered beyond the edges of the map (`OutsideTerrain` in `CfgWorlds`).
 const OUTSIDE_VS: &str = r#"#version 330 core
+// Positions go to the matrix measured from the camera (see `eye_relative`).
+uniform vec3 u_cam;
 layout(location=0) in vec2 a_pos;
 uniform mat4 u_vp;
 uniform sampler2D u_height;
@@ -516,7 +519,7 @@ void main(){
   float hz = outsideH(wxz + vec2(0.0, eps)) - outsideH(wxz - vec2(0.0, eps));
   v_normal = normalize(vec3(-hx, 2.0 * eps, -hz));
   v_world = vec3(wxz.x, y, wxz.y);
-  gl_Position = u_vp * vec4(v_world, 1.0);
+  gl_Position = u_vp * vec4(v_world - u_cam, 1.0);
 }"#;
 
 const OUTSIDE_FS: &str = r#"#version 330 core
@@ -576,6 +579,8 @@ void main(){
 }"#;
 
 const WATER_VS: &str = r#"#version 330 core
+// Positions go to the matrix measured from the camera (see `eye_relative`).
+uniform vec3 u_cam;
 layout(location=0) in vec2 a_pos;
 uniform mat4 u_vp; uniform vec4 u_area; uniform float u_sea, u_cell;
 uniform vec3 u_eye; uniform vec2 u_size; uniform sampler2D u_height;
@@ -587,7 +592,7 @@ void main(){
   vec2 q = a_pos * 2.0 - 1.0;
   vec2 p = u_eye.xz + q * abs(q) * abs(q) * u_area.z;
   v_world = vec3(p.x, seaLevel(p), p.y);
-  gl_Position = u_vp * vec4(v_world, 1.0);
+  gl_Position = u_vp * vec4(v_world - u_cam, 1.0);
   // Far away the surface and the sea bed under it would fight over the same depth.
   gl_Position.z -= gl_Position.w * 0.0004 * smoothstep(200.0, 2500.0, distance(p, u_eye.xz));
 }"#;
@@ -617,6 +622,8 @@ void main(){
 }"#;
 
 const MESH_VS: &str = r#"#version 330 core
+// Positions go to the matrix measured from the camera (see `eye_relative`).
+uniform vec3 u_cam;
 layout(location=0) in vec3 a_pos;
 layout(location=1) in vec3 a_normal;
 layout(location=2) in vec2 a_uv;
@@ -663,7 +670,7 @@ void main(){
   vec4 s = vec4(normalize(vec3(r.x, length(r) * 0.55 + 0.35, r.z)), 0.0);
   v_round = vec3(dot(i_r0, s), dot(i_r1, s), dot(i_r2, s));
   v_uv = a_uv; v_uv2 = a_uv2; v_tint = i_tint;
-  gl_Position = u_vp * vec4(v_world, 1.0);
+  gl_Position = u_vp * vec4(v_world - u_cam, 1.0);
 }"#;
 
 const MESH_FS: &str = r#"#version 330 core
@@ -1068,6 +1075,8 @@ void main(){
 }"#;
 
 const IMPOSTOR_VS: &str = r#"#version 330 core
+// Positions go to the matrix measured from the camera (see `eye_relative`).
+uniform vec3 u_cam;
 layout(location=0) in vec2 a_pos;
 layout(location=1) in vec4 i_pos;
 layout(location=2) in vec4 i_fit;
@@ -1079,7 +1088,7 @@ void main(){
   vec3 r = normalize(vec3(u_right.x, 0.0, u_right.z));
   v_world = i_pos.xyz + r * (a.x * s + i_fit.x) + vec3(0.0, 1.0, 0.0) * (a.y * s + i_fit.y);
   v_uv = vec3(a.x + 0.5, 0.5 - a.y, i_fit.z);
-  gl_Position = u_vp * vec4(v_world, 1.0);
+  gl_Position = u_vp * vec4(v_world - u_cam, 1.0);
 }"#;
 
 const IMPOSTOR_FS: &str = r#"#version 330 core
@@ -2750,6 +2759,7 @@ impl Renderer {
         gl.use_program(Some(program));
         let u = |n: &str| gl.get_uniform_location(program, n);
         gl.uniform_matrix_4_f32_slice(u("u_vp").as_ref(), false, light);
+        gl.uniform_3_f32_slice(u("u_cam").as_ref(), &[0.0; 3]);
         gl.uniform_1_i32(u("u_conform").as_ref(), 0);
         gl.uniform_1_i32(u("u_mode").as_ref(), 0);
         gl.uniform_1_i32(u("u_has_shadow").as_ref(), 0);
@@ -2796,6 +2806,14 @@ impl Renderer {
         let Some(p) = &self.programs else { return };
         let (Some(height), Some(mask)) = (self.height, self.mask) else { return };
         let (terrain, outside_prog, water, mesh_prog, impostor_prog, sky, post, ao_prog) = (p.terrain, p.outside, p.water, p.mesh, p.impostor, p.sky, p.post, p.occlusion);
+        // Far from the middle of the map, a position in metres keeps about half a millimetre
+        // in 32 bits, and the matrix loses more taking the camera's thousands of metres away
+        // again. A quay and the ground a few millimetres under it then took turns in front as
+        // the camera moved. Measured from the camera, positions stay small and exact.
+        let (vp, cam) = match eye_relative(&f.view.vp, f.view.eye) {
+            Some((m, _)) => (m, f.view.eye),
+            None => (f.view.vp, [0.0; 3]),
+        };
         // Where the interface is being drawn; the view goes back there when it is finished.
         let screen = gl.get_parameter_framebuffer(glow::DRAW_FRAMEBUFFER_BINDING);
         self.touch(&f.objects.groups);
@@ -2906,7 +2924,8 @@ impl Renderer {
         // Terrain.
         gl.use_program(Some(terrain));
         light_uniforms(terrain);
-        gl.uniform_matrix_4_f32_slice(u(terrain, "u_vp").as_ref(), false, &f.view.vp);
+        gl.uniform_matrix_4_f32_slice(u(terrain, "u_vp").as_ref(), false, &vp);
+        gl.uniform_3_f32_slice(u(terrain, "u_cam").as_ref(), &cam);
         gl.uniform_1_f32(u(terrain, "u_surface_range").as_ref(), f.surface_range);
         gl.uniform_1_f32(u(terrain, "u_full_detail_dist").as_ref(), mc.full_detail_dist);
         gl.uniform_1_f32(u(terrain, "u_parallax").as_ref(), f.parallax);
@@ -2995,7 +3014,8 @@ impl Renderer {
         if mc.outside_enabled && matches!(f.shading, Shading::Lit | Shading::Satellite) && self.outside_vao.is_some() {
             gl.use_program(Some(outside_prog));
             light_uniforms(outside_prog);
-            gl.uniform_matrix_4_f32_slice(u(outside_prog, "u_vp").as_ref(), false, &f.view.vp);
+            gl.uniform_matrix_4_f32_slice(u(outside_prog, "u_vp").as_ref(), false, &vp);
+            gl.uniform_3_f32_slice(u(outside_prog, "u_cam").as_ref(), &cam);
             gl.uniform_2_f32(u(outside_prog, "u_size").as_ref(), self.size[0], self.size[1]);
             gl.uniform_1_f32(u(outside_prog, "u_cell").as_ref(), self.cell);
             gl.uniform_1_f32(u(outside_prog, "u_world").as_ref(), f.world);
@@ -3040,7 +3060,8 @@ impl Renderer {
         gl.use_program(Some(mesh_prog));
         light_uniforms(mesh_prog);
         water_env_uniforms(mesh_prog, 17, self.max_tex_units >= 18);
-        gl.uniform_matrix_4_f32_slice(u(mesh_prog, "u_vp").as_ref(), false, &f.view.vp);
+        gl.uniform_matrix_4_f32_slice(u(mesh_prog, "u_vp").as_ref(), false, &vp);
+        gl.uniform_3_f32_slice(u(mesh_prog, "u_cam").as_ref(), &cam);
         gl.uniform_3_f32(u(mesh_prog, "u_eye").as_ref(), f.view.eye[0], f.view.eye[1], f.view.eye[2]);
         gl.uniform_1_i32(u(mesh_prog, "u_tex").as_ref(), 0);
         gl.uniform_1_f32(u(mesh_prog, "u_alpha").as_ref(), 1.0);
@@ -3183,7 +3204,8 @@ impl Renderer {
         if !f.objects.impostors.is_empty() {
             gl.use_program(Some(impostor_prog));
             light_uniforms(impostor_prog);
-            gl.uniform_matrix_4_f32_slice(u(impostor_prog, "u_vp").as_ref(), false, &f.view.vp);
+            gl.uniform_matrix_4_f32_slice(u(impostor_prog, "u_vp").as_ref(), false, &vp);
+            gl.uniform_3_f32_slice(u(impostor_prog, "u_cam").as_ref(), &cam);
             gl.uniform_3_f32(u(impostor_prog, "u_right").as_ref(), f.view.right[0], f.view.right[1], f.view.right[2]);
             gl.uniform_3_f32(u(impostor_prog, "u_eye").as_ref(), f.view.eye[0], f.view.eye[1], f.view.eye[2]);
             gl.uniform_1_i32(u(impostor_prog, "u_tex").as_ref(), 0);
@@ -3215,7 +3237,8 @@ impl Renderer {
             gl.use_program(Some(water));
             light_uniforms(water);
             water_env_uniforms(water, 1, true);
-            gl.uniform_matrix_4_f32_slice(u(water, "u_vp").as_ref(), false, &f.view.vp);
+            gl.uniform_matrix_4_f32_slice(u(water, "u_vp").as_ref(), false, &vp);
+            gl.uniform_3_f32_slice(u(water, "u_cam").as_ref(), &cam);
             gl.uniform_3_f32(u(water, "u_eye").as_ref(), f.view.eye[0], f.view.eye[1], f.view.eye[2]);
             gl.uniform_1_f32(u(water, "u_sea").as_ref(), f.sea);
             gl.uniform_1_f32(u(water, "u_waves").as_ref(), f.sea_waves);
@@ -3380,6 +3403,7 @@ impl Renderer {
         gl.uniform_1_f32(u("u_water_sun_inf").as_ref(), 4.0);
         gl.uniform_1_f32(u("u_water_grey").as_ref(), 1.0);
         gl.uniform_matrix_4_f32_slice(u("u_vp").as_ref(), false, &f.view.vp);
+        gl.uniform_3_f32_slice(u("u_cam").as_ref(), &[0.0; 3]);
         gl.uniform_3_f32(u("u_eye").as_ref(), f.view.eye[0], f.view.eye[1], f.view.eye[2]);
         gl.uniform_1_i32(u("u_tex").as_ref(), 0);
         gl.uniform_1_f32(u("u_alpha").as_ref(), 1.0);
