@@ -681,6 +681,8 @@ uniform sampler2D u_tex, u_m1, u_m2, u_m3, u_m4, u_m5, u_m6, u_m7, u_m8, u_m9, u
 uniform vec4 u_xf[15];
 uniform vec3 u_xo[15];
 uniform int u_textured, u_mode;
+// A top view looks straight down everywhere, not from one point above.
+uniform int u_ortho;
 uniform vec3 u_eye, u_sun, u_sun_col, u_amb;
 uniform float u_alpha, u_exposure, u_bias, u_f0;
 // Material colours: emissive, ambient, diffuse, forced diffuse, specular.
@@ -774,7 +776,7 @@ void main(){
   float cut = u_decal != 0 ? 0.02 : (u_cut > 0.0 ? u_cut : mix(0.42, 0.1, clamp(dist / 350.0, 0.0, 1.0)));
   vec3 G = normalize(v_n);
   vec3 N = G;
-  vec3 V = normalize(u_eye - v_world);
+  vec3 V = u_ortho != 0 ? vec3(0.0, 1.0, 0.0) : normalize(u_eye - v_world);
   vec4 c = vec4(0.62,0.62,0.6,1.0);
   // From the SMDI map: green the specular strength, blue the smoothness, which sets how sharp
   // the highlight is (with the material's specular power) and how clearly the surface mirrors.
@@ -3063,6 +3065,7 @@ impl Renderer {
         gl.uniform_matrix_4_f32_slice(u(mesh_prog, "u_vp").as_ref(), false, &vp);
         gl.uniform_3_f32_slice(u(mesh_prog, "u_cam").as_ref(), &cam);
         gl.uniform_3_f32(u(mesh_prog, "u_eye").as_ref(), f.view.eye[0], f.view.eye[1], f.view.eye[2]);
+        gl.uniform_1_i32(u(mesh_prog, "u_ortho").as_ref(), f.view.ortho as i32);
         gl.uniform_1_i32(u(mesh_prog, "u_tex").as_ref(), 0);
         gl.uniform_1_f32(u(mesh_prog, "u_alpha").as_ref(), 1.0);
         gl.uniform_1_f32(u(mesh_prog, "u_clip_y").as_ref(), 1e9);

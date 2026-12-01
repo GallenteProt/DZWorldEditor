@@ -30,8 +30,18 @@ road follows any curve and roads meet at any angle.
 * Drag a node to move it. Delete removes the selected node. Esc or a right click ends the road.
 * The road type (asf1, asf2, grav...) gives the width, the texture, the sound and grip of the
   surface and how the in-game map shows the road, all taken from the game's own road parts.
-* **Build (F7)** writes the models into `P:\<map>\data\generated_roads` and puts them into the map,
-  like the game's road parts: they lie on the terrain.
+* Every junction gets its own textures (colour, normal and specular map), painted from the roads
+  that meet there. The widest road leads and, when a road of its type goes on straight across, its
+  centre line runs through. A side road is paved up to the main road's edge: two kinds of asphalt
+  meet in a ragged joint with a thin seam, and gravel or dirt fades into the asphalt before it.
+  The edges, shoulders and edge lines follow the rounded corners.
+* Select a junction to choose the line painted where each road enters: none, a stop line (P-12),
+  a give-way line of triangles (P-13) or of blocks (P-14). It covers the incoming lane (the right
+  half, as traffic keeps right) and lies along the edge of the road it enters, also when the
+  roads meet at an angle. **Distance from the edge** moves it back from that edge, **Angle** turns it.
+* **Build (F7)** writes the models, junction textures and materials into
+  `P:\<map>\data\generated_roads` and puts the models into the map, like the game's road parts: they
+  lie on the terrain.
 
 Not there yet: bridges, end pieces, Terrain Builder export of these roads, and terrain grading under
 them.

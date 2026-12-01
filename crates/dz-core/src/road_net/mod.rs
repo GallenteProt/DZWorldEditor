@@ -21,6 +21,8 @@
 //! The models are written unturned (their axes are the map's) and centred on their bounding
 //! box, so binarising does not move them.
 
+pub mod bake;
+
 use crate::fsutil::atomic_write;
 use anyhow::{Context, Result};
 use forest_core::mlod::{Lod, Model, LOD_GEOMETRY, LOD_MEMORY, LOD_ROADWAY, POINT_ON_SURFACE};
@@ -58,6 +60,67 @@ pub struct NetEdge {
     pub b: u64,
     /// Road type, as the game's part names have it: `asf1`, `asf2`, `grav`...
     pub family: String,
+    /// Line painted across the road where it enters a junction at its `a` end and its `b` end.
+    #[serde(default, skip_serializing_if = "Marking::is_none")]
+    pub mark_a: Marking,
+    #[serde(default, skip_serializing_if = "Marking::is_none")]
+    pub mark_b: Marking,
+    /// Where those lines lie.
+    #[serde(default, skip_serializing_if = "MarkPlace::is_default")]
+    pub place_a: MarkPlace,
+    #[serde(default, skip_serializing_if = "MarkPlace::is_default")]
+    pub place_b: MarkPlace,
+}
+
+/// Where the line across an entering road lies: measured from the edge of the road it
+/// enters (the first edge of another road its driver crosses), and turned from along that
+/// edge.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MarkPlace {
+    /// Metres back from that edge, towards the coming driver.
+    #[serde(default = "default_mark_offset")]
+    pub offset: f32,
+    /// Degrees turned from along that edge, anticlockwise.
+    #[serde(default)]
+    pub angle: f32,
+}
+
+fn default_mark_offset() -> f32 {
+    0.5
+}
+
+impl Default for MarkPlace {
+    fn default() -> Self {
+        MarkPlace { offset: default_mark_offset(), angle: 0.0 }
+    }
+}
+
+impl MarkPlace {
+    pub fn is_default(&self) -> bool {
+        *self == MarkPlace::default()
+    }
+}
+
+/// A line painted across the lane that enters a junction, as Polish road signs name them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Marking {
+    /// P-12: a solid stop line.
+    Stop,
+    /// P-13: a give-way line of triangles pointing at the coming driver.
+    GiveWayTriangles,
+    /// P-14: a give-way line of short blocks.
+    GiveWayBlocks,
+    /// No line. Kinds a newer version knows read as this one.
+    #[default]
+    #[serde(other)]
+    None,
+}
+
+impl Marking {
+    pub fn is_none(&self) -> bool {
+        *self == Marking::None
+    }
+    pub const ALL: [Marking; 4] = [Marking::None, Marking::Stop, Marking::GiveWayTriangles, Marking::GiveWayBlocks];
 }
 
 pub const DEFAULT_CORNER: f32 = 6.0;
@@ -97,7 +160,7 @@ impl RoadNet {
             return None;
         }
         let id = self.new_id();
-        self.edges.push(NetEdge { id, a, b, family: family.to_string() });
+        self.edges.push(NetEdge { id, a, b, family: family.to_string(), mark_a: Marking::None, mark_b: Marking::None, place_a: MarkPlace::default(), place_b: MarkPlace::default() });
         Some(id)
     }
 
@@ -132,10 +195,40 @@ impl RoadNet {
         let n = self.add_node(pos);
         self.edges.retain(|x| x.id != id);
         let first = self.new_id();
-        self.edges.push(NetEdge { id: first, a: e.a, b: n, family: e.family.clone() });
+        self.edges.push(NetEdge { id: first, a: e.a, b: n, family: e.family.clone(), mark_a: e.mark_a, mark_b: Marking::None, place_a: e.place_a, place_b: MarkPlace::default() });
         let second = self.new_id();
-        self.edges.push(NetEdge { id: second, a: n, b: e.b, family: e.family });
+        self.edges.push(NetEdge { id: second, a: n, b: e.b, family: e.family, mark_a: Marking::None, mark_b: e.mark_b, place_a: MarkPlace::default(), place_b: e.place_b });
         Some(n)
+    }
+
+    /// The line painted where road `edge` enters node `node`.
+    pub fn marking(&self, edge: u64, node: u64) -> Marking {
+        self.edge(edge).map_or(Marking::None, |e| if e.a == node { e.mark_a } else if e.b == node { e.mark_b } else { Marking::None })
+    }
+
+    /// Where the line where road `edge` enters node `node` lies.
+    pub fn mark_place(&self, edge: u64, node: u64) -> MarkPlace {
+        self.edge(edge).map_or_else(MarkPlace::default, |e| if e.a == node { e.place_a } else if e.b == node { e.place_b } else { MarkPlace::default() })
+    }
+
+    pub fn set_mark_place(&mut self, edge: u64, node: u64, place: MarkPlace) {
+        if let Some(e) = self.edges.iter_mut().find(|e| e.id == edge) {
+            if e.a == node {
+                e.place_a = place;
+            } else if e.b == node {
+                e.place_b = place;
+            }
+        }
+    }
+
+    pub fn set_marking(&mut self, edge: u64, node: u64, m: Marking) {
+        if let Some(e) = self.edges.iter_mut().find(|e| e.id == edge) {
+            if e.a == node {
+                e.mark_a = m;
+            } else if e.b == node {
+                e.mark_b = m;
+            }
+        }
     }
 
     pub fn degree(&self, id: u64) -> usize {
@@ -301,9 +394,16 @@ pub struct EdgeShape {
     curve: Curve,
     pub from: f64,
     pub to: f64,
+    /// Texture v at distance `s` along the line is `v0 + v_rate * s`: set so that the markings
+    /// run on without a jump through bends and straight across junctions.
+    pub v0: f64,
+    pub v_rate: f64,
 }
 
 impl EdgeShape {
+    pub fn v_at(&self, s: f64) -> f64 {
+        self.v0 + self.v_rate * s
+    }
     /// Distances of the cross-sections of the road between its junctions.
     fn stations(&self) -> Vec<f64> {
         let mut s = vec![self.from];
@@ -338,8 +438,45 @@ pub struct JunctionShape {
     pub center: [f32; 2],
     /// Anticlockwise.
     pub outline: Vec<[f32; 2]>,
+    /// Points `k` of the outline where the stretch to `k + 1` is the cut across a road, not
+    /// an edge of the paved area.
+    pub cuts: Vec<usize>,
     /// The road type its surface takes: the widest of its roads.
     pub family: String,
+    /// The roads meeting here, anticlockwise.
+    pub arms: Vec<JunctionArm>,
+    /// The widest road, whose surface the junction takes.
+    pub main: usize,
+    /// The road the main one goes on as, straight across, when there is one of its type.
+    pub through: Option<usize>,
+    /// Radius of the rounded corners, m.
+    pub corner: f64,
+}
+
+/// A road where it meets a junction: where its own model ends and how its texture lies there,
+/// so the junction's surface can carry it on.
+#[derive(Clone, Debug)]
+pub struct JunctionArm {
+    pub edge: u64,
+    pub family: String,
+    pub marking: Marking,
+    /// Middle of the cut across the road.
+    pub center: [f64; 2],
+    /// The way the road leaves the junction.
+    pub out: [f64; 2],
+    /// Across the road, towards the side where the texture's u is 1.
+    pub u_axis: [f64; 2],
+    pub width: f64,
+    /// Texture v at the cut, and how it changes per metre away from the junction.
+    pub v_cut: f64,
+    pub v_per_out: f64,
+    /// Where its line lies: a point on its middle line at the edge it is measured from, and
+    /// the way that edge runs.
+    pub mark_at: [f64; 2],
+    pub mark_along: [f64; 2],
+    pub mark_place: MarkPlace,
+    index: usize,
+    starts: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -383,6 +520,7 @@ pub fn layout(net: &RoadNet, styles: &HashMap<String, RoadStyle>) -> Layout {
         }
     }
     let half = |e: &NetEdge| styles.get(&e.family).map_or(4.5, |s| s.width as f64 * 0.5);
+    let period = |i: usize| styles.get(&edges[i].family).map_or(25.0 / 3.0, |s| s.period as f64);
     let mut shapes: Vec<EdgeShape> = edges
         .iter()
         .enumerate()
@@ -401,7 +539,7 @@ pub fn layout(net: &RoadNet, styles: &HashMap<String, RoadStyle>) -> Layout {
                 .collect();
             let curve = Curve::new(pts, (tangent[&(i, true)], mul(tangent[&(i, false)], -1.0)));
             let to = curve.length();
-            EdgeShape { edge: e.id, half: half(e), curve, from: 0.0, to }
+            EdgeShape { edge: e.id, half: half(e), curve, from: 0.0, to, v0: 0.0, v_rate: -1.0 / period(i) }
         })
         .collect();
     let mut junctions = Vec::new();
@@ -409,6 +547,56 @@ pub fn layout(net: &RoadNet, styles: &HashMap<String, RoadStyle>) -> Layout {
         let Some(list) = arms.get(&node.id).filter(|l| l.len() >= 3) else { continue };
         if let Some(j) = junction(node, list, &edges, &mut shapes) {
             junctions.push(j);
+        }
+    }
+    // The texture runs on from road to road: through a node joining two, and straight across
+    // a junction from the main road to the one it goes on as. (road end, node end) -> the
+    // road end it goes on into, and the metres between the two.
+    let mut links: HashMap<(usize, bool), (usize, bool, f64)> = HashMap::new();
+    for list in arms.values().filter(|l| l.len() == 2) {
+        links.insert((list[0].edge, list[0].starts), (list[1].edge, list[1].starts, 0.0));
+        links.insert((list[1].edge, list[1].starts), (list[0].edge, list[0].starts, 0.0));
+    }
+    for j in &junctions {
+        if let Some(t) = j.through {
+            let (a, b) = (&j.arms[j.main], &j.arms[t]);
+            let gap = dot(sub(b.center, a.center), mul(a.out, -1.0)).max(0.0);
+            links.insert((a.index, a.starts), (b.index, b.starts, gap));
+            links.insert((b.index, b.starts), (a.index, a.starts, gap));
+        }
+    }
+    let mut done = vec![false; shapes.len()];
+    for first in 0..shapes.len() {
+        if done[first] {
+            continue;
+        }
+        done[first] = true;
+        let mut queue = vec![first];
+        while let Some(e) = queue.pop() {
+            for at_start in [true, false] {
+                let Some(&(f, f_starts, gap)) = links.get(&(e, at_start)) else { continue };
+                if done[f] {
+                    continue;
+                }
+                let se = &shapes[e];
+                let v_cut = se.v_at(if at_start { se.from } else { se.to });
+                // Change of v per metre going along `e` into the node and on.
+                let rate = if at_start { -se.v_rate } else { se.v_rate };
+                let target = v_cut + rate * gap;
+                let travel = rate.signum() / period(f);
+                let sf = &mut shapes[f];
+                sf.v_rate = if f_starts { travel } else { -travel };
+                sf.v0 = target - sf.v_rate * if f_starts { sf.from } else { sf.to };
+                done[f] = true;
+                queue.push(f);
+            }
+        }
+    }
+    for j in &mut junctions {
+        for a in &mut j.arms {
+            let s = &shapes[a.index];
+            a.v_cut = s.v_at(if a.starts { s.from } else { s.to });
+            a.v_per_out = if a.starts { s.v_rate } else { -s.v_rate };
         }
     }
     Layout { edges: shapes, junctions }
@@ -471,6 +659,8 @@ fn junction(node: &NetNode, list: &[Arm], edges: &[&NetEdge], shapes: &mut [Edge
     }
     let widest = arms.iter().map(|a| shapes[a.edge].half).fold(0.0, f64::max);
     let mut outline: Vec<P> = Vec::new();
+    let mut cuts = Vec::with_capacity(n);
+    let mut out_arms = Vec::with_capacity(n);
     for (i, arm) in arms.iter().enumerate() {
         let shape = &mut shapes[arm.edge];
         let length = shape.curve.length();
@@ -484,26 +674,82 @@ fn junction(node: &NetNode, list: &[Arm], edges: &[&NetEdge], shapes: &mut [Edge
         } else {
             shape.to = length - reach;
         }
+        cuts.push(outline.len());
         outline.push(sub(p, mul(l, shape.half)));
         outline.push(add(p, mul(l, shape.half)));
+        let e = edges[arm.edge];
+        out_arms.push(JunctionArm {
+            edge: e.id,
+            family: e.family.clone(),
+            marking: if arm.starts { e.mark_a } else { e.mark_b },
+            mark_place: if arm.starts { e.place_a } else { e.place_b },
+            // Square across the road at its cut, until the edge it enters is known below.
+            mark_at: p,
+            mark_along: left(out),
+            center: p,
+            out,
+            // The texture's u runs from the left of the line's own heading to its right.
+            u_axis: mul(left(d), -1.0),
+            width: shape.half * 2.0,
+            v_cut: 0.0,
+            v_per_out: 0.0,
+            index: arm.edge,
+            starts: arm.starts,
+        });
         // Along the left edge back to the rounded corner, round it, then out along the right
         // edge of the next road up to its cut.
         outline.extend(corners[i].iter().copied());
     }
-    let family = arms.iter().max_by(|a, b| shapes[a.edge].half.total_cmp(&shapes[b.edge].half)).map(|a| edges[a.edge].family.clone())?;
+    // The widest road leads; with one of its own type straight across, it goes on through.
+    let main = (0..n).max_by(|&a, &b| out_arms[a].width.total_cmp(&out_arms[b].width).then_with(|| b.cmp(&a)))?;
+    let through = (0..n)
+        .filter(|&k| k != main && out_arms[k].family == out_arms[main].family)
+        .filter(|&k| dot(out_arms[k].out, out_arms[main].out) < -(15.0f64.to_radians().cos()))
+        .min_by(|&a, &b| dot(out_arms[a].out, out_arms[main].out).total_cmp(&dot(out_arms[b].out, out_arms[main].out)));
+    let family = out_arms[main].family.clone();
+    // The edge each road enters: of the other roads, the edge line its driver crosses first.
+    // A road meeting here only reaches back over the middle when it goes on straight across.
+    let full = |k: usize| k == main && through.is_some() || Some(k) == through;
+    for k in 0..n {
+        let dk = out_arms[k].out;
+        let mut best: Option<(f64, P)> = None;
+        for jj in 0..n {
+            let dj = out_arms[jj].out;
+            let s = dot(dk, left(dj));
+            if jj == k || s.abs() < 0.3 {
+                continue;
+            }
+            let t = out_arms[jj].width * (0.5 - bake::PAVED) / s.abs();
+            let along_j = dot(mul(dk, t), dj);
+            if !full(jj) && along_j < -out_arms[k].width * 0.5 {
+                continue;
+            }
+            if best.is_none_or(|b| t > b.0) {
+                best = Some((t, dj));
+            }
+        }
+        if let Some((t, along)) = best {
+            out_arms[k].mark_at = add(c, mul(dk, t));
+            out_arms[k].mark_along = along;
+        }
+    }
     let f = |p: P| [p[0] as f32, p[1] as f32];
-    Some(JunctionShape { node: node.id, center: f(c), outline: outline.into_iter().map(f).collect(), family })
+    Some(JunctionShape { node: node.id, center: f(c), outline: outline.into_iter().map(f).collect(), cuts, family, arms: out_arms, main, through, corner: r })
 }
 
 /// A generated model and where it stands: its origin on the map.
 pub struct Piece {
     pub origin: [f32; 2],
     pub model: Model,
+    /// Textures painted for it, by the path its faces name them with.
+    pub textures: Vec<(String, std::sync::Arc<bake::Image>)>,
+    /// Materials made for it (`.rvmat` text), by the path its faces name them with.
+    pub materials: Vec<(String, String)>,
 }
 
 /// The model of flat road faces: `points` on the map, the same texture coordinates in every
 /// face's LODs, and LB, PB, LE and PE when the piece has ends.
-fn road_model(points: &[P], uv: &[[f32; 2]], triangles: &[[u32; 3]], style: &RoadStyle, ports: Option<[u32; 4]>) -> Piece {
+fn road_model(points: &[P], uv: &[[f32; 2]], triangles: &[[u32; 3]], style: &RoadStyle, (texture, material): (&str, &str), ports: Option<[u32; 4]>) -> Piece {
     let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
     for p in points {
         for k in 0..2 {
@@ -514,7 +760,7 @@ fn road_model(points: &[P], uv: &[[f32; 2]], triangles: &[[u32; 3]], style: &Roa
     let origin = [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5];
     let local: Vec<[f32; 3]> = points.iter().map(|p| [(p[0] - origin[0]) as f32, 0.0, (p[1] - origin[1]) as f32]).collect();
     let mut visual = Lod::new(0.0);
-    visual.add_triangles(&local, uv, triangles, POINT_ON_SURFACE, &style.texture, &style.material);
+    visual.add_triangles(&local, uv, triangles, POINT_ON_SURFACE, texture, material);
     visual.set_property("class", "road");
     visual.set_property("map", &style.map);
     visual.add_uv_set();
@@ -537,12 +783,14 @@ fn road_model(points: &[P], uv: &[[f32; 2]], triangles: &[[u32; 3]], style: &Roa
     roadway.add_triangles(&local, uv, triangles, POINT_ON_SURFACE, &style.roadway, "");
     roadway.add_uv_set();
     lods.push(roadway);
-    Piece { origin: [origin[0] as f32, origin[1] as f32], model: Model { lods } }
+    Piece { origin: [origin[0] as f32, origin[1] as f32], model: Model { lods }, textures: Vec::new(), materials: Vec::new() }
 }
 
 /// The models of the whole network: each road cut into pieces of about a hundred metres, and
-/// one for each junction.
-pub fn pieces(net: &RoadNet, styles: &HashMap<String, RoadStyle>) -> Vec<Piece> {
+/// one for each junction. With a `baker`, junctions get textures painted from their roads,
+/// saved under the map `map_id`; without one (or when the road textures cannot be read) they
+/// are plain asphalt.
+pub fn pieces(net: &RoadNet, styles: &HashMap<String, RoadStyle>, baker: Option<&bake::Baker>, map_id: &str) -> Vec<Piece> {
     let lay = layout(net, styles);
     let fallback = RoadStyle::builtin("asf2");
     let style_of = |family: &str| styles.get(family).unwrap_or(&fallback);
@@ -561,7 +809,7 @@ pub fn pieces(net: &RoadNet, styles: &HashMap<String, RoadStyle>) -> Vec<Piece> 
             let mut uv = Vec::new();
             for &s in &stations[start..=end] {
                 let (l, r) = shape.section(s);
-                let v = (-s / style.period as f64) as f32;
+                let v = shape.v_at(s) as f32;
                 points.extend([l, r]);
                 uv.extend([[0.0, v], [1.0, v]]);
             }
@@ -572,20 +820,69 @@ pub fn pieces(net: &RoadNet, styles: &HashMap<String, RoadStyle>) -> Vec<Piece> 
                 triangles.push([l0, r1, l1]);
             }
             let last = 2 * (end - start) as u32;
-            out.push(road_model(&points, &uv, &triangles, style, Some([0, 1, last, last + 1])));
+            out.push(road_model(&points, &uv, &triangles, style, (&style.texture, &style.material), Some([0, 1, last, last + 1])));
             start = end;
         }
     }
     for j in &lay.junctions {
         let style = style_of(&j.family);
         let c = [j.center[0] as f64, j.center[1] as f64];
-        let mut points = vec![c];
-        points.extend(j.outline.iter().map(|p| [p[0] as f64, p[1] as f64]));
-        // Asphalt without markings: the texture's plain band, stretched across.
-        let uv: Vec<[f32; 2]> = points.iter().map(|p| [(0.3 + (p[0] - c[0]) / 150.0) as f32, (-(p[1] - c[1]) / style.period as f64) as f32]).collect();
-        let n = j.outline.len() as u32;
-        let triangles: Vec<[u32; 3]> = (0..n).map(|k| [0, 1 + k, 1 + (k + 1) % n]).collect();
-        out.push(road_model(&points, &uv, &triangles, style, None));
+        let points: Vec<P> = j.outline.iter().map(|p| [p[0] as f64, p[1] as f64]).collect();
+        let triangles = triangulate(&points);
+        match baker.and_then(|b| b.junction(j, styles)) {
+            Some(baked) => {
+                let uv: Vec<[f32; 2]> = points.iter().map(|p| baked.frame.uv(*p)).collect();
+                let name = junction_name(map_id, &baked);
+                let color = format!("{name}_ca.paa");
+                let nohq = baked.nohq.as_ref().map(|_| format!("{name}_nohq.paa"));
+                let sm = baked.sm.as_ref().map(|_| format!("{name}_sm.paa"));
+                let rvmat = format!("{name}.rvmat");
+                let mut piece = road_model(&points, &uv, &triangles, style, (&color, &rvmat), None);
+                piece.materials.push((rvmat, bake::material_text(baked.material.as_deref(), nohq.as_deref(), sm.as_deref())));
+                piece.textures.push((color, baked.color.clone()));
+                piece.textures.extend(nohq.zip(baked.nohq.clone()));
+                piece.textures.extend(sm.zip(baked.sm.clone()));
+                out.push(piece);
+            }
+            None => {
+                // Asphalt without markings: the texture's plain band, stretched across.
+                let uv: Vec<[f32; 2]> = points.iter().map(|p| [(0.3 + (p[0] - c[0]) / 150.0) as f32, (-(p[1] - c[1]) / style.period as f64) as f32]).collect();
+                out.push(road_model(&points, &uv, &triangles, style, (&style.texture, &style.material), None));
+            }
+        }
+    }
+    out
+}
+
+/// Triangles of a simple anticlockwise polygon, all anticlockwise, by cutting off ears. A
+/// junction is not seen whole from its middle where a road leaves at a sharp angle, so a fan
+/// from the middle would fold over itself there.
+fn triangulate(poly: &[P]) -> Vec<[u32; 3]> {
+    let mut left: Vec<usize> = (0..poly.len()).collect();
+    // Points on a straight line between their neighbours make empty triangles.
+    left.retain(|&i| {
+        let n = poly.len();
+        let (a, b, c) = (poly[(i + n - 1) % n], poly[i], poly[(i + 1) % n]);
+        cross(sub(b, a), sub(c, b)).abs() > 1e-9 || len(sub(b, a)) > 1e-6 && len(sub(c, b)) > 1e-6 && dot(sub(b, a), sub(c, b)) < 0.0
+    });
+    let mut out = Vec::with_capacity(poly.len());
+    let inside = |p: P, a: P, b: P, c: P| cross(sub(b, a), sub(p, a)) >= -1e-12 && cross(sub(c, b), sub(p, b)) >= -1e-12 && cross(sub(a, c), sub(p, c)) >= -1e-12;
+    while left.len() > 3 {
+        let n = left.len();
+        let ear = (0..n).find(|&k| {
+            let (ia, ib, ic) = (left[(k + n - 1) % n], left[k], left[(k + 1) % n]);
+            let (a, b, c) = (poly[ia], poly[ib], poly[ic]);
+            cross(sub(b, a), sub(c, b)) > 1e-12 && !left.iter().any(|&q| q != ia && q != ib && q != ic && inside(poly[q], a, b, c))
+        });
+        // Not simple (roads overlapping where they are very short): what is left as a fan.
+        let Some(k) = ear else { break };
+        out.push([left[(k + n - 1) % n] as u32, left[k] as u32, left[(k + 1) % n] as u32]);
+        left.remove(k);
+    }
+    if left.len() == 3 {
+        out.push([left[0] as u32, left[1] as u32, left[2] as u32]);
+    } else {
+        out.extend((1..left.len().saturating_sub(1)).map(|k| [left[0] as u32, left[k] as u32, left[k + 1] as u32]));
     }
     out
 }
@@ -593,6 +890,16 @@ pub fn pieces(net: &RoadNet, styles: &HashMap<String, RoadStyle>) -> Vec<Piece> 
 /// FNV-1a: the same name for the same model in every run and version.
 fn fnv(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x0100_0000_01b3))
+}
+
+/// The work drive path of a painted junction's files, less their endings, from its pixels.
+pub fn junction_name(map_id: &str, baked: &bake::Baked) -> String {
+    let mut bytes = baked.color.rgba.clone();
+    for image in baked.nohq.iter().chain(baked.sm.iter()) {
+        bytes.extend_from_slice(&image.rgba);
+    }
+    bytes.extend_from_slice(baked.material.as_deref().unwrap_or("").as_bytes());
+    format!("{}\\{MODEL_FOLDER}\\j_{:016x}", map_id.to_ascii_lowercase(), fnv(&bytes))
 }
 
 /// The work drive path a generated model is saved under, from its contents.
@@ -607,7 +914,8 @@ pub fn write_models(net: &RoadNet, styles: &HashMap<String, RoadStyle>, root: &P
     let dir = root.join(map_id).join(MODEL_FOLDER);
     let mut placed = Vec::new();
     let mut names = BTreeSet::new();
-    let pieces = pieces(net, styles);
+    let baker = bake::Baker::new(root, 1024);
+    let pieces = pieces(net, styles, Some(&baker), map_id);
     if !pieces.is_empty() {
         std::fs::create_dir_all(&dir).with_context(|| dir.display().to_string())?;
     }
@@ -620,12 +928,27 @@ pub fn write_models(net: &RoadNet, styles: &HashMap<String, RoadStyle>, root: &P
             atomic_write(&file, &bytes)?;
         }
         names.insert(name.to_ascii_lowercase());
+        for (tex, image) in &p.textures {
+            let name = tex.rsplit('\\').next().unwrap_or(tex).to_ascii_lowercase();
+            let file = dir.join(&name);
+            if names.insert(name) && !file.is_file() {
+                let n = image.size as usize;
+                atomic_write(&file, &crate::paa_write::encode(&image.rgba, n, n, crate::paa_write::Format::Dxt5))?;
+            }
+        }
+        for (path, text) in &p.materials {
+            let name = path.rsplit('\\').next().unwrap_or(path).to_ascii_lowercase();
+            let file = dir.join(&name);
+            if names.insert(name) && std::fs::read_to_string(&file).ok().as_deref() != Some(text) {
+                atomic_write(&file, text.as_bytes())?;
+            }
+        }
         placed.push((path, p.origin));
     }
     if let Ok(rd) = std::fs::read_dir(&dir) {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_ascii_lowercase();
-            if name.ends_with(".p3d") && !names.contains(&name) {
+            if [".p3d", ".paa", ".rvmat"].iter().any(|e| name.ends_with(e)) && !names.contains(&name) {
                 let _ = std::fs::remove_file(e.path());
             }
         }
@@ -705,7 +1028,7 @@ mod tests {
     #[test]
     fn generated_models_are_road_parts_the_game_understands() {
         let n = tee();
-        let pieces = pieces(&n, &style_book(&n));
+        let pieces = pieces(&n, &style_book(&n), None, "m");
         assert_eq!(pieces.len(), 4);
         for p in &pieces {
             let m = Model::read(&p.model.write()).unwrap();
@@ -757,6 +1080,113 @@ mod tests {
         let second = write_models(&n, &styles, d.path(), "MyMap").unwrap();
         assert_eq!(second.len(), 2);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn markings_run_on_through_bends_and_across_junctions() {
+        // A road bending through a node, drawn with its second part the other way round.
+        let mut n = RoadNet::default();
+        let a = n.add_node([0.0, 0.0]);
+        let b = n.add_node([60.0, 0.0]);
+        let c = n.add_node([100.0, 50.0]);
+        n.connect(a, b, "asf2");
+        n.connect(c, b, "asf2");
+        let lay = layout(&n, &style_book(&n));
+        let (first, second) = (&lay.edges[0], &lay.edges[1]);
+        assert!((first.v_at(first.to) - second.v_at(second.to)).abs() < 1e-9);
+        // The texture keeps its scale and runs on the same way along the road.
+        assert!((first.v_rate.abs() - 3.0 / 25.0).abs() < 1e-6 && (second.v_rate + first.v_rate).abs() < 1e-9);
+        // Straight across a T: the main road goes on with its markings in step.
+        let t = tee();
+        let lay = layout(&t, &style_book(&t));
+        let j = &lay.junctions[0];
+        let (m, o) = (&j.arms[j.main], &j.arms[j.through.expect("a road straight across")]);
+        assert_eq!((m.family.as_str(), o.family.as_str()), ("asf2", "asf2"));
+        let gap = dot(sub(o.center, m.center), mul(m.out, -1.0));
+        // Going in from the main road's cut and out of the other's: v changes at one rate.
+        assert!((m.v_cut - m.v_per_out * gap - o.v_cut).abs() < 1e-6, "{} {} {}", m.v_cut, m.v_per_out, o.v_cut);
+        assert!((m.v_per_out + o.v_per_out).abs() < 1e-9);
+    }
+
+    #[test]
+    fn markings_are_kept_per_road_end_and_unknown_kinds_read_as_none() {
+        let mut n = tee();
+        let c = n.nodes[0].id;
+        let e = n.edges[2].id;
+        n.set_marking(e, c, Marking::GiveWayTriangles);
+        assert_eq!(n.marking(e, c), Marking::GiveWayTriangles);
+        let lay = layout(&n, &style_book(&n));
+        assert!(lay.junctions[0].arms.iter().any(|a| a.edge == e && a.marking == Marking::GiveWayTriangles));
+        let json = serde_json::to_string(&n).unwrap();
+        // Ends without a line write nothing.
+        assert_eq!(json.matches("mark_").count(), 1);
+        let newer = json.replace("GiveWayTriangles", "ZigZag");
+        let back: RoadNet = serde_json::from_str(&newer).unwrap();
+        assert_eq!(back.marking(e, c), Marking::None);
+    }
+
+    /// Real DayZ textures when the P: drive is mounted; skipped otherwise.
+    #[test]
+    fn junctions_get_textures_painted_from_their_roads() {
+        let root = Path::new("P:\\");
+        if !root.join("dz\\structures\\roads\\parts\\data\\asf2_dashedline_ca.paa").is_file() {
+            return;
+        }
+        let mut n = tee();
+        let c = n.nodes[0].id;
+        let north = n.edges.iter().find(|e| e.family == "asf3").unwrap().id;
+        n.set_marking(north, c, Marking::Stop);
+        let styles = styles(Some(root), &n);
+        let baker = bake::Baker::new(root, 256);
+        let pieces = pieces(&n, &styles, Some(&baker), "Map");
+        let junction = pieces.iter().find(|p| !p.textures.is_empty()).expect("a painted junction");
+        let (path, image) = &junction.textures[0];
+        assert!(path.starts_with("map\\data\\generated_roads\\j_") && path.ends_with("_ca.paa"));
+        // Its normal and specular maps, and a material using them.
+        assert_eq!(junction.textures.len(), 3);
+        assert!(junction.textures[1].0.ends_with("_nohq.paa") && junction.textures[2].0.ends_with("_sm.paa"));
+        let (rvmat, text) = &junction.materials[0];
+        assert!(text.contains(&junction.textures[1].0) && text.contains(&junction.textures[2].0), "{text}");
+        assert!(junction.model.lod(0.0).unwrap().faces.iter().all(|f| &f.material == rvmat));
+        assert_eq!(image.rgba.len(), (image.size * image.size * 4) as usize);
+        // The faces name the painted texture, and their coordinates lie on it.
+        let visual = junction.model.lod(0.0).unwrap();
+        assert!(visual.faces.iter().all(|f| &f.texture == path && f.vertices[..3].iter().all(|v| (0.0..=1.0).contains(&v.uv[0]) && (0.0..=1.0).contains(&v.uv[1]))));
+        // Paved in the middle, see-through in the corners beside the roads.
+        let px = |x: u32, y: u32| &image.rgba[((y * image.size + x) * 4) as usize..][..4];
+        assert_eq!(px(image.size / 2, image.size / 2)[3], 255);
+        assert!(px(2, 2)[3] < 40);
+        // Painted the same again: the same texture.
+        let again = bake::Baker::new(root, 256).junction(&layout(&n, &styles).junctions[0], &styles).unwrap();
+        assert_eq!(again.color.rgba, image.rgba);
+        // A build writes it next to the models.
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("Map").join(MODEL_FOLDER);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(path.rsplit('\\').next().unwrap());
+        std::fs::write(&file, crate::paa_write::encode(&image.rgba, image.size as usize, image.size as usize, crate::paa_write::Format::Dxt5)).unwrap();
+        assert!(forest_core::paa::decode(&std::fs::read(&file).unwrap(), 4096).is_ok());
+    }
+
+    #[test]
+    fn junctions_with_sharp_roads_are_made_of_triangles_facing_up() {
+        // A road leaving at a sharp angle: the junction cannot be seen whole from its middle.
+        let mut n = RoadNet::default();
+        let c = n.add_node([100.0, 100.0]);
+        for p in [[200.0, 100.0], [0.0, 100.0], [140.0, 200.0], [120.0, 0.0]] {
+            let o = n.add_node(p);
+            n.connect(c, o, "asf1");
+        }
+        let lay = layout(&n, &style_book(&n));
+        let j = &lay.junctions[0];
+        let pts: Vec<P> = j.outline.iter().map(|p| [p[0] as f64, p[1] as f64]).collect();
+        let tris = triangulate(&pts);
+        let area = |t: &[u32; 3]| cross(sub(pts[t[1] as usize], pts[t[0] as usize]), sub(pts[t[2] as usize], pts[t[0] as usize])) * 0.5;
+        assert!(tris.iter().all(|t| area(t) > 0.0));
+        // Together they cover the outline exactly once.
+        let total: f64 = tris.iter().map(area).sum();
+        let shoelace: f64 = (0..pts.len()).map(|k| cross(pts[k], pts[(k + 1) % pts.len()])).sum::<f64>() * 0.5;
+        assert!((total - shoelace).abs() < 1e-6 * shoelace, "{total} {shoelace}");
     }
 
     #[test]

@@ -12330,5 +12330,33 @@
  "{0} roads, {1} junctions, {2} models": {
   "de": "{0} Straßen, {1} Kreuzungen, {2} Modelle",
   "pl": "Drogi: {0}, skrzyżowania: {1}, modele: {2}"
+ },
+ "Lines where the roads enter": {
+  "de": "Linien an den Einfahrten",
+  "pl": "Linie na wlotach dróg"
+ },
+ "Road marking": {
+  "de": "Fahrbahnmarkierung",
+  "pl": "Oznakowanie poziome"
+ },
+ "No line": {
+  "de": "Keine Linie",
+  "pl": "Brak linii"
+ },
+ "Stop line (P-12)": {
+  "de": "Haltlinie (P-12)",
+  "pl": "Linia zatrzymania (P-12)"
+ },
+ "Give way, triangles (P-13)": {
+  "de": "Wartelinie, Dreiecke (P-13)",
+  "pl": "Linia warunkowego zatrzymania z trójkątów (P-13)"
+ },
+ "Give way, blocks (P-14)": {
+  "de": "Wartelinie, Rechtecke (P-14)",
+  "pl": "Linia warunkowego zatrzymania z prostokątów (P-14)"
+ },
+ "Distance from the edge": {
+  "de": "Abstand vom Rand",
+  "pl": "Odległość od krawędzi"
  }
 }

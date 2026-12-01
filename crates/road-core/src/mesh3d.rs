@@ -252,6 +252,12 @@ impl Cache {
         self.meshes.lock().ok()?.insert(file.into(), m.clone());
         m
     }
+    /// Gives a texture made in memory under `name`, so models that name it find it.
+    pub fn put_texture(&self, name: &str, texture: paa::Texture) {
+        if let Ok(mut t) = self.textures.lock() {
+            t.insert(name.to_lowercase(), Some(Arc::new(texture)));
+        }
+    }
     pub fn texture(&self, name: &str, model: &Path) -> Option<Arc<paa::Texture>> {
         if name.trim().is_empty() {
             return None;

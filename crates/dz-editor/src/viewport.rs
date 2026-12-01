@@ -1042,12 +1042,12 @@ fn prepare_objects_for(app: &mut App, v: &View, top: bool, which: u8) -> ObjectD
     ghost_requests.sort_unstable();
     ghost_requests.dedup();
     // The generated roads, unturned on the ground: their points follow the terrain.
-    let mut net_requests: Vec<(u32, Arc<dayz_road_tool::mesh3d::ModelMesh>)> = Vec::new();
+    let mut net_requests: Vec<(u32, Arc<dayz_road_tool::mesh3d::ModelMesh>, Vec<(String, Arc<dz_core::road_net::bake::Image>)>, Vec<(String, String)>)> = Vec::new();
     if !v.ortho || (app.settings.top_models && v.mpp < 1.5) {
         let unturned = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
         crate::road_net_ui::instances(&app.net, v, world, |p, at| match renderer.best_lod(p.key, 0) {
             Some((lod, _)) => write_instance(instances.entry((p.key, lod)).or_default(), &unturned, at, [1.0, 1.0, 1.0, 0.0]),
-            None => net_requests.push((p.key, p.mesh.clone())),
+            None => net_requests.push((p.key, p.mesh.clone(), p.textures.clone(), p.materials.clone())),
         });
     }
     // Ground clutter on a grid, thinned with distance like the game's clutter range.
@@ -1244,8 +1244,8 @@ fn prepare_objects_for(app: &mut App, v: &View, top: bool, which: u8) -> ObjectD
     for (m, l, path) in to_load {
         app.loader.request((m, l), &path);
     }
-    for (key, mesh) in net_requests {
-        app.loader.request_mesh((key, 0), mesh);
+    for (key, mesh, textures, materials) in net_requests {
+        app.loader.request_mesh((key, 0), mesh, textures, materials);
     }
     for (m, l) in ghost_requests {
         if let Some(path) = app.mission.ghosts.models.get(m as usize).cloned() {
@@ -5945,6 +5945,8 @@ pub fn run_script(app: &mut App, ctx: &egui::Context) {
                 _ => ViewMode::Perspective,
             }
         }
+        "wireframe" => app.wireframe = arg == "1",
+        "shadows" => app.show_shadows = arg == "1",
         "shade" => {
             let s = Shading::ALL.into_iter().find(|s| s.name().eq_ignore_ascii_case(&arg)).unwrap_or(Shading::Lit);
             app.shading3 = s;
@@ -6630,6 +6632,28 @@ pub fn run_script(app: &mut App, ctx: &egui::Context) {
                     last = Some(id);
                 }
                 eprintln!("NET nodes={} edges={}", net.nodes.len(), net.edges.len());
+            }
+        }
+        // `netmark x z ox oz stop|triangles|blocks|none [offset angle]`: the line where the road towards
+        // (ox, oz) enters the node at (x, z), and where it lies.
+        "netmark" if nums.len() >= 4 => {
+            if let Some(doc) = &mut app.doc {
+                use dz_core::road_net::Marking;
+                let kind = match arg.split_whitespace().find(|w| w.parse::<f32>().is_err()).unwrap_or("") { "stop" => Marking::Stop, "triangles" => Marking::GiveWayTriangles, "blocks" => Marking::GiveWayBlocks, _ => Marking::None };
+                let net = &mut doc.world.road_net;
+                if let Some(node) = net.nearest_node([nums[0], nums[1]], 2.0) {
+                    let pos = |id: u64| net.node(id).map_or([f32::MAX; 2], |n| n.pos);
+                    let toward = |e: &dz_core::road_net::NetEdge| { let o = pos(if e.a == node { e.b } else { e.a }); (o[0] - nums[2]).hypot(o[1] - nums[3]) };
+                    let edge = net.edges.iter().filter(|e| e.a == node || e.b == node).min_by(|a, b| toward(a).total_cmp(&toward(b))).map(|e| e.id);
+                    if let Some(e) = edge {
+                        net.set_marking(e, node, kind);
+                        // Then the distance from the edge and the angle, when given.
+                        let mut place = net.mark_place(e, node);
+                        if let Some(o) = nums.get(4) { place.offset = *o; }
+                        if let Some(a) = nums.get(5) { place.angle = *a; }
+                        net.set_mark_place(e, node, place);
+                    }
+                }
             }
         }
         // Text typed into the focused field.

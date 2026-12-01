@@ -33,6 +33,10 @@ pub struct NetPiece {
     /// Farthest point from the origin, m.
     pub radius: f32,
     pub mesh: Arc<dayz_road_tool::mesh3d::ModelMesh>,
+    /// The painted junction textures it uses.
+    pub textures: Vec<(String, Arc<road_net::bake::Image>)>,
+    /// The materials made for it.
+    pub materials: Vec<(String, String)>,
 }
 
 #[derive(Default)]
@@ -47,8 +51,14 @@ pub struct NetTool {
     drag: Option<(u64, RoadNet)>,
     /// The network before a change in the panel that lasts several frames.
     edit_before: Option<RoadNet>,
-    /// The network the layout and the pieces were made for.
+    /// The same for the place of a line where a road enters.
+    mark_before: Option<RoadNet>,
+    /// The network the layout and the pieces were made for, and whether its junctions were
+    /// painted coarsely, as they are while a node is dragged.
     made_for: Option<RoadNet>,
+    made_coarse: bool,
+    /// Painters of junction textures: fine, and coarse while dragging.
+    bakers: Option<(Arc<road_net::bake::Baker>, Arc<road_net::bake::Baker>)>,
     pub layout: road_net::Layout,
     pub pieces: Vec<NetPiece>,
     /// The paved ground of the network as triangles on the map, to keep clutter off it.
@@ -86,19 +96,23 @@ pub fn refresh(app: &mut App) {
         return;
     };
     let net = &doc.world.road_net;
-    if app.net.made_for.as_ref() == Some(net) {
+    let coarse = app.net.drag.is_some();
+    if app.net.made_for.as_ref() == Some(net) && app.net.made_coarse == coarse {
         return;
     }
     let tool = &mut app.net;
+    let root = app.db.root();
+    let (fine, rough) = tool.bakers.get_or_insert_with(|| (Arc::new(road_net::bake::Baker::new(root, 512)), Arc::new(road_net::bake::Baker::new(root, 128)))).clone();
+    let baker = if coarse { rough } else { fine };
     for e in &net.edges {
         if !tool.styles.contains_key(&e.family) {
-            tool.styles.insert(e.family.clone(), RoadStyle::of(Some(app.db.root()), &e.family));
+            tool.styles.insert(e.family.clone(), RoadStyle::of(Some(root), &e.family));
         }
     }
     tool.layout = road_net::layout(net, &tool.styles);
     tool.ground = ground_triangles(&tool.layout);
     tool.pieces.clear();
-    for p in road_net::pieces(net, &tool.styles) {
+    for p in road_net::pieces(net, &tool.styles, Some(&baker), &doc.world.meta.map_id) {
         let bytes = p.model.write();
         let Ok(mesh) = dayz_road_tool::mesh3d::parse(&bytes) else { continue };
         let hash = {
@@ -110,9 +124,10 @@ pub fn refresh(app: &mut App) {
         let next = GEN_BASE + tool.keys.len() as u32;
         let key = *tool.keys.entry(hash).or_insert(next);
         let radius = mesh.surfaces.iter().flat_map(|s| &s.positions).map(|q| q[0].hypot(q[2])).fold(0.0, f32::max);
-        tool.pieces.push(NetPiece { key, origin: p.origin, radius, mesh: Arc::new(mesh) });
+        tool.pieces.push(NetPiece { key, origin: p.origin, radius, mesh: Arc::new(mesh), textures: p.textures, materials: p.materials });
     }
     tool.made_for = Some(net.clone());
+    tool.made_coarse = coarse;
     tool.rev += 1;
 }
 
@@ -344,6 +359,61 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
             }
             if degree < 3 {
                 hint(ui, &t("The corner radius rounds the corners of a junction of three or more roads."));
+            } else {
+                // The line painted where each road enters, named by the way the road leaves.
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(t("Lines where the roads enter")).small().color(theme::TEXT_DIM));
+                let here = doc.world.road_net.node(id).map_or([0.0; 2], |n| n.pos);
+                let arms: Vec<(u64, String, String)> = doc
+                    .world
+                    .road_net
+                    .edges
+                    .iter()
+                    .filter(|e| e.a == id || e.b == id)
+                    .filter_map(|e| {
+                        let other = doc.world.road_net.node(if e.a == id { e.b } else { e.a })?;
+                        Some((e.id, compass(other.pos[0] - here[0], other.pos[1] - here[1]), e.family.clone()))
+                    })
+                    .collect();
+                for (edge, way, family) in arms {
+                    let mut m = doc.world.road_net.marking(edge, id);
+                    row(ui, &format!("{way} · {family}"), |ui| {
+                        let w = ui.available_width();
+                        egui::ComboBox::from_id_salt(("net_mark", edge)).selected_text(marking_name(m)).width(w).show_ui(ui, |ui| {
+                            for k in dz_core::road_net::Marking::ALL {
+                                ui.selectable_value(&mut m, k, marking_name(k));
+                            }
+                        });
+                    });
+                    if m != doc.world.road_net.marking(edge, id) {
+                        let before = doc.world.road_net.clone();
+                        doc.world.road_net.set_marking(edge, id, m);
+                        doc.history.push(t("Road marking"), Change::RoadNet(before));
+                    }
+                    if m == dz_core::road_net::Marking::None {
+                        continue;
+                    }
+                    // Where the line lies: back from the edge of the road it enters, and turned.
+                    let mut place = doc.world.road_net.mark_place(edge, id);
+                    let mut settled = true;
+                    for (label, value, range) in [(t("Distance from the edge"), &mut place.offset, 0.0..=12.0), (t("Angle"), &mut place.angle, -60.0..=60.0)] {
+                        row(ui, &format!("    {label}"), |ui| {
+                            let r = ui.add(crate::theme::ValueField::new(value, range));
+                            settled &= !r.dragged() && !r.has_focus();
+                        });
+                    }
+                    if place != doc.world.road_net.mark_place(edge, id) {
+                        if app.net.mark_before.is_none() {
+                            app.net.mark_before = Some(doc.world.road_net.clone());
+                        }
+                        doc.world.road_net.set_mark_place(edge, id, place);
+                    }
+                    if settled {
+                        if let Some(b) = app.net.mark_before.take().filter(|b| *b != doc.world.road_net) {
+                            doc.history.push(t("Road marking"), Change::RoadNet(b));
+                        }
+                    }
+                }
             }
             if ui.button(t("Delete node")).clicked() {
                 doc.world.road_net.remove_node(id);
@@ -357,6 +427,23 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
     ui.add_space(4.0);
     ui.label(egui::RichText::new(tf("{0} roads, {1} junctions, {2} models", &[&lay.edges.len().to_string(), &lay.junctions.len().to_string(), &app.net.pieces.len().to_string()])).small().color(theme::TEXT_DIM));
     ui.add_space(2.0);
+}
+
+fn marking_name(m: dz_core::road_net::Marking) -> String {
+    use dz_core::road_net::Marking as M;
+    t(match m {
+        M::None => "No line",
+        M::Stop => "Stop line (P-12)",
+        M::GiveWayTriangles => "Give way, triangles (P-13)",
+        M::GiveWayBlocks => "Give way, blocks (P-14)",
+    })
+}
+
+/// The way from a point, as on a compass (x east, z north).
+fn compass(dx: f32, dz: f32) -> String {
+    const WAYS: [&str; 8] = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+    let a = dx.atan2(dz).to_degrees().rem_euclid(360.0);
+    WAYS[((a + 22.5) / 45.0) as usize % 8].to_string()
 }
 
 /// The switch between the classic roads of game parts and generated roads.
