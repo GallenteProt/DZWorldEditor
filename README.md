@@ -49,6 +49,8 @@ The [editor guide](docs/guide.md) describes the window, the views and the menus,
 | **Mission editor** with the loot table of a mission | **Bridges and rivers** from a Terrain Builder project |
 | ![A forest generator](docs/screenshots/forest.jpg) | ![A row of walls](docs/screenshots/rows.jpg) |
 | **Forest generator** filling an area, its settings in the Details | **Rows of walls and fences** laid with the copy gizmo |
+| ![A forest painted with the brush](docs/screenshots/forest-brush.jpg) | ![A wall snapped flat against another](docs/screenshots/snap.jpg) |
+| **Forest brush** with the forest generator's options and an edge of birches | **Snap by faces**: a wall turned flat against the next one, the side it meets in red |
 | ![The New project window for a real place](docs/screenshots/realplace.jpg) | ![A map of a real place](docs/screenshots/realplace-map.jpg) |
 | **A map of a real place**: choosing Zakopane on the Polish orthophoto | **The map that comes out**, with the game's buildings in the outlines of the real ones and forests from OpenStreetMap |
 

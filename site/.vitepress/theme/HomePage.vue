@@ -20,6 +20,8 @@ import forestImg from '../../../docs/screenshots/forest.jpg'
 import satelliteImg from '../../../docs/screenshots/satellite.jpg'
 import keypointsImg from '../../../docs/screenshots/keypoints.jpg'
 import missionImg from '../../../docs/screenshots/mission.jpg'
+import forestBrushImg from '../../../docs/screenshots/forest-brush.jpg'
+import snapImg from '../../../docs/screenshots/snap.jpg'
 
 interface ShowcaseTab {
   id: string
@@ -90,8 +92,30 @@ const tabs: ShowcaseTab[] = [
     doc: '/surfaces',
   },
   {
-    id: 'roads',
+    id: 'snap',
+    key: '4',
+    label: 'Place & Snap',
+    img: snapImg,
+    caption: 'Snap objects to each other by corners or turned flat face to face, and turn the object before placing it.',
+    statusLeft: 'Mode: Place | Snap: Faces · K on/off · Shift+K mode',
+    statusRight: 'Shift turns · Alt places precisely',
+    color: 'var(--dz-kind-model)',
+    doc: '/objects',
+  },
+  {
+    id: 'forest',
     key: '5',
+    label: 'Forest',
+    img: forestBrushImg,
+    caption: 'Paint forests with a brush, with the forest generator\'s options: clearings, slope, undergrowth, edges and ground under the trees.',
+    statusLeft: 'Mode: Forest | Strokes join into one forest',
+    statusRight: 'Ctrl removes trees only',
+    color: 'var(--dz-kind-generator)',
+    doc: '/objects#forest',
+  },
+  {
+    id: 'roads',
+    key: '6',
     label: 'Roads',
     img: roadsImg,
     caption: 'Roads and railways built from vanilla DayZ pieces with graded beds, embankments, bridges and roundabouts.',
@@ -113,7 +137,7 @@ const tabs: ShowcaseTab[] = [
   },
   {
     id: 'satellite',
-    key: '8',
+    key: '9',
     label: 'Satellite',
     img: satelliteImg,
     caption: 'Bake objects, roads, decals and realistic water into the satellite image, plus clone brush and mask conversion.',
@@ -124,7 +148,7 @@ const tabs: ShowcaseTab[] = [
   },
   {
     id: 'mission',
-    key: '9',
+    key: '0',
     label: 'Mission',
     img: missionImg,
     caption: 'Edit Central Economy loot tables, events, spawns and 3D loot points for mapgroupproto.xml.',
@@ -184,7 +208,7 @@ const features: FeatureCard[] = [
     title: 'Objects, Prefabs & Rows',
     category: 'Place',
     color: 'var(--dz-kind-model)',
-    desc: 'Searchable P:\\ model library, transform gizmos, angle & surface snapping, brush placement, prefabs, and a copy gizmo for laying rows of walls and fences.',
+    desc: 'Searchable P:\\ model library, transform gizmos, angle & surface snapping, snapping objects to each other by corners or faces, turning before placing, brush placement, prefabs, and a copy gizmo for rows of walls and fences.',
     link: '/objects',
     linkLabel: 'Objects Guide',
   },
@@ -200,7 +224,7 @@ const features: FeatureCard[] = [
     title: 'Procedural Generators',
     category: 'Content Browser',
     color: 'var(--dz-kind-generator)',
-    desc: 'Populate forests, rivers, ponds, coasts, cliffs, fields, road verges, settlements, fences and power lines. Share presets and prefabs as .dzwelib packages.',
+    desc: 'Populate forests, rivers, ponds, coasts, cliffs, fields, road verges, settlements, fences and power lines, or paint forests by hand with the Forest brush. Share presets and prefabs as .dzwelib packages.',
     link: '/generators',
     linkLabel: 'Generators Guide',
   },
@@ -249,13 +273,16 @@ const gallery: GalleryItem[] = [
   { img: rowsImg, title: 'Rows of Walls & Fences', desc: 'Laid end to end around corners with the copy gizmo' },
   { img: generatorsImg, title: 'Generator Library', desc: 'Built-in generators and presets in the Content Browser' },
   { img: forestImg, title: 'Forest Generator', desc: 'Filling an area with settings live in the Details panel' },
+  { img: forestBrushImg, title: 'Forest Brush', desc: 'A forest painted by hand, with an edge of birches' },
+  { img: snapImg, title: 'Snap by Faces', desc: 'A wall turned flat against the next one, the side it meets in red' },
   { img: satelliteImg, title: 'Satellite Image Tools', desc: 'Baking objects, realistic water and clone brush' },
   { img: keypointsImg, title: 'Key Points', desc: 'Named places compatible with Terrain Builder' },
   { img: missionImg, title: 'Mission Editor', desc: 'Central Economy loot tables and server mission tools' },
 ]
 
 const shortcuts = [
-  { keys: '1 – 9', action: 'Switch tools (Select, Sculpt, Paint, Place, Roads, Shapes, Key points, Satellite, Mission)' },
+  { keys: '1 – 9, 0', action: 'Switch tools (Select, Sculpt, Paint, Place, Forest, Roads, Shapes, Key points, Satellite, Mission)' },
+  { keys: 'K / Shift+K', action: 'Snap to objects on or off / by corners or by faces' },
   { keys: 'RMB + WASD / QE', action: 'Fly 3D camera (Shift faster, mouse wheel changes speed)' },
   { keys: 'Ctrl+1 / Ctrl+2 / Ctrl+3', action: 'Switch between 3D view, 2D view, and Split view' },
   { keys: 'W / E / R / T', action: 'Move, rotate, scale and copy-row gizmos' },

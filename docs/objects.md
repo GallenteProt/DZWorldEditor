@@ -109,7 +109,10 @@ The magnet button shows how it snaps, **Corners** or **Faces**; click that to ch
   nearest side of its neighbour, wall against wall, and stays free to slide along it; near an end
   of that side the ends line up. The side it lies against shows in red. When you move several
   objects at once they snap by corners.
+
 Snap works when you drag objects over the ground and for the ghost and the click in **Place one**.
+
+![A wall turned flat against the next one by Snap in Faces mode; the side it lies against in red](screenshots/snap.jpg)
 
 Forests have a tab of their own, **Forest** (key `5`); see [below](#forest).
 
@@ -117,6 +120,8 @@ Forests have a tab of their own, **Forest** (key `5`); see [below](#forest).
 
 The **Forest** tab (key `5`) paints forests with a brush and lists the forest generators of the
 map.
+
+![A forest painted with the brush, birches along its edge, and the Forest tab with its options and forest presets](screenshots/forest-brush.jpg)
 
 **Forest brush.** Pick a forest preset in the **Forest** field, click one in the Content Browser
 or under **Forest presets**, or press **Paint with the brush** in its details. Then paint where the
