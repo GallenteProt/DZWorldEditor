@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.6.1
+
+### New
+
+- **Favourites in My folders.** Keep shortcuts to the folders and items you use most in **My folders** in the Content Browser.
+  - A shortcut can lead to any folder of the work drive (`P:\`), a folder or group of the library, a built-in group or category, the project's template libraries, or **Models with a surface**.
+  - Besides models and presets, generators, prefabs, forest presets, road types, surface biomes and terrain modifiers can now be kept in your folders too.
+  - To keep a folder, right-click it and choose **Add to My folders**, or open it and click the new **star** next to **Up**. The star turns gold when the folder is already in My folders.
+  - To keep an item, right-click it and choose **Add to folder**, or use **Add to folder** in its details.
+  - You can also drag folders and items onto **My folders** or onto one of your folders. Shortcuts can lie at the top of My folders or in any folder in it.
+  - Shortcuts to folders show in the tree with an arrow, and in the grid as folders with an arrow in the corner. Click one to go to the folder it leads to.
+  - **Remove from this folder** takes away only the shortcut. The folder or item it leads to stays.
+  - When you rename a library folder, its shortcuts follow it. When you delete a folder or an item, its shortcuts go with it.
+- **Show or hide proxy models.** The new **proxy** button next to the search in the Content Browser hides models in folders named `proxy` (in any case), and those folders. They hold small parts that buildings and vehicles place on themselves, such as doors and lights. A `proxy` folder you open yourself always shows what is in it.
+
+### Fixed
+
+- **Objects lying almost on the ground no longer flicker with it.** Quays, concrete slabs, rails and other flat objects a few millimetres above the ground showed patches of the ground through them in the 3D view, and the patches jumped as the camera moved. This happened far from the middle of the map, even close to the camera and on the highest graphics settings. The 3D view now keeps positions exact everywhere on the map.
+
+### Good to know
+
+- **Dragging between your folders now moves.** A model, preset or shortcut dragged from one of your folders to another moves there. Before, it was copied. Hold **Ctrl** while dropping to keep it in both folders.
+- Shortcuts are saved with your library (`library.json`), so they are the same in every project. Version 0.6.0 still opens this library, but if it saves the library, the shortcuts are lost.
+- The **proxy** choice is saved in your editor settings (`settings.json`). Proxy models are shown until you hide them.
+- Projects from 0.6.0 open in 0.6.1, and projects saved in 0.6.1 open in 0.6.0. The project format did not change.
+
 ## 0.6.0
 
 ### New
