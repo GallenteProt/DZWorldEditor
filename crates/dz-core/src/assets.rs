@@ -95,9 +95,30 @@ impl AssetIndex {
     }
 }
 
+/// True when a folder of the work drive is, or lies in, a folder named `proxy` in any case
+/// (`dz\structures\...\Proxy`). Such folders hold the small parts that buildings and vehicles
+/// place on themselves as proxies (doors, lights, ladders); they are seldom placed by hand.
+pub fn is_proxy_folder(folder: &str) -> bool {
+    folder.split(['\\', '/']).any(|s| s.eq_ignore_ascii_case("proxy"))
+}
+
+/// True when a model lies in a folder named `proxy` (see [`is_proxy_folder`]).
+pub fn in_proxy_folder(model: &str) -> bool {
+    model.rsplit_once(['\\', '/']).is_some_and(|(folder, _)| is_proxy_folder(folder))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn proxy_folders_are_found_in_any_case_and_only_as_whole_folder_names() {
+        assert!(in_proxy_folder(r"dz\structures\residential\Proxy\door.p3d"));
+        assert!(in_proxy_folder("dz/structures/proxy/sub/light.p3d"));
+        assert!(!in_proxy_folder(r"dz\structures\proxyish\door.p3d"));
+        assert!(!in_proxy_folder(r"dz\structures\proxy.p3d"), "a model named proxy is not in such a folder");
+        assert!(is_proxy_folder(r"dz\PROXY"));
+        assert!(!is_proxy_folder(r"dz\structures"));
+    }
     #[test]
     fn resolves_by_name_and_prefers_vanilla() {
         let idx = from_paths(vec!["dz\\plants\\t_a.p3d".into(), "mod\\t_a.p3d".into(), "mod\\t_b.p3d".into()]);

@@ -4843,6 +4843,14 @@
   "de": "Führt alle bereiten Änderungen der Reihe nach zusammen. Änderungen ohne Konflikte werden automatisch übernommen; gefragt wird nur bei Konflikten.",
   "pl": "Scala wszystkie gotowe zmiany po kolei. Zmiany bez konfliktów wchodzą automatycznie; okno otworzy się tylko tam, gdzie wystąpi konflikt."
  },
+ "Models in folders named proxy are hidden. Click to show them.": {
+  "de": "Modelle in Ordnern namens proxy sind ausgeblendet. Klicken, um sie zu zeigen.",
+  "pl": "Modele z folderów o nazwie proxy są ukryte. Kliknij, aby je pokazać."
+ },
+ "Models in folders named proxy are shown. Click to hide them.": {
+  "de": "Modelle in Ordnern namens proxy werden gezeigt. Klicken, um sie auszublenden.",
+  "pl": "Modele z folderów o nazwie proxy są widoczne. Kliknij, aby je ukryć."
+ },
  "Most used": {
   "de": "Häufigste",
   "pl": "Najczęstsza"

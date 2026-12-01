@@ -18,6 +18,12 @@ The Content Browser at the bottom holds:
   It also keeps favourites: shortcuts to folders of the work drive, of the library or of the
   built-in groups, and to generators, prefabs, forest presets, roads, biomes and modifiers.
 
+Above the grid, next to the search, the list chooses **All models**, **Trees and bushes** or
+**Other models**. The **proxy** button shows or hides models in folders named `proxy` (in any
+case), and those folders in the tree. They hold the small parts that buildings and vehicles place
+on themselves, like doors and lights. A `proxy` folder you open yourself always shows what is in
+it. The choice is kept for the next start.
+
 ### Favourites in My folders
 
 A shortcut only points to a folder or an item. It does not copy anything, and removing it does

@@ -849,13 +849,23 @@ fn look_of(app: &mut App, ctx: &egui::Context, pick: &Pick, layers: &[(String, [
     Look { name, images, letter, color, stripe, locked, surface, count, tooltip, profile }
 }
 
+/// True when models and folders in folders named `proxy` are left out of `source`: as the
+/// user chose, but never inside such a folder, which is only open when it was asked for.
+fn hides_proxy(app: &App, source: &Source) -> bool {
+    app.settings.library_hide_proxy && !matches!(source, Source::Drive(p) if dz_core::assets::is_proxy_folder(p))
+}
+
 /// What lies in a source, folders first.
 fn items_of(app: &App, source: &Source, tree: &DriveTree) -> Vec<Item> {
     let mut out = Vec::new();
     let assets = &app.assets;
     let search = app.filter.trim().to_ascii_lowercase();
     let searching = search.len() >= 2;
+    let hide_proxy = hides_proxy(app, source);
     let model_ok = |path: &str| -> bool {
+        if hide_proxy && dz_core::assets::in_proxy_folder(path) {
+            return false;
+        }
         let plant = crate::viewport::is_plant(path);
         match app.browser.kind {
             1 => plant,
@@ -870,7 +880,7 @@ fn items_of(app: &App, source: &Source, tree: &DriveTree) -> Vec<Item> {
                 let prefix = if p.is_empty() { String::new() } else { format!("{p}\\") };
                 out.extend(assets.assets.iter().filter(|a| a.path.starts_with(&prefix) && a.path.contains(&search) && model_ok(&a.path)).take(3000).map(|a| Item::Asset(Pick::Model(a.path.clone()))));
             } else {
-                out.extend(tree.children.get(p).into_iter().flatten().map(|c| Item::Folder(Source::Drive(c.clone()))));
+                out.extend(tree.children.get(p).into_iter().flatten().filter(|c| !hide_proxy || !dz_core::assets::is_proxy_folder(c)).map(|c| Item::Folder(Source::Drive(c.clone()))));
                 out.extend(assets.by_folder.get(p).into_iter().flatten().map(|&i| &assets.assets[i as usize]).filter(|a| model_ok(&a.path)).map(|a| Item::Asset(Pick::Model(a.path.clone()))));
             }
         }
@@ -1265,7 +1275,8 @@ fn drive_node(ui: &mut egui::Ui, app: &App, tree: &DriveTree, path: &str, acts: 
         let leaf = p.rsplit('\\').next().unwrap_or(p);
         if n > 0 { format!("{leaf}  ({n})") } else { leaf.to_string() }
     };
-    for child in tree.children.get(path).into_iter().flatten() {
+    let hide_proxy = app.settings.library_hide_proxy;
+    for child in tree.children.get(path).into_iter().flatten().filter(|c| !hide_proxy || !dz_core::assets::is_proxy_folder(c)) {
         let s = Source::Drive(child.clone());
         if tree.children.contains_key(child) {
             let id = ui.make_persistent_id(("drive", child));
@@ -1597,6 +1608,15 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                         ui.selectable_value(&mut app.browser.kind, k as u8, t(n));
                     }
                 });
+                // Proxy parts of buildings and vehicles, shown or left out.
+                let hide = app.settings.library_hide_proxy;
+                let text = format!("{} proxy", if hide { crate::icons::EYE_SLASH } else { crate::icons::EYE });
+                if ui.add(egui::Button::new(egui::RichText::new(text).color(if hide { theme::TEXT_DIM } else { theme::TEXT })).min_size(vec2(0.0, H)))
+                    .on_hover_text(if hide { t("Models in folders named proxy are hidden. Click to show them.") } else { t("Models in folders named proxy are shown. Click to hide them.") })
+                    .clicked()
+                {
+                    app.settings.library_hide_proxy = !hide;
+                }
                 let search = ui.add(egui::TextEdit::singleline(&mut app.filter).hint_text(format!("{} {}", crate::icons::MAGNIFYING_GLASS, tf("Search in {0}...", &[&source.label()]))).desired_width((ui.available_width() * 0.35).clamp(70.0, 200.0)).min_size(vec2(0.0, H)).vertical_align(egui::Align::Center));
                 if std::mem::take(&mut app.focus_search) { search.request_focus(); }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -2808,6 +2828,11 @@ pub fn script(app: &mut App, cmd: &str, arg: &str) {
         app.library.add_to_folder(arg, &models, &presets);
         eprintln!("GENSTATS browseradd models={} presets={} assets={}", models.len(), presets.len(), app.assets.assets.len());
         app.browser.go(Source::Folder(arg.to_string()));
+        return;
+    }
+    if cmd == "browserproxy" {
+        // `0` shows the models in folders named proxy, `1` hides them.
+        app.settings.library_hide_proxy = arg == "1";
         return;
     }
     if cmd == "browserlink" {
