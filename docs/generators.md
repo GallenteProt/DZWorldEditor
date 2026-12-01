@@ -15,6 +15,27 @@ The Content Browser at the bottom holds:
   This makes a `.dzwelib` file. **Import from a file** adds the contents of such a file as new items,
   next to what you already have. A generator takes the object presets it uses along with it.
 * **My folders**: models and presets you collect yourself, and Terrain Builder template libraries.
+  It also keeps favourites: shortcuts to folders of the work drive, of the library or of the
+  built-in groups, and to generators, prefabs, forest presets, roads, biomes and modifiers.
+
+### Favourites in My folders
+
+A shortcut only points to a folder or an item. It does not copy anything, and removing it does
+not delete what it leads to.
+
+* To keep a folder, right-click it (in the tree on the left or in the grid) and choose
+  **Add to My folders**, or open it and click the star next to the **Up** button. The star turns
+  gold when the folder is already in My folders.
+* To keep an item, right-click it and choose **Add to folder**.
+* You can also drag folders and items onto **My folders** or onto one of your folders.
+* Choose **My folders** at the top of the menu to keep the shortcut at the top, or pick one of
+  your folders. Shortcuts to folders show in the tree under the folder they are in, with an arrow.
+* Drag a shortcut, model or preset from one of your folders to another to move it there. Hold
+  **Ctrl** while dropping to keep it in both.
+* Right-click a shortcut and choose **Remove from this folder** to take it away.
+
+Shortcuts are saved with your library, so they are there in every project. A shortcut whose
+folder or item is gone (for example a deleted library folder) is not shown.
 
 A generator is dropped on a shape, a road or the map (or select the shape first and double-click
 the generator). It appears in the outliner, where its settings can be changed and it can be run

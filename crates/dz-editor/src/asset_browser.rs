@@ -6,7 +6,7 @@ use crate::app::{App, Dialog, LineAction, Mode};
 use crate::i18n::{t, tf};
 use crate::library_ui::LibDrag;
 use crate::theme;
-use dz_core::library::{in_folder, parent_folder, LibraryItem, BUILT_IN, GENERATORS_ROOT, PREFABS_ROOT, PRESETS_ROOT};
+use dz_core::library::{in_folder, parent_folder, LibraryItem, BUILT_IN, GENERATORS_ROOT, LINK_LIBRARY, PREFABS_ROOT, PRESETS_ROOT};
 use dz_core::world::{ModMode, ModShape};
 use eframe::egui::{self, pos2, vec2, Color32, Rect, Stroke};
 use std::collections::BTreeMap;
@@ -36,6 +36,11 @@ pub enum Pick {
 /// Several things dragged out of the browser at once.
 #[derive(Clone, Debug)]
 pub struct Dragged(pub Vec<Pick>);
+
+/// A folder dragged out of the browser, kept as a shortcut where it is dropped in the user's
+/// folders: the shortcut (see [`source_link`]).
+#[derive(Clone, Debug)]
+struct FolderDrag(String);
 
 /// Groups of the browser that are not folders of the work drive or of the user.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,6 +141,106 @@ fn library_source(name: &str) -> Source {
         PREFABS_ROOT => Source::Group(Group::LibraryPrefabs),
         n => Source::LibFolder(n.to_string()),
     }
+}
+
+/// The names the built-in groups have in shortcuts.
+const BUILT_IN_LINKS: [(Group, &str); 4] = [(Group::BuiltInGenerators, "generators"), (Group::BuiltInPresets, "presets"), (Group::BuiltInPrefabs, "prefabs"), (Group::BuiltInModifiers, "modifiers")];
+
+/// The shortcut kept in a folder of the user for a place of the browser, as `kind:value`
+/// text (see `AssetFolder::links`). Places are kept by name, not by their place in a list,
+/// so that a shortcut still finds them when others are added. The user's own folders have
+/// none: they are in the user's folders already.
+fn source_link(s: &Source) -> Option<String> {
+    let built_in = |g: Group| BUILT_IN_LINKS.iter().find(|b| b.0 == g).map(|b| b.1);
+    Some(match s {
+        Source::Drive(p) => format!("drive:{p}"),
+        Source::Folder(_) => return None,
+        Source::Group(Group::BuiltIn) => "builtin:".to_string(),
+        Source::Group(g @ (Group::BuiltInGenerators | Group::BuiltInPresets | Group::BuiltInPrefabs | Group::BuiltInModifiers)) => format!("builtin:{}", built_in(*g)?),
+        Source::Group(Group::Library) => LINK_LIBRARY.to_string(),
+        Source::Group(Group::LibraryGenerators) => format!("{LINK_LIBRARY}{GENERATORS_ROOT}"),
+        Source::Group(Group::LibraryPresets) => format!("{LINK_LIBRARY}{PRESETS_ROOT}"),
+        Source::Group(Group::LibraryPrefabs) => format!("{LINK_LIBRARY}{PREFABS_ROOT}"),
+        Source::LibFolder(n) => format!("{LINK_LIBRARY}{n}"),
+        Source::Surfaced => "surfaced:".to_string(),
+        Source::Templates(None) => "templates:".to_string(),
+        Source::Templates(Some(i)) => format!("templates:{}", TEMPLATE_NAMES.with(|n| n.borrow().get(*i).cloned())?),
+        Source::Category(g, i) => format!("builtin:{}/{}", built_in(*g)?, categories(*g).get(*i)?),
+    })
+}
+
+/// The place a shortcut of [`source_link`] leads to, if it is still there.
+fn link_source(app: &App, link: &str) -> Option<Source> {
+    let (kind, v) = link.split_once(':')?;
+    let built_in = |k: &str| BUILT_IN_LINKS.iter().find(|b| b.1 == k).map(|b| b.0);
+    Some(match kind {
+        "drive" => Source::Drive(v.to_string()),
+        "lib" if v.is_empty() || app.library.library_folder_exists(v) => library_source(v),
+        "builtin" if v.is_empty() => Source::Group(Group::BuiltIn),
+        "builtin" => match v.split_once('/') {
+            None => Source::Group(built_in(v)?),
+            Some((g, c)) => {
+                let g = built_in(g)?;
+                Source::Category(g, categories(g).iter().position(|x| *x == c)?)
+            }
+        },
+        "surfaced" => Source::Surfaced,
+        "templates" if v.is_empty() => Source::Templates(None),
+        "templates" => Source::Templates(Some(app.browser.templates.libraries.iter().position(|l| l.0 == v)?)),
+        _ => return None,
+    })
+}
+
+/// The shortcut kept in a folder of the user for something that is neither a model nor an
+/// object preset; those two have lists of their own in the folder.
+fn pick_link(p: &Pick) -> Option<String> {
+    Some(match p {
+        Pick::Model(_) | Pick::Preset(_) => return None,
+        Pick::Generator(id) => format!("generator:{id}"),
+        Pick::Prefab(id) => format!("prefab:{id}"),
+        Pick::Forest(n) => format!("forest:{n}"),
+        Pick::Road(n) => format!("road:{n}"),
+        Pick::Biome(i) => format!("biome:{}", dz_core::gen::surface_biomes().get(*i)?.name),
+        Pick::Modifier(i) => format!("modifier:{}", MODIFIERS.get(*i)?.name),
+    })
+}
+
+/// What a shortcut of [`pick_link`] stands for, if it is still there.
+fn link_pick(app: &App, link: &str) -> Option<Pick> {
+    let (kind, v) = link.split_once(':')?;
+    Some(match kind {
+        "generator" => Pick::Generator(v.parse().ok().filter(|id| generator(app, *id).is_some())?),
+        "prefab" => Pick::Prefab(v.parse().ok().filter(|id| app.prefab(*id).is_some())?),
+        "forest" if app.library.forest_presets.iter().any(|p| p.name == v) || dz_core::gen::forest_preset_names().iter().any(|n| n == v) => Pick::Forest(v.to_string()),
+        "road" if app.road_families.iter().any(|f| f == v) => Pick::Road(v.to_string()),
+        "biome" => Pick::Biome(dz_core::gen::surface_biomes().iter().position(|b| b.name == v)?),
+        "modifier" => Pick::Modifier(MODIFIERS.iter().position(|m| m.name == v)?),
+        _ => return None,
+    })
+}
+
+/// Picks sorted into what a folder of the user keeps them as: models, object presets and
+/// shortcuts.
+fn split_picks(picks: &[Pick]) -> (Vec<String>, Vec<u64>, Vec<String>) {
+    let models = picks.iter().filter_map(|p| if let Pick::Model(m) = p { Some(m.clone()) } else { None }).collect();
+    let presets = picks.iter().filter_map(|p| if let Pick::Preset(id) = p { Some(*id) } else { None }).collect();
+    (models, presets, picks.iter().filter_map(pick_link).collect())
+}
+
+/// The shortcuts to places of the browser in a folder of the user ("" for the top), with the
+/// places they lead to.
+fn folder_links(app: &App, folder: &str) -> Vec<(String, Source)> {
+    app.library.folder(folder).map(|f| f.links.iter().filter_map(|l| Some((l.clone(), link_source(app, l)?))).collect()).unwrap_or_default()
+}
+
+/// The way to a place from the top of the browser, for tooltips.
+fn path_label(s: &Source) -> String {
+    s.crumbs().into_iter().map(|c| c.0).collect::<Vec<_>>().join(" › ")
+}
+
+/// The name a folder of the user is shown with: the top of them has none of its own.
+fn user_folder_label(name: &str) -> String {
+    if name.is_empty() { t("My folders") } else { name.replace('/', " › ") }
 }
 
 impl Source {
@@ -404,11 +509,14 @@ pub struct Browser {
     pub drop_hint: Option<Result<String, String>>,
     /// A model to scroll the grid to once, after it was shown from the map.
     scroll_to: Option<String>,
+    /// The folder of the user what is being dragged was taken out of: dropped on another of
+    /// the user's folders it moves there.
+    drag_from: Option<String>,
 }
 
 impl Default for Browser {
     fn default() -> Self {
-        Self { source: Source::Drive(String::new()), back: Vec::new(), forward: Vec::new(), selected: Vec::new(), anchor: None, kind: 0, tree: DriveTree::default(), preview: Preview3d::default(), preview_item: None, rename: None, templates: Templates::default(), ghost: None, drop_hint: None, scroll_to: None }
+        Self { source: Source::Drive(String::new()), back: Vec::new(), forward: Vec::new(), selected: Vec::new(), anchor: None, kind: 0, tree: DriveTree::default(), preview: Preview3d::default(), preview_item: None, rename: None, templates: Templates::default(), ghost: None, drop_hint: None, scroll_to: None, drag_from: None }
     }
 }
 
@@ -449,6 +557,8 @@ impl Browser {
 #[derive(Clone)]
 enum Item {
     Folder(Source),
+    /// A shortcut to a place of the browser kept in a folder of the user, and that place.
+    Link(String, Source),
     Asset(Pick),
 }
 
@@ -548,6 +658,16 @@ fn folder_icon(p: &egui::Painter, r: Rect, locked: bool) {
     if locked {
         lock_icon(p, body.center() - vec2(9.0, 9.0), 18.0);
     }
+}
+
+/// The curved arrow at the corner of a folder that is only a shortcut, as on the desktop.
+fn shortcut_badge(p: &egui::Painter, art: Rect) {
+    let size = (art.width() * 0.3).clamp(14.0, 28.0);
+    // At the lower left, clear of the padlock in the middle of a built-in folder.
+    let b = Rect::from_min_size(pos2(art.left() + art.width() * 0.03, art.bottom() - art.height() * 0.12 - size), vec2(size, size));
+    p.rect_filled(b, 3.0, Color32::from_gray(235));
+    p.rect_stroke(b, 3.0, Stroke::new(1.0f32, Color32::from_gray(90)), egui::StrokeKind::Inside);
+    p.text(b.center(), egui::Align2::CENTER_CENTER, crate::icons::ARROW_BEND_UP_RIGHT, egui::FontId::proportional(size * 0.8), Color32::from_rgb(30, 90, 170));
 }
 
 fn draw_tile(ui: &egui::Ui, rect: Rect, side: f32, look: &Look, selected: bool, hovered: bool, folder: bool) {
@@ -760,8 +880,18 @@ fn items_of(app: &App, source: &Source, tree: &DriveTree) -> Vec<Item> {
             if !searching {
                 out.extend(folders.iter().filter(|f| parent_folder(&f.name) == n && !f.name.is_empty()).map(|f| Item::Folder(Source::Folder(f.name.clone()))));
             }
+            // Shortcuts to folders come with the folders.
+            let mut places: Vec<Source> = Vec::new();
+            for f in &inside {
+                for l in &f.links {
+                    if let Some(s) = link_source(app, l).filter(|s| named(&s.label()) && !places.contains(s)) {
+                        places.push(s.clone());
+                        out.push(Item::Link(l.clone(), s));
+                    }
+                }
+            }
             let mut seen = std::collections::HashSet::new();
-            for f in inside {
+            for f in &inside {
                 for m in &f.models {
                     if model_ok(m) && named(m) && seen.insert(Pick::Model(m.clone())) {
                         out.push(Item::Asset(Pick::Model(m.clone())));
@@ -771,6 +901,11 @@ fn items_of(app: &App, source: &Source, tree: &DriveTree) -> Vec<Item> {
                     let name = app.object_preset(*id).map(|p| app.object_preset_name(p));
                     if name.as_deref().is_some_and(named) && seen.insert(Pick::Preset(*id)) {
                         out.push(Item::Asset(Pick::Preset(*id)));
+                    }
+                }
+                for l in &f.links {
+                    if let Some(p) = link_pick(app, l).filter(|p| named(&name_of(app, p))) {
+                        if seen.insert(p.clone()) { out.push(Item::Asset(p)); }
                     }
                 }
             }
@@ -914,8 +1049,12 @@ enum Act {
     BakeSkip(Vec<String>, bool),
     /// Put these models in place of the objects selected on the map.
     Replace(Vec<String>),
-    AddTo(String, Vec<String>, Vec<u64>),
-    RemoveFrom(String, Vec<String>, Vec<u64>),
+    /// Models, presets and shortcuts into a folder of the user; true when they were dragged
+    /// there, so that they move out of the user's folder they were dragged from.
+    AddTo(String, Vec<String>, Vec<u64>, Vec<String>, bool),
+    RemoveFrom(String, Vec<String>, Vec<u64>, Vec<String>),
+    /// Something was taken up to be dragged: its name, and the folder of the user it came from.
+    DragStart(String, Option<String>),
     NewFolder(String),
     Rename(String),
     DeleteFolder(String),
@@ -978,23 +1117,37 @@ fn surface_menu(ui: &mut egui::Ui, layers: &[(String, [u8; 3])], current: Option
     chosen
 }
 
-/// Menu of the user's folders to put things into.
-fn folder_menu(ui: &mut egui::Ui, folders: &[String], models: &[String], presets: &[u64], acts: &mut Vec<Act>) {
+/// The names of the user's folders, without the top of them.
+fn folder_names(app: &App) -> Vec<String> {
+    app.library.asset_folders.iter().filter(|f| !f.name.is_empty()).map(|f| f.name.clone()).collect()
+}
+
+/// Menu of the user's folders to put things into: their top, each of them, or a new one.
+fn folder_menu(ui: &mut egui::Ui, folders: &[String], models: &[String], presets: &[u64], links: &[String], acts: &mut Vec<Act>) {
     ui.set_max_width(260.0);
+    let add = |f: String| Act::AddTo(f, models.to_vec(), presets.to_vec(), links.to_vec(), false);
+    if ui.button(icon_text(crate::icons::STAR, &t("My folders"))).clicked() {
+        acts.push(add(String::new()));
+        ui.close_menu();
+    }
     for f in folders {
         if ui.button(f.replace('/', " › ")).clicked() {
-            acts.push(Act::AddTo(f.clone(), models.to_vec(), presets.to_vec()));
+            acts.push(add(f.clone()));
             ui.close_menu();
         }
     }
-    if !folders.is_empty() {
-        ui.separator();
-    }
+    ui.separator();
     if ui.button(format!("+ {}", t("New folder"))).clicked() {
-        let name = t("New folder");
-        acts.push(Act::AddTo(name, models.to_vec(), presets.to_vec()));
+        acts.push(add(t("New folder")));
         ui.close_menu();
     }
+}
+
+/// The entry of a menu that keeps a place of the browser in the user's folders, as a shortcut.
+fn favourite_menu(ui: &mut egui::Ui, app: &App, s: &Source, acts: &mut Vec<Act>) {
+    let Some(link) = source_link(s) else { return };
+    ui.menu_button(icon_text(crate::icons::STAR, &t("Add to My folders")), |ui| folder_menu(ui, &folder_names(app), &[], &[], &[link], acts))
+        .response.on_hover_text(t("Keeps a shortcut to this folder in My folders."));
 }
 
 /// Menu of the project's template libraries to add models to.
@@ -1027,23 +1180,22 @@ fn take_template_drop(resp: &egui::Response, library: usize, acts: &mut Vec<Act>
     }
 }
 
-/// Takes what was dropped on a folder of the user.
+/// Takes what was dropped on a folder of the user: models, presets, anything else of the
+/// browser as a shortcut, and folders as shortcuts. What was dragged out of another of the
+/// user's folders moves; with Ctrl held it stays there too.
 fn take_drop(resp: &egui::Response, folder: &str, acts: &mut Vec<Act>) {
-    let preset = egui::DragAndDrop::payload::<LibDrag>(&resp.ctx).is_some_and(|d| matches!(*d, LibDrag::ObjectPreset(_)));
-    theme::drop_zone(resp, theme::dragging_models(&resp.ctx) || preset);
-    if let Some(m) = crate::theme::take::<String>(&resp) {
-        acts.push(Act::AddTo(folder.to_string(), vec![(*m).clone()], Vec::new()));
+    let picks = dragged_picks(&resp.ctx);
+    let place = egui::DragAndDrop::payload::<FolderDrag>(&resp.ctx).map(|d| d.0.clone());
+    theme::drop_zone(resp, !picks.is_empty() || place.is_some());
+    // Each type is asked for in turn: only the one dragged is taken.
+    let took = [theme::take::<String>(resp).is_some(), theme::take::<LibDrag>(resp).is_some(), theme::take::<Dragged>(resp).is_some(), theme::take::<FolderDrag>(resp).is_some()];
+    if !took.contains(&true) {
+        return;
     }
-    if let Some(d) = crate::theme::take::<LibDrag>(&resp) {
-        if let LibDrag::ObjectPreset(id) = *d {
-            acts.push(Act::AddTo(folder.to_string(), Vec::new(), vec![id]));
-        }
-    }
-    if let Some(d) = crate::theme::take::<Dragged>(&resp) {
-        let models = d.0.iter().filter_map(|p| if let Pick::Model(m) = p { Some(m.clone()) } else { None }).collect();
-        let presets = d.0.iter().filter_map(|p| if let Pick::Preset(id) = p { Some(*id) } else { None }).collect();
-        acts.push(Act::AddTo(folder.to_string(), models, presets));
-    }
+    let (models, presets, mut links) = split_picks(&picks);
+    links.extend(place);
+    let copy = resp.ctx.input(|i| i.modifiers.command);
+    acts.push(Act::AddTo(folder.to_string(), models, presets, links, !copy));
 }
 
 fn source_row(ui: &mut egui::Ui, current: &Source, s: Source, text: String, acts: &mut Vec<Act>) -> egui::Response {
@@ -1068,9 +1220,33 @@ fn source_row(ui: &mut egui::Ui, current: &Source, s: Source, text: String, acts
     let r = ui.selectable_label(*current == s, text.clone());
     let r = if cut { r.on_hover_text(text) } else { r };
     if r.clicked() {
-        acts.push(Act::Go(s));
+        acts.push(Act::Go(s.clone()));
+    }
+    // A place of the browser can be dragged into the user's folders, to keep a shortcut to it.
+    if let Some(link) = source_link(&s) {
+        let r = r.interact(egui::Sense::drag());
+        r.dnd_set_drag_payload(FolderDrag(link));
+        if r.drag_started() { acts.push(Act::DragStart(s.label(), None)); }
+        return r;
     }
     r
+}
+
+/// A row of a shortcut kept in a folder of the user, leading to the place it stands for.
+fn link_row(ui: &mut egui::Ui, current: &Source, folder: &str, link: &str, s: &Source, acts: &mut Vec<Act>) {
+    ui.horizontal(|ui| {
+        ui.add_space(18.0);
+        ui.label(egui::RichText::new(crate::icons::ARROW_BEND_UP_RIGHT).color(FOLDER));
+        let r = ui.selectable_label(current == s, s.label()).on_hover_text(path_label(s)).interact(egui::Sense::drag());
+        if r.clicked() { acts.push(Act::Go(s.clone())); }
+        r.dnd_set_drag_payload(FolderDrag(link.to_string()));
+        if r.drag_started() { acts.push(Act::DragStart(s.label(), Some(folder.to_string()))); }
+        r.context_menu(|ui| {
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+            if ui.button(t("Open")).clicked() { acts.push(Act::Go(s.clone())); ui.close_menu(); }
+            if ui.button(t("Remove from this folder")).on_hover_text(t("Only the shortcut goes; the folder it leads to stays.")).clicked() { acts.push(Act::RemoveFrom(folder.to_string(), Vec::new(), Vec::new(), vec![link.to_string()])); ui.close_menu(); }
+        });
+    });
 }
 
 /// A row of the sources, with a padlock before what is built in.
@@ -1094,12 +1270,12 @@ fn drive_node(ui: &mut egui::Ui, app: &App, tree: &DriveTree, path: &str, acts: 
         if tree.children.contains_key(child) {
             let id = ui.make_persistent_id(("drive", child));
             egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false)
-                .show_header(ui, |ui| { source_row(ui, &app.browser.source, s, label(child), acts); })
+                .show_header(ui, |ui| { source_row(ui, &app.browser.source, s.clone(), label(child), acts).context_menu(|ui| favourite_menu(ui, app, &s, acts)); })
                 .body(|ui| drive_node(ui, app, tree, child, acts));
         } else {
             ui.horizontal(|ui| {
                 ui.add_space(18.0);
-                source_row(ui, &app.browser.source, s, label(child), acts);
+                source_row(ui, &app.browser.source, s.clone(), label(child), acts).context_menu(|ui| favourite_menu(ui, app, &s, acts));
             });
         }
     }
@@ -1120,7 +1296,7 @@ fn user_folder_row(ui: &mut egui::Ui, app: &App, name: &str, acts: &mut Vec<Act>
         }
     }
     let leaf = name.rsplit('/').next().unwrap_or(name);
-    let n = app.library.folder(name).map_or(0, |f| f.models.len() + f.presets.len());
+    let n = app.library.folder(name).map_or(0, |f| f.models.len() + f.presets.len() + f.links.len());
     let r = source_row(ui, &app.browser.source, Source::Folder(name.to_string()), if n > 0 { format!("{leaf}  ({n})") } else { leaf.to_string() }, acts);
     take_drop(&r, name, acts);
     r.context_menu(|ui| {
@@ -1132,10 +1308,11 @@ fn user_folder_row(ui: &mut egui::Ui, app: &App, name: &str, acts: &mut Vec<Act>
     renamed
 }
 
+/// The user's folders inside `parent`, nested, then the shortcuts to folders kept in it.
 fn user_folders(ui: &mut egui::Ui, app: &App, parent: &str, acts: &mut Vec<Act>, renamed: &mut Option<String>) {
-    let names: Vec<String> = app.library.asset_folders.iter().filter(|f| parent_folder(&f.name) == parent).map(|f| f.name.clone()).collect();
+    let names: Vec<String> = app.library.asset_folders.iter().filter(|f| !f.name.is_empty() && parent_folder(&f.name) == parent).map(|f| f.name.clone()).collect();
     for name in names {
-        let has_children = app.library.asset_folders.iter().any(|f| parent_folder(&f.name) == name);
+        let has_children = app.library.asset_folders.iter().any(|f| parent_folder(&f.name) == name) || !folder_links(app, &name).is_empty();
         if has_children {
             let id = ui.make_persistent_id(("userfolder", &name));
             egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true)
@@ -1148,6 +1325,9 @@ fn user_folders(ui: &mut egui::Ui, app: &App, parent: &str, acts: &mut Vec<Act>,
             });
         }
     }
+    for (link, s) in folder_links(app, parent) {
+        link_row(ui, &app.browser.source, parent, &link, &s, acts);
+    }
 }
 
 /// The built-in generators, presets and modifiers, each sorted into its categories. All of it
@@ -1155,13 +1335,13 @@ fn user_folders(ui: &mut egui::Ui, app: &App, parent: &str, acts: &mut Vec<Act>,
 fn built_in_section(ui: &mut egui::Ui, app: &App, acts: &mut Vec<Act>) {
     let id = ui.make_persistent_id(("group", Group::BuiltIn as u8));
     egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true)
-        .show_header(ui, |ui| { locked_row(ui, &app.browser.source, Source::Group(Group::BuiltIn), Source::Group(Group::BuiltIn).label(), acts); })
+        .show_header(ui, |ui| { locked_row(ui, &app.browser.source, Source::Group(Group::BuiltIn), Source::Group(Group::BuiltIn).label(), acts).context_menu(|ui| favourite_menu(ui, app, &Source::Group(Group::BuiltIn), acts)); })
         .body(|ui| {
             for g in [Group::BuiltInGenerators, Group::BuiltInPresets, Group::BuiltInPrefabs, Group::BuiltInModifiers] {
                 if categories(g).is_empty() {
                     ui.horizontal(|ui| {
                         ui.add_space(18.0);
-                        locked_row(ui, &app.browser.source, Source::Group(g), Source::Group(g).label(), acts);
+                        locked_row(ui, &app.browser.source, Source::Group(g), Source::Group(g).label(), acts).context_menu(|ui| favourite_menu(ui, app, &Source::Group(g), acts));
                     });
                     continue;
                 }
@@ -1169,7 +1349,7 @@ fn built_in_section(ui: &mut egui::Ui, app: &App, acts: &mut Vec<Act>) {
                 egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false)
                     .show_header(ui, |ui| {
                         let r = locked_row(ui, &app.browser.source, Source::Group(g), Source::Group(g).label(), acts);
-                        if g == Group::BuiltInPresets { road_catalog_menu(&r, acts); }
+                        row_menu(&r, app, &Source::Group(g), g == Group::BuiltInPresets, acts);
                     })
                     .body(|ui| {
                         for i in 0..categories(g).len() {
@@ -1177,7 +1357,7 @@ fn built_in_section(ui: &mut egui::Ui, app: &App, acts: &mut Vec<Act>) {
                                 ui.add_space(18.0);
                                 let s = Source::Category(g, i);
                                 let r = locked_row(ui, &app.browser.source, s.clone(), s.label(), acts);
-                                if g == Group::BuiltInPresets && i == 1 { road_catalog_menu(&r, acts); }
+                                row_menu(&r, app, &s, g == Group::BuiltInPresets && i == 1, acts);
                             });
                         }
                     });
@@ -1185,11 +1365,13 @@ fn built_in_section(ui: &mut egui::Ui, app: &App, acts: &mut Vec<Act>) {
         });
 }
 
-/// The road types come from the road catalog, opened from their rows.
-fn road_catalog_menu(r: &egui::Response, acts: &mut Vec<Act>) {
+/// The menu of a built-in row: a shortcut to it in the user's folders, and the road catalog
+/// on the rows of the road types, which come from it.
+fn row_menu(r: &egui::Response, app: &App, s: &Source, roads: bool, acts: &mut Vec<Act>) {
     r.context_menu(|ui| {
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-        if ui.button(t("Road catalog...")).clicked() { acts.push(Act::RoadCatalog); ui.close_menu(); }
+        if roads && ui.button(t("Road catalog...")).clicked() { acts.push(Act::RoadCatalog); ui.close_menu(); }
+        favourite_menu(ui, app, s, acts);
     });
 }
 
@@ -1259,6 +1441,7 @@ fn library_folder_menu(ui: &mut egui::Ui, app: &App, name: &str, acts: &mut Vec<
     ui.separator();
     if ui.button(t("Rename")).clicked() { acts.push(Act::Rename(format!("\0{LIB_RENAME}{name}"))); ui.close_menu(); }
     if ui.button(t("Delete folder")).on_hover_text(t("Its generators and presets go back to their group.")).clicked() { acts.push(Act::LibDeleteFolder(name.to_string())); ui.close_menu(); }
+    favourite_menu(ui, app, &Source::LibFolder(name.to_string()), acts);
 }
 
 /// The folders of the library inside `parent`, nested.
@@ -1287,14 +1470,14 @@ fn library_section(ui: &mut egui::Ui, app: &App, acts: &mut Vec<Act>, renamed: &
     egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true)
         .show_header(ui, |ui| {
             let r = source_row(ui, &app.browser.source, Source::Group(Group::Library), Source::Group(Group::Library).label(), acts);
-            r.context_menu(|ui| { if ui.button(t("New folder")).clicked() { acts.push(Act::LibNewFolder(String::new())); ui.close_menu(); } library_share_menu(ui, app, "", acts); });
+            r.context_menu(|ui| { if ui.button(t("New folder")).clicked() { acts.push(Act::LibNewFolder(String::new())); ui.close_menu(); } library_share_menu(ui, app, "", acts); favourite_menu(ui, app, &Source::Group(Group::Library), acts); });
         })
         .body(|ui| {
             for (g, root) in [(Group::LibraryGenerators, GENERATORS_ROOT), (Group::LibraryPresets, PRESETS_ROOT), (Group::LibraryPrefabs, PREFABS_ROOT)] {
                 let row = |ui: &mut egui::Ui, acts: &mut Vec<Act>| {
                     let r = source_row(ui, &app.browser.source, Source::Group(g), Source::Group(g).label(), acts);
                     take_library_drop(&r, root, acts);
-                    r.context_menu(|ui| library_new_menu(ui, app, root, acts));
+                    r.context_menu(|ui| { library_new_menu(ui, app, root, acts); favourite_menu(ui, app, &Source::Group(g), acts); });
                 };
                 if app.library.library_folders.iter().any(|f| parent_folder(f) == root) {
                     let id = ui.make_persistent_id(("libgroup", root));
@@ -1334,7 +1517,9 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
             let id = ui.make_persistent_id("my_folders");
             egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true)
                 .show_header(ui, |ui| {
-                    let r = source_row(ui, &app.browser.source, Source::Folder(String::new()), t("My folders"), &mut acts);
+                    let r = source_row(ui, &app.browser.source, Source::Folder(String::new()), t("My folders"), &mut acts)
+                        .on_hover_text(t("Your own folders and favourites. Drag models, presets or folders here, or add them with the right mouse button."));
+                    take_drop(&r, "", &mut acts);
                     r.context_menu(|ui| { if ui.button(t("New folder")).clicked() { acts.push(Act::NewFolder(String::new())); ui.close_menu(); } });
                 })
                 .body(|ui| user_folders(ui, app, "", &mut acts, &mut renamed));
@@ -1348,6 +1533,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                     r.context_menu(|ui| {
                         if ui.button(t("New template library...")).clicked() { acts.push(Act::NewTemplateLibrary(Vec::new())); ui.close_menu(); }
                         if ui.button(t("Load template libraries...")).clicked() { acts.push(Act::LoadTemplates); ui.close_menu(); }
+                        favourite_menu(ui, app, &Source::Templates(None), acts);
                     });
                 };
                 if libs.is_empty() {
@@ -1361,12 +1547,13 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                                     ui.add_space(18.0);
                                     let r = source_row(ui, &app.browser.source, Source::Templates(Some(i)), format!("{name}  ({n})"), acts);
                                     take_template_drop(&r, i, acts);
+                                    r.context_menu(|ui| favourite_menu(ui, app, &Source::Templates(Some(i)), acts));
                                 });
                             }
                         });
                 }
             });
-            source_row(ui, &app.browser.source, Source::Surfaced, t("Models with a surface"), &mut acts);
+            source_row(ui, &app.browser.source, Source::Surfaced, t("Models with a surface"), &mut acts).context_menu(|ui| favourite_menu(ui, app, &Source::Surfaced, &mut acts));
             let id = ui.make_persistent_id("work_drive");
             egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true)
                 .show_header(ui, |ui| {
@@ -1374,6 +1561,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                     r.context_menu(|ui| {
                         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                         if ui.button(icon_text(crate::icons::ARROWS_CLOCKWISE, &t("Scan the work drive again"))).clicked() { acts.push(Act::Rescan); ui.close_menu(); }
+                        favourite_menu(ui, app, &Source::Drive(String::new()), &mut acts);
                     });
                 })
                 .body(|ui| drive_node(ui, app, &tree, "", &mut acts));
@@ -1422,6 +1610,14 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 if ui.add_enabled(source.parent().is_some(), egui::Button::new(crate::icons::ARROW_UP).min_size(vec2(H, H))).on_hover_text(t("Up")).clicked() {
                     if let Some(p) = source.parent() { acts.push(Act::Go(p)); }
                 }
+                // Keeps the folder shown in the user's folders; gold when it is there already.
+                if let Some(link) = source_link(&source) {
+                    let kept = app.library.asset_folders.iter().any(|f| f.links.contains(&link));
+                    let star = egui::RichText::new(crate::icons::STAR).color(if kept { Color32::from_rgb(240, 200, 90) } else { theme::TEXT_DIM });
+                    let folders = folder_names(app);
+                    ui.menu_button(star, |ui| folder_menu(ui, &folders, &[], &[], &[link], &mut acts))
+                        .response.on_hover_text(if kept { t("In My folders. Click to add it to another of them.") } else { t("Add this folder to My folders") });
+                }
                 let crumbs = source.crumbs();
                 let n = crumbs.len();
                 for (k, (label, s)) in crumbs.into_iter().enumerate() {
@@ -1430,7 +1626,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                     }
                     let r = ui.add(egui::Button::new(egui::RichText::new(label).strong()).frame(false));
                     if r.clicked() { acts.push(Act::Go(s.clone())); }
-                    if let Source::Folder(f) = &s { if !f.is_empty() { take_drop(&r, f, &mut acts); } }
+                    if let Source::Folder(f) = &s { take_drop(&r, f, &mut acts); }
                     if k + 1 < n { ui.weak("›"); }
                 }
             });
@@ -1441,7 +1637,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     let items = items_of(app, &source, &tree);
     app.browser.tree = tree;
     let picks: Vec<Pick> = items.iter().filter_map(|i| if let Item::Asset(p) = i { Some(p.clone()) } else { None }).collect();
-    let user_folders: Vec<String> = app.library.asset_folders.iter().map(|f| f.name.clone()).collect();
+    let user_folders: Vec<String> = folder_names(app);
     let template_names: Vec<String> = app.browser.templates.libraries.iter().map(|l| l.0.clone()).collect();
     let has_doc = app.doc.is_some();
     let side = app.settings.library_tile;
@@ -1450,9 +1646,9 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     let rows = items.len().div_ceil(columns);
     let area = ui.available_rect_before_wrap();
     if items.is_empty() {
-        let msg = if matches!(source, Source::Templates(Some(_))) { t("Empty. Drag models here to make templates of them.") } else if matches!(source, Source::Templates(_)) { t("No template libraries in the project. Load them with + Add, or import Terrain Builder layers.") } else if matches!(source, Source::Folder(_)) { t("Empty. Drag models or presets here, or add them with the right mouse button.") } else { t("Nothing here") };
+        let msg = if matches!(source, Source::Templates(Some(_))) { t("Empty. Drag models here to make templates of them.") } else if matches!(source, Source::Templates(_)) { t("No template libraries in the project. Load them with + Add, or import Terrain Builder layers.") } else if matches!(source, Source::Folder(_)) { t("Empty. Drag models, presets or folders here, or add them with the right mouse button.") } else { t("Nothing here") };
         let r = ui.centered_and_justified(|ui| ui.weak(msg)).inner;
-        if let Source::Folder(f) = &source { if !f.is_empty() { take_drop(&r, f, &mut acts); } }
+        if let Source::Folder(f) = &source { take_drop(&r, f, &mut acts); }
         if let Source::Templates(Some(i)) = &source { take_template_drop(&r, *i, &mut acts); }
         if let Source::LibFolder(f) = &source {
             take_library_drop(&r, f, &mut acts);
@@ -1532,8 +1728,36 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                                         if ui.button(t("Open")).clicked() { acts.push(Act::Go(Source::Folder(f.clone()))); ui.close_menu(); }
                                         if ui.button(t("Delete folder")).clicked() { acts.push(Act::DeleteFolder(f.clone())); ui.close_menu(); }
                                     });
+                                } else if !matches!(s, Source::LibFolder(_)) {
+                                    resp.context_menu(|ui| {
+                                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                                        if ui.button(t("Open")).clicked() { acts.push(Act::Go(s.clone())); ui.close_menu(); }
+                                        favourite_menu(ui, app, s, &mut acts);
+                                    });
+                                }
+                                // Dragged into the user's folders it is kept there as a shortcut.
+                                if let Some(link) = source_link(s) {
+                                    resp.dnd_set_drag_payload(FolderDrag(link));
+                                    if resp.drag_started() { acts.push(Act::DragStart(s.label(), None)); }
                                 }
                                 let _ = resp.on_hover_text(t("Double-click to open"));
+                            }
+                            Item::Link(link, s) => {
+                                let look = Look { name: s.label(), images: Vec::new(), letter: "", color: Color32::TRANSPARENT, stripe: Color32::TRANSPARENT, locked: s.locked(), surface: None, count: None, tooltip: String::new(), profile: None };
+                                draw_tile(ui, rect, side, &look, false, resp.hovered(), true);
+                                shortcut_badge(ui.painter(), Rect::from_min_size(rect.min + vec2(4.0, 4.0), vec2(side, side)));
+                                if resp.double_clicked() { acts.push(Act::Go(s.clone())); }
+                                let here = if let Source::Folder(f) = &source { Some(f.clone()) } else { None };
+                                resp.dnd_set_drag_payload(FolderDrag(link.clone()));
+                                if resp.drag_started() { acts.push(Act::DragStart(s.label(), here.clone())); }
+                                resp.context_menu(|ui| {
+                                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                                    if ui.button(t("Open")).clicked() { acts.push(Act::Go(s.clone())); ui.close_menu(); }
+                                    if let Some(f) = &here {
+                                        if ui.button(t("Remove from this folder")).on_hover_text(t("Only the shortcut goes; the folder it leads to stays.")).clicked() { acts.push(Act::RemoveFrom(f.clone(), Vec::new(), Vec::new(), vec![link.clone()])); ui.close_menu(); }
+                                    }
+                                });
+                                let _ = resp.on_hover_text(format!("{}\n{}", path_label(s), t("Double-click to open")));
                             }
                             Item::Asset(pick) => {
                                 let look = look_of(app, ui.ctx(), pick, &layers);
@@ -1574,6 +1798,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                                     }
                                     let text = if group.len() > 1 { tf("{0} items", &[&group.len().to_string()]) } else { look.name.clone() };
                                     app.browser.ghost = Some((images, text, look.color, look.letter));
+                                    app.browser.drag_from = if let Source::Folder(f) = &source { Some(f.clone()) } else { None };
                                 }
                                 let models: Vec<String> = group.iter().filter_map(|p| if let Pick::Model(m) = p { Some(m.clone()) } else { None }).collect();
                                 let presets: Vec<u64> = group.iter().filter_map(|p| if let Pick::Preset(id) = p { Some(*id) } else { None }).collect();
@@ -1599,11 +1824,11 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                                             if let Some(s) = surface_menu(ui, &layers, current.as_deref()) { acts.push(Act::Surface(models.clone(), s)); }
                                         });
                                     }
-                                    if !models.is_empty() || !presets.is_empty() {
-                                        ui.menu_button(t("Add to folder"), |ui| folder_menu(ui, &user_folders, &models, &presets, &mut acts));
-                                        if let Source::Folder(f) = &source {
-                                            if !f.is_empty() && ui.button(t("Remove from this folder")).clicked() { acts.push(Act::RemoveFrom(f.clone(), models.clone(), presets.clone())); ui.close_menu(); }
-                                        }
+                                    // Anything of the browser can be kept in the user's folders.
+                                    let links: Vec<String> = group.iter().filter_map(pick_link).collect();
+                                    ui.menu_button(t("Add to folder"), |ui| folder_menu(ui, &user_folders, &models, &presets, &links, &mut acts));
+                                    if let Source::Folder(f) = &source {
+                                        if ui.button(t("Remove from this folder")).clicked() { acts.push(Act::RemoveFrom(f.clone(), models.clone(), presets.clone(), links.clone())); ui.close_menu(); }
                                     }
                                     if !models.is_empty() && has_doc {
                                         ui.menu_button(t("Add to template library"), |ui| template_menu(ui, &template_names, &models, &mut acts));
@@ -1732,16 +1957,32 @@ fn apply(app: &mut App, acts: Vec<Act>, picks: &[Pick]) {
                     None => tf("Surface taken from {0} models", &[&models.len().to_string()]),
                 };
             }
-            Act::AddTo(folder, models, presets) => {
+            Act::AddTo(folder, models, presets, links, dragged) => {
                 let folder = if app.library.folder(&folder).is_none() && folder == t("New folder") { app.library.new_folder("", &folder) } else { folder };
                 app.library.add_to_folder(&folder, &models, &presets);
+                app.library.add_links_to_folder(&folder, &links);
+                // Dragged from another of the user's folders, it moves.
+                let from = app.browser.drag_from.take().filter(|f| dragged && *f != folder && app.library.folder(f).is_some());
+                if let Some(from) = &from {
+                    app.library.remove_from_folder(from, &models, &presets);
+                    app.library.remove_links_from_folder(from, &links);
+                }
                 app.lib_dirty = true;
-                app.status = tf("Added {0} to {1}", &[&(models.len() + presets.len()).to_string(), &folder]);
+                let n = (models.len() + presets.len() + links.len()).to_string();
+                app.status = match from {
+                    Some(from) => tf("Moved {0} from {1} to {2}", &[&n, &user_folder_label(&from), &user_folder_label(&folder)]),
+                    None => tf("Added {0} to {1}", &[&n, &user_folder_label(&folder)]),
+                };
             }
-            Act::RemoveFrom(folder, models, presets) => {
+            Act::RemoveFrom(folder, models, presets, links) => {
                 app.library.remove_from_folder(&folder, &models, &presets);
+                app.library.remove_links_from_folder(&folder, &links);
                 app.browser.selected.clear();
                 app.lib_dirty = true;
+            }
+            Act::DragStart(text, from) => {
+                app.browser.ghost = Some((Vec::new(), text, FOLDER, crate::icons::FOLDER));
+                app.browser.drag_from = from;
             }
             Act::NewFolder(parent) => {
                 let name = app.library.new_folder(&parent, &t("New folder"));
@@ -1878,6 +2119,8 @@ fn apply(app: &mut App, acts: Vec<Act>, picks: &[Pick]) {
                     }
                     _ => {}
                 }
+                // Its shortcuts in the user's folders go with it.
+                if let Some(l) = pick_link(&pick) { app.library.forget_link(&l); }
                 app.browser.selected.retain(|p| *p != pick);
                 app.lib_dirty = true;
             }
@@ -2182,13 +2425,14 @@ fn model_details(app: &mut App, ui: &mut egui::Ui, m: &str, layers: &[(String, [
         rows.push((t("Size"), format!("{w:.1} × {d:.1} × {h:.1} m")));
     }
     rows.push((t("Kind"), if crate::viewport::is_plant(m) { t("Tree or bush") } else { t("Object") }));
-    let folders: Vec<String> = app.library.asset_folders.iter().filter(|f| f.models.iter().any(|x| x == &dz_core::library::model_key(m))).map(|f| f.name.replace('/', " › ")).collect();
+    let folders: Vec<String> = app.library.asset_folders.iter().filter(|f| f.models.iter().any(|x| x == &dz_core::library::model_key(m))).map(|f| user_folder_label(&f.name)).collect();
     if !folders.is_empty() { rows.push((t("In folders"), folders.join(", "))); }
     info_rows(ui, &rows);
     surface_row(app, ui, &[m.to_string()], layers, acts);
     ui.horizontal_wrapped(|ui| {
         if ui.button(t("Place")).clicked() { app.place.model = Some(m.to_string()); app.place.preset = None; app.place.pool.clear(); app.mode = Mode::Place; }
         if ui.button(t("Show in its folder")).clicked() { acts.push(Act::Go(Source::Drive(m.rsplit_once('\\').map_or("", |x| x.0).to_string()))); }
+        ui.menu_button(t("Add to folder"), |ui| folder_menu(ui, &folder_names(app), &[m.to_string()], &[], &[], acts));
     });
 }
 
@@ -2349,6 +2593,8 @@ fn details(app: &mut App, ui: &mut egui::Ui, layers: &[(String, [u8; 3])], acts:
                     }
                     _ => {}
                 }
+                let (models, presets, links) = split_picks(std::slice::from_ref(one));
+                ui.menu_button(t("Add to folder"), |ui| folder_menu(ui, &folder_names(app), &models, &presets, &links, acts));
             });
         }
         many => {
@@ -2362,11 +2608,10 @@ fn details(app: &mut App, ui: &mut egui::Ui, layers: &[(String, [u8; 3])], acts:
             model_strip(app, ui, &strip);
             ui.add_space(4.0);
             if !models.is_empty() { surface_row(app, ui, &models, layers, acts); }
-            let folders: Vec<String> = app.library.asset_folders.iter().map(|f| f.name.clone()).collect();
+            let folders = folder_names(app);
+            let links: Vec<String> = many.iter().filter_map(pick_link).collect();
             ui.horizontal_wrapped(|ui| {
-                if !models.is_empty() || !presets.is_empty() {
-                    ui.menu_button(t("Add to folder"), |ui| folder_menu(ui, &folders, &models, &presets, acts));
-                }
+                ui.menu_button(t("Add to folder"), |ui| folder_menu(ui, &folders, &models, &presets, &links, acts));
                 if models.len() > 1 && ui.button(t("Make a preset of them")).clicked() { acts.push(Act::MakePreset(models.clone())); }
                 if !models.is_empty() && app.doc.is_some() {
                     let names: Vec<String> = app.browser.templates.libraries.iter().map(|l| l.0.clone()).collect();
@@ -2383,6 +2628,7 @@ fn details(app: &mut App, ui: &mut egui::Ui, layers: &[(String, [u8; 3])], acts:
 pub fn drag_ghost(app: &mut App, ctx: &egui::Context) {
     if !egui::DragAndDrop::has_any_payload(ctx) {
         app.browser.ghost = None;
+        app.browser.drag_from = None;
         return;
     }
     let hint = app.browser.drop_hint.take();
@@ -2562,6 +2808,14 @@ pub fn script(app: &mut App, cmd: &str, arg: &str) {
         app.library.add_to_folder(arg, &models, &presets);
         eprintln!("GENSTATS browseradd models={} presets={} assets={}", models.len(), presets.len(), app.assets.assets.len());
         app.browser.go(Source::Folder(arg.to_string()));
+        return;
+    }
+    if cmd == "browserlink" {
+        // `<folder>|<shortcut>`: keeps a shortcut in a folder of the user ("" for the top).
+        let (folder, link) = arg.split_once('|').unwrap_or(("", arg));
+        app.library.add_links_to_folder(folder, &[link.to_string()]);
+        eprintln!("GENSTATS browserlink {link:?} -> {:?}", link_source(app, link).map(|s| path_label(&s)).or_else(|| link_pick(app, link).map(|p| name_of(app, &p))));
+        app.browser.go(Source::Folder(folder.to_string()));
         return;
     }
     if cmd == "browsertemplates" {
