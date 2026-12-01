@@ -12251,17 +12251,9 @@
   "de": "Jede wird ebenfalls dort gepflanzt, wo Sie malen, zum Beispiel Unterholz unter den Bäumen.",
   "pl": "Każdy jest też sadzony tam, gdzie malujesz, na przykład podszyt pod drzewami."
  },
- "Add road node": {
-  "de": "Straßenknoten hinzufügen",
-  "pl": "Dodaj węzeł drogi"
- },
  "Classic roads": {
   "de": "Klassische Straßen",
   "pl": "Drogi klasyczne"
- },
- "Click on the map to lay a road point by point. Click a node or a road to join it: where three or more roads meet, a junction is made.": {
-  "de": "Klicke auf die Karte, um eine Straße Punkt für Punkt zu legen. Klicke auf einen Knoten oder eine Straße, um sie anzuschließen: Wo sich drei oder mehr Straßen treffen, entsteht eine Kreuzung.",
-  "pl": "Klikaj na mapie, aby kłaść drogę punkt po punkcie. Kliknij węzeł albo drogę, aby się z nią połączyć: tam, gdzie spotykają się trzy lub więcej dróg, powstaje skrzyżowanie."
  },
  "Corner radius": {
   "de": "Eckradius",
@@ -12275,37 +12267,9 @@
   "de": "Straßenknoten löschen",
   "pl": "Usuń węzeł drogi"
  },
- "Delete the selected node": {
-  "de": "Ausgewählten Knoten löschen",
-  "pl": "Usuń zaznaczony węzeł"
- },
- "Drag": {
-  "de": "Ziehen",
-  "pl": "Przeciągnij"
- },
- "End the road": {
-  "de": "Straße beenden",
-  "pl": "Zakończ drogę"
- },
  "Generated roads": {
   "de": "Generierte Straßen",
   "pl": "Drogi generowane"
- },
- "Join roads": {
-  "de": "Straßen verbinden",
-  "pl": "Połącz drogi"
- },
- "Move a node": {
-  "de": "Knoten verschieben",
-  "pl": "Przesuń węzeł"
- },
- "Move road node": {
-  "de": "Straßenknoten verschieben",
-  "pl": "Przesuń węzeł drogi"
- },
- "Right click": {
-  "de": "Rechtsklick",
-  "pl": "Prawy przycisk"
  },
  "Roads laid from the game's road parts, as Terrain Builder lays them.": {
   "de": "Straßen aus den Straßenteilen des Spiels, wie Terrain Builder sie legt.",
@@ -12358,5 +12322,17 @@
  "Distance from the edge": {
   "de": "Abstand vom Rand",
   "pl": "Odległość od krawędzi"
+ },
+ "A road begun, ended or bent on another road or on one of its points joins it there; where three or more roads meet, a junction is made.": {
+  "de": "Eine Straße, die auf einer anderen Straße oder einem ihrer Punkte beginnt, endet oder abknickt, wird dort angeschlossen; wo drei oder mehr Straßen zusammentreffen, entsteht eine Kreuzung.",
+  "pl": "Droga zaczęta, zakończona lub załamana na innej drodze albo na jednym z jej punktów łączy się z nią w tym miejscu; tam, gdzie spotykają się trzy lub więcej dróg, powstaje skrzyżowanie."
+ },
+ "Selected road": {
+  "de": "Ausgewählte Straße",
+  "pl": "Zaznaczona droga"
+ },
+ "Delete road": {
+  "de": "Straße löschen",
+  "pl": "Usuń drogę"
  }
 }

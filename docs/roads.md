@@ -24,10 +24,14 @@ same map.
 Generated roads are not made of the game's fixed parts. The editor makes its own road models, so a
 road follows any curve and roads meet at any angle.
 
-* Click on the map to lay a road point by point. The road bends smoothly through the points.
-* Click a point (node) or a road to join it. Where three or more roads meet, a junction is made
-  with rounded corners. **Corner radius** of the selected node sets how round they are.
-* Drag a node to move it. Delete removes the selected node. Esc or a right click ends the road.
+* **New road** works as for classic roads: click the points of the road, Enter finishes it,
+  Backspace takes the last point back, Esc cancels, and the angle snap key keeps whole angle steps.
+  The road bends smoothly through the points. A point put on another road or on one of its points
+  joins the road there; where three or more roads meet, a junction is made with rounded corners.
+* **Edit routes** works as for classic routes: click a road to select it, drag its points, the +
+  in its middle adds a point, Ctrl+click beyond an end goes on from it, Delete or Backspace removes
+  the marked point (or the road when no point is marked). The selected road's type can be changed.
+  Click a junction's point to set its **Corner radius** and the lines where its roads enter.
 * The road type (asf1, asf2, grav...) gives the width, the texture, the sound and grip of the
   surface and how the in-game map shows the road, all taken from the game's own road parts.
 * Every junction gets its own textures (colour, normal and specular map), painted from the roads
@@ -35,7 +39,7 @@ road follows any curve and roads meet at any angle.
   centre line runs through. A side road is paved up to the main road's edge: two kinds of asphalt
   meet in a ragged joint with a thin seam, and gravel or dirt fades into the asphalt before it.
   The edges, shoulders and edge lines follow the rounded corners.
-* Select a junction to choose the line painted where each road enters: none, a stop line (P-12),
+* For each junction, choose the line painted where each road enters: none, a stop line (P-12),
   a give-way line of triangles (P-13) or of blocks (P-14). It covers the incoming lane (the right
   half, as traffic keeps right) and lies along the edge of the road it enters, also when the
   roads meet at an angle. **Distance from the edge** moves it back from that edge, **Angle** turns it.

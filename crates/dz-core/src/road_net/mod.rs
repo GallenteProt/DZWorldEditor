@@ -506,15 +506,18 @@ pub fn layout(net: &RoadNet, styles: &HashMap<String, RoadStyle>) -> Layout {
     }
     // The way each road leaves its ends: through a node joining two roads the line goes on
     // smoothly; elsewhere it heads straight for its other end.
-    let mut tangent: HashMap<(usize, bool), P> = HashMap::new();
+    // With how much of its length a road heads that way: all of it going on straight, less the
+    // sharper it turns, so a sharp turn is a tight bend and not a loop.
+    let mut tangent: HashMap<(usize, bool), (P, f64)> = HashMap::new();
     for list in arms.values() {
         for (k, arm) in list.iter().enumerate() {
             let t = if list.len() == 2 {
                 let other = list[1 - k].out;
                 let t = sub(arm.out, other);
-                if len(t) < 1e-3 { arm.out } else { unit(t) }
+                let straight = -dot(arm.out, other);
+                (if len(t) < 1e-3 { arm.out } else { unit(t) }, (0.5 * (1.0 + straight)).clamp(0.1, 1.0))
             } else {
-                arm.out
+                (arm.out, 1.0)
             };
             tangent.insert((arm.edge, arm.starts), t);
         }
@@ -527,7 +530,8 @@ pub fn layout(net: &RoadNet, styles: &HashMap<String, RoadStyle>) -> Layout {
         .map(|(i, e)| {
             let (a, b) = (pos[&e.a], pos[&e.b]);
             let chord = len(sub(b, a));
-            let (m0, m1) = (mul(tangent[&(i, true)], chord), mul(tangent[&(i, false)], -chord));
+            let ((t0, k0), (t1, k1)) = (tangent[&(i, true)], tangent[&(i, false)]);
+            let (m0, m1) = (mul(t0, chord * k0), mul(t1, -chord * k1));
             let n = ((chord / 0.5).ceil() as usize).max(4);
             let pts = (0..=n)
                 .map(|k| {
@@ -537,15 +541,27 @@ pub fn layout(net: &RoadNet, styles: &HashMap<String, RoadStyle>) -> Layout {
                     add(add(mul(a, h00), mul(m0, h10)), add(mul(b, h01), mul(m1, h11)))
                 })
                 .collect();
-            let curve = Curve::new(pts, (tangent[&(i, true)], mul(tangent[&(i, false)], -1.0)));
+            let curve = Curve::new(pts, (t0, mul(t1, -1.0)));
             let to = curve.length();
             EdgeShape { edge: e.id, half: half(e), curve, from: 0.0, to, v0: 0.0, v_rate: -1.0 / period(i) }
+        })
+        .collect();
+    // How far a junction may cut a road back: up to near its other end, or half way when a
+    // junction is there too.
+    let degree: HashMap<u64, usize> = arms.iter().map(|(id, l)| (*id, l.len())).collect();
+    let limits: Vec<[f64; 2]> = edges
+        .iter()
+        .zip(&shapes)
+        .map(|(e, s)| {
+            let share = |other: u64| if degree.get(&other).copied().unwrap_or(0) >= 3 { 0.45 } else { 0.92 };
+            let l = s.curve.length();
+            [l * share(e.b), l * share(e.a)]
         })
         .collect();
     let mut junctions = Vec::new();
     for node in &net.nodes {
         let Some(list) = arms.get(&node.id).filter(|l| l.len() >= 3) else { continue };
-        if let Some(j) = junction(node, list, &edges, &mut shapes) {
+        if let Some(j) = junction(node, list, &edges, &mut shapes, &limits) {
             junctions.push(j);
         }
     }
@@ -604,42 +620,81 @@ pub fn layout(net: &RoadNet, styles: &HashMap<String, RoadStyle>) -> Layout {
 
 /// Cuts the roads meeting at `node` back and makes the surface between them: corners rounded
 /// with the node's radius between neighbouring roads, straight across where they part by
-/// half a turn or more.
-fn junction(node: &NetNode, list: &[Arm], edges: &[&NetEdge], shapes: &mut [EdgeShape]) -> Option<JunctionShape> {
+/// half a turn or more. `limits` says how far each road may be cut back from each end.
+///
+/// The corners are worked out along straight lines from the node to where the roads are cut,
+/// so a road bending near the junction still meets its corners; the cut and the corners are
+/// found again along those lines a few times. Where a road is too short for the whole radius,
+/// its corners are made smaller.
+fn junction(node: &NetNode, list: &[Arm], edges: &[&NetEdge], shapes: &mut [EdgeShape], limits: &[[f64; 2]]) -> Option<JunctionShape> {
     let c = [node.pos[0] as f64, node.pos[1] as f64];
     let r = node.corner.max(0.0) as f64;
     let mut arms = list.to_vec();
     arms.sort_by(|a, b| a.out[1].atan2(a.out[0]).total_cmp(&b.out[1].atan2(b.out[0])));
     let n = arms.len();
-    // For each gap between an arm and the next one anticlockwise: how far along each the
-    // corner reaches, and the points of the rounded corner.
-    let mut reach_left = vec![0.0f64; n];
-    let mut reach_right = vec![0.0f64; n];
+    let limit: Vec<f64> = arms.iter().map(|a| limits[a.edge][if a.starts { 0 } else { 1 }]).collect();
+    let widest = arms.iter().map(|a| shapes[a.edge].half).fold(0.0, f64::max);
+    let mut dirs: Vec<P> = arms.iter().map(|a| a.out).collect();
+    // For each gap between an arm and the next one anticlockwise: the corner of their edges,
+    // how far along each it is, the length of the rounding along each, and its radius.
+    let mut gaps: Vec<Option<(P, f64, f64, f64, f64)>> = vec![None; n];
+    let mut reach = vec![0.0f64; n];
+    for _ in 0..3 {
+        let mut reach_left = vec![0.0f64; n];
+        let mut reach_right = vec![0.0f64; n];
+        for i in 0..n {
+            let j = (i + 1) % n;
+            gaps[i] = None;
+            let (di, dj) = (dirs[i], dirs[j]);
+            let (hi, hj) = (shapes[arms[i].edge].half, shapes[arms[j].edge].half);
+            let mut theta = cross(di, dj).atan2(dot(di, dj));
+            if theta <= 0.0 {
+                theta += 2.0 * PI;
+            }
+            if theta >= PI - 0.05 {
+                continue;
+            }
+            // The left edge of arm i meets the right edge of arm j.
+            let rhs = sub(mul(left(dj), -hj), mul(left(di), hi));
+            let det = -cross(di, dj);
+            let s = cross(rhs, mul(dj, -1.0)) / det;
+            let u = cross(di, rhs) / det;
+            // Roads too short for even the sharp corner: straight across between their cuts.
+            if s > limit[i] - 0.5 || u > limit[j] - 0.5 {
+                continue;
+            }
+            let half_turn = (theta * 0.5).tan();
+            let tan_len = (r / half_turn).min(limit[i] - 1.0 - s).min(limit[j] - 1.0 - u).max(0.0);
+            let corner = add(c, add(mul(left(di), hi), mul(di, s)));
+            gaps[i] = Some((corner, s, u, tan_len, tan_len * half_turn));
+            reach_left[i] = s + tan_len;
+            reach_right[j] = u + tan_len;
+        }
+        for i in 0..n {
+            let shape = &shapes[arms[i].edge];
+            let length = shape.curve.length();
+            reach[i] = (reach_left[i].max(reach_right[i]) + 1.0).max(widest).min(limit[i]);
+            // Along the straight line to where the road is cut.
+            let (p, _) = shape.curve.at(if arms[i].starts { reach[i] } else { length - reach[i] });
+            let to = sub(p, c);
+            if len(to) > 0.5 {
+                dirs[i] = unit(to);
+            }
+        }
+    }
     let mut corners: Vec<Vec<P>> = vec![Vec::new(); n];
     for i in 0..n {
+        let Some((corner, _, _, tan_len, radius)) = gaps[i] else { continue };
         let j = (i + 1) % n;
-        let (di, dj) = (arms[i].out, arms[j].out);
-        let (hi, hj) = (shapes[arms[i].edge].half, shapes[arms[j].edge].half);
-        let mut theta = cross(di, dj).atan2(dot(di, dj));
-        if theta <= 0.0 {
-            theta += 2.0 * PI;
-        }
-        if theta >= PI - 0.05 {
-            continue;
-        }
-        // The left edge of arm i meets the right edge of arm j.
-        let rhs = sub(mul(left(dj), -hj), mul(left(di), hi));
-        let det = -cross(di, dj);
-        let s = cross(rhs, mul(dj, -1.0)) / det;
-        let u = cross(di, rhs) / det;
-        let corner = add(c, add(mul(left(di), hi), mul(di, s)));
-        let tan_len = r / (theta * 0.5).tan();
+        let (di, dj) = (dirs[i], dirs[j]);
         let (ti, tj) = (add(corner, mul(di, tan_len)), add(corner, mul(dj, tan_len)));
-        reach_left[i] = s + tan_len;
-        reach_right[j] = u + tan_len;
         let mut pts = vec![ti];
-        if r > 0.01 {
-            let centre = add(corner, mul(unit(add(di, dj)), r / (theta * 0.5).sin()));
+        if radius > 0.01 {
+            let mut theta = cross(di, dj).atan2(dot(di, dj));
+            if theta <= 0.0 {
+                theta += 2.0 * PI;
+            }
+            let centre = add(corner, mul(unit(add(di, dj)), radius / (theta * 0.5).sin()));
             let (a0, a1) = ((ti[1] - centre[1]).atan2(ti[0] - centre[0]), (tj[1] - centre[1]).atan2(tj[0] - centre[0]));
             let mut sweep = a1 - a0;
             while sweep > PI {
@@ -651,20 +706,19 @@ fn junction(node: &NetNode, list: &[Arm], edges: &[&NetEdge], shapes: &mut [Edge
             let steps = ((sweep.abs() / 0.15).ceil() as usize).max(2);
             for k in 1..steps {
                 let a = a0 + sweep * k as f64 / steps as f64;
-                pts.push(add(centre, [r * a.cos(), r * a.sin()]));
+                pts.push(add(centre, [radius * a.cos(), radius * a.sin()]));
             }
         }
         pts.push(tj);
         corners[i] = pts;
     }
-    let widest = arms.iter().map(|a| shapes[a.edge].half).fold(0.0, f64::max);
     let mut outline: Vec<P> = Vec::new();
     let mut cuts = Vec::with_capacity(n);
     let mut out_arms = Vec::with_capacity(n);
     for (i, arm) in arms.iter().enumerate() {
         let shape = &mut shapes[arm.edge];
         let length = shape.curve.length();
-        let reach = (reach_left[i].max(reach_right[i]) + 1.0).max(widest).min(length * 0.45);
+        let reach = reach[i];
         // The cut across the road, on its own line.
         let (p, d) = shape.curve.at(if arm.starts { reach } else { length - reach });
         let out = if arm.starts { d } else { mul(d, -1.0) };
@@ -701,11 +755,20 @@ fn junction(node: &NetNode, list: &[Arm], edges: &[&NetEdge], shapes: &mut [Edge
         outline.extend(corners[i].iter().copied());
     }
     // The widest road leads; with one of its own type straight across, it goes on through.
-    let main = (0..n).max_by(|&a, &b| out_arms[a].width.total_cmp(&out_arms[b].width).then_with(|| b.cmp(&a)))?;
-    let through = (0..n)
-        .filter(|&k| k != main && out_arms[k].family == out_arms[main].family)
-        .filter(|&k| dot(out_arms[k].out, out_arms[main].out) < -(15.0f64.to_radians().cos()))
-        .min_by(|&a, &b| dot(out_arms[a].out, out_arms[main].out).total_cmp(&dot(out_arms[b].out, out_arms[main].out)));
+    // The road one of its own type goes on as straight across, if any.
+    let partner = |m: usize| {
+        (0..n)
+            .filter(|&k| k != m && out_arms[k].family == out_arms[m].family)
+            .filter(|&k| dot(out_arms[k].out, out_arms[m].out) < -(15.0f64.to_radians().cos()))
+            .min_by(|&a, &b| dot(out_arms[a].out, out_arms[m].out).total_cmp(&dot(out_arms[b].out, out_arms[m].out)))
+    };
+    // The widest road leads; of equally wide ones, one that goes on straight across.
+    let main = (0..n).max_by(|&a, &b| {
+        let key = |k: usize| (out_arms[k].width, partner(k).is_some());
+        let (ka, kb) = (key(a), key(b));
+        ka.0.total_cmp(&kb.0).then(ka.1.cmp(&kb.1)).then_with(|| b.cmp(&a))
+    })?;
+    let through = partner(main);
     let family = out_arms[main].family.clone();
     // The edge each road enters: of the other roads, the edge line its driver crosses first.
     // A road meeting here only reaches back over the middle when it goes on straight across.
@@ -1187,6 +1250,63 @@ mod tests {
         let total: f64 = tris.iter().map(area).sum();
         let shoelace: f64 = (0..pts.len()).map(|k| cross(pts[k], pts[(k + 1) % pts.len()])).sum::<f64>() * 0.5;
         assert!((total - shoelace).abs() < 1e-6 * shoelace, "{total} {shoelace}");
+    }
+
+    #[test]
+    fn junctions_stay_whole_with_short_bending_and_sharp_roads() {
+        let c = [1000.0f32, 1000.0];
+        let at = |deg: f32, r: f32| [c[0] + deg.to_radians().cos() * r, c[1] + deg.to_radians().sin() * r];
+        let chain = |n: &mut RoadNet, f: &str, pts: &[[f32; 2]]| {
+            let mut last = None;
+            for p in pts {
+                let id = n.nearest_node(*p, 2.0).unwrap_or_else(|| n.add_node(*p));
+                if let Some(l) = last {
+                    n.connect(l, id, f);
+                }
+                last = Some(id);
+            }
+        };
+        let mut cases = Vec::new();
+        // A bending main road with a point close to the junction, and a side road.
+        let mut n = RoadNet::default();
+        chain(&mut n, "asf2", &[at(200.0, 70.0), c, at(40.0, 16.0), at(55.0, 60.0)]);
+        chain(&mut n, "grav", &[c, at(-20.0, 70.0)]);
+        cases.push(n);
+        // A road leaving at 35 degrees.
+        let mut n = RoadNet::default();
+        chain(&mut n, "asf2", &[at(180.0, 80.0), c, at(0.0, 80.0)]);
+        chain(&mut n, "asf3", &[c, at(35.0, 80.0)]);
+        cases.push(n);
+        // Three roads, each short.
+        let mut n = RoadNet::default();
+        for a in [90.0, 210.0, 330.0] {
+            chain(&mut n, "asf2", &[c, at(a, 14.0)]);
+        }
+        cases.push(n);
+        for (k, n) in cases.iter().enumerate() {
+            let lay = layout(n, &style_book(n));
+            let j = &lay.junctions[0];
+            let o: Vec<P> = j.outline.iter().map(|p| [p[0] as f64, p[1] as f64]).collect();
+            let m = o.len();
+            // No two stretches of the outline cross, but for neighbours.
+            let crosses = |a: P, b: P, c: P, d: P| {
+                let s = |p: P, q: P, r: P| cross(sub(q, p), sub(r, p));
+                s(a, b, c) * s(a, b, d) < -1e-9 && s(c, d, a) * s(c, d, b) < -1e-9
+            };
+            for i in 0..m {
+                for jj in i + 2..m {
+                    if (jj + 1) % m == i {
+                        continue;
+                    }
+                    assert!(!crosses(o[i], o[(i + 1) % m], o[jj], o[(jj + 1) % m]), "case {k}: {i} and {jj} cross");
+                }
+            }
+            // And it goes round anticlockwise, covered once by its triangles.
+            let area: f64 = (0..m).map(|i| cross(o[i], o[(i + 1) % m])).sum::<f64>() * 0.5;
+            assert!(area > 0.0, "case {k}");
+            let tris: f64 = triangulate(&o).iter().map(|t| cross(sub(o[t[1] as usize], o[t[0] as usize]), sub(o[t[2] as usize], o[t[0] as usize])) * 0.5).sum();
+            assert!((tris - area).abs() < 1e-6 * area, "case {k}: {tris} {area}");
+        }
     }
 
     #[test]

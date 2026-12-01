@@ -1,13 +1,15 @@
 //! Generated roads in the editor: drawing and editing the road network, and its models in the
 //! views. A second way of making roads, next to the classic roads of game parts; the Roads
-//! panel switches between the two.
+//! panel switches between the two. They are drawn and edited as classic roads are: the same
+//! points (`app.line.points`), keys, angle snap and tools (New road, Edit routes); points put
+//! on a road or one of its points join it there.
 //!
 //! The views show the very models a build writes (`dz_core::road_net::pieces`), read back
 //! from their bytes, so what is seen is what the game gets.
 use crate::app::App;
 use crate::camera::View;
 use crate::i18n::{t, tf};
-use crate::panels::{about, hint, key_hints};
+use crate::panels::{about, hint};
 use crate::theme::{self, row, section};
 use dz_core::edit::Change;
 use dz_core::road_net::{self, RoadNet, RoadStyle};
@@ -44,9 +46,9 @@ pub struct NetTool {
     pub system: RoadSystem,
     /// Road type of new roads; the first one known when empty.
     pub family: String,
-    /// The node the road being drawn goes on from.
-    pub chain: Option<u64>,
+    /// The selected node and road.
     pub selected: Option<u64>,
+    pub selected_edge: Option<u64>,
     /// The node being dragged and the network before the drag.
     drag: Option<(u64, RoadNet)>,
     /// The network before a change in the panel that lasts several frames.
@@ -188,109 +190,241 @@ fn edge_at(tool: &NetTool, world: &dz_core::world::World, v: &View, mouse: Pos2,
     best.map(|b| (b.0, b.1))
 }
 
-/// Mouse and keys while the tool is in use: clicks lay a road from node to node, a click on a
-/// node or a road joins it, a node is dragged to move it.
-pub fn input(app: &mut App, ctx: &egui::Context, resp: &egui::Response, v: &View, hit: Option<[f32; 3]>, mouse: Pos2) {
+/// The road nearest `p` on the map within `max` metres of its centre line, and the point of
+/// it nearest `p`.
+fn road_point(tool: &NetTool, p: [f32; 2], max: f32) -> Option<(u64, [f32; 2])> {
+    let mut best: Option<(u64, [f32; 2], f32)> = None;
+    for e in &tool.layout.edges {
+        let line = e.centre();
+        for w in line.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let ab = [b[0] - a[0], b[1] - a[1]];
+            let t = (((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1]) / (ab[0] * ab[0] + ab[1] * ab[1]).max(1e-6)).clamp(0.0, 1.0);
+            let q = [a[0] + ab[0] * t, a[1] + ab[1] * t];
+            let d = (q[0] - p[0]).hypot(q[1] - p[1]);
+            if d <= max && best.is_none_or(|x| d < x.2) {
+                best = Some((e.edge, q, d));
+            }
+        }
+    }
+    best.map(|b| (b.0, b.1))
+}
+
+/// A point being drawn, put on the node or the road under the mouse when there is one, so
+/// the new road joins it.
+pub fn snap(app: &App, v: &View, mouse: Pos2, p: [f32; 2]) -> [f32; 2] {
+    let Some(doc) = &app.doc else { return p };
+    let world = &doc.world;
+    if let Some(n) = node_at(&world.road_net, world, v, mouse).and_then(|id| world.road_net.node(id)) {
+        return n.pos;
+    }
+    edge_at(&app.net, world, v, mouse, p).map_or(p, |(_, q)| q)
+}
+
+/// Lays the road drawn with the points of `app.line.points`: a point on a node or a road joins
+/// it, as Enter finishes a classic road.
+pub fn finish(app: &mut App) {
+    let points = std::mem::take(&mut app.line.points);
+    if points.len() < 2 {
+        return;
+    }
     let fam = family(app);
     let Some(doc) = &mut app.doc else { return };
+    let before = doc.world.road_net.clone();
+    let mut last: Option<u64> = None;
+    let mut made = None;
+    for p in &points {
+        let net = &mut doc.world.road_net;
+        let id = match net.nearest_node(*p, 0.75) {
+            Some(id) => id,
+            None => match road_point(&app.net, *p, 0.75).and_then(|(e, q)| net.split_edge(e, q)) {
+                Some(id) => id,
+                None => net.add_node(*p),
+            },
+        };
+        if let Some(l) = last.filter(|l| *l != id) {
+            made = net.connect(l, id, &fam).or(made);
+        }
+        last = Some(id);
+    }
+    if before != doc.world.road_net {
+        doc.history.push(t("New road"), Change::RoadNet(before));
+    }
+    app.net.selected_edge = made;
+    app.net.selected = None;
+}
+
+/// Where the + of the selected road is: the middle of its line.
+fn plus_of(tool: &NetTool, edge: u64) -> Option<[f32; 2]> {
+    let line = tool.layout.edges.iter().find(|e| e.edge == edge)?.centre();
+    line.get(line.len() / 2).copied()
+}
+
+fn screen(world: &dz_core::world::World, v: &View, p: [f32; 2]) -> Option<Pos2> {
+    v.project([p[0], world.height.sample(p[0], p[1]) + 0.2, p[1]])
+}
+
+/// Editing generated roads, as classic routes are edited: click a road to select it, drag its
+/// points, the + adds a point, Ctrl+click beyond an end goes on from it, Delete or Backspace
+/// removes the marked point (or the road when no point is marked), Esc lets go.
+pub fn edit_input(app: &mut App, ctx: &egui::Context, resp: &egui::Response, v: &View, hit: Option<[f32; 3]>, mouse: Pos2) {
+    let Some(doc) = &mut app.doc else { return };
     let typing = ctx.wants_keyboard_input();
-    let (down, esc, del, press) = ctx.input(|i| (i.pointer.primary_down(), i.key_pressed(egui::Key::Escape), i.key_pressed(egui::Key::Delete), i.pointer.press_origin()));
+    let (down, esc, del, back, press, ctrl) = ctx.input(|i| (i.pointer.primary_down(), i.key_pressed(egui::Key::Escape), i.key_pressed(egui::Key::Delete), i.key_pressed(egui::Key::Backspace), i.pointer.press_origin(), i.modifiers.command));
+    let snap_held = app.settings.keys.held(crate::keys::Hold::AngleSnap, app.modifiers_now);
+    let step = app.settings.angle_step;
     let tool = &mut app.net;
+    if tool.selected_edge.is_some_and(|e| doc.world.road_net.edge(e).is_none()) {
+        tool.selected_edge = None;
+    }
+    if tool.selected.is_some_and(|n| doc.world.road_net.node(n).is_none()) {
+        tool.selected = None;
+    }
     if let Some((id, _)) = tool.drag {
         if down {
-            if let (Some(h), Some(n)) = (hit, doc.world.road_net.node_mut(id)) {
-                n.pos = [h[0], h[2]];
+            if let Some(h) = hit {
+                let net = &mut doc.world.road_net;
+                // With the snap key held the point keeps a whole angle step from its neighbour on the road.
+                let mut at = [h[0], h[2]];
+                if snap_held {
+                    let other = tool.selected_edge.and_then(|e| net.edge(e)).map(|e| if e.a == id { e.b } else { e.a }).and_then(|o| net.node(o)).map(|n| n.pos);
+                    if let Some(o) = other {
+                        at = crate::viewport::snap_direction(o, at, step);
+                    }
+                }
+                if let Some(n) = net.node_mut(id) {
+                    n.pos = at;
+                }
             }
+            ctx.request_repaint();
             return;
         }
         let (_, before) = tool.drag.take().unwrap();
         if before != doc.world.road_net {
-            doc.history.push(t("Move road node"), Change::RoadNet(before));
+            doc.history.push(t("Edit route"), Change::RoadNet(before));
         }
         return;
     }
-    if esc || resp.secondary_clicked() {
-        tool.chain = None;
-    }
-    if del && !typing {
-        if let Some(id) = tool.selected.take() {
-            let before = doc.world.road_net.clone();
-            doc.world.road_net.remove_node(id);
-            doc.history.push(t("Delete road node"), Change::RoadNet(before));
-            tool.chain = None;
-        }
-    }
+    let world = &doc.world;
     if resp.drag_started_by(egui::PointerButton::Primary) {
-        if let Some(id) = press.and_then(|p| node_at(&doc.world.road_net, &doc.world, v, p)) {
+        if let Some(id) = press.and_then(|p| node_at(&world.road_net, world, v, p)) {
             tool.selected = Some(id);
-            tool.drag = Some((id, doc.world.road_net.clone()));
+            tool.drag = Some((id, world.road_net.clone()));
         }
         return;
     }
-    if !resp.clicked() {
+    if resp.clicked() {
+        let on_node = node_at(&world.road_net, world, v, mouse);
+        let on_plus = tool.selected_edge.and_then(|e| Some((e, plus_of(tool, e)?))).filter(|(_, p)| screen(world, v, *p).is_some_and(|s| s.distance(mouse) < 9.0));
+        let before = world.road_net.clone();
+        let net = &mut doc.world.road_net;
+        if let Some(id) = on_node {
+            tool.selected = Some(id);
+        } else if let Some((e, at)) = on_plus {
+            if let Some(id) = net.split_edge(e, at) {
+                tool.selected = Some(id);
+                tool.selected_edge = net.edges.iter().find(|x| x.a == id || x.b == id).map(|x| x.id);
+                doc.history.push(t("Edit route"), Change::RoadNet(before));
+            }
+        } else if let (true, Some(e), Some(h)) = (ctrl, tool.selected_edge.and_then(|e| net.edge(e)).cloned(), hit) {
+            // Beyond the nearer end of the selected road.
+            let at = [h[0], h[2]];
+            let dist = |id: u64| net.node(id).map_or(f32::MAX, |n| (n.pos[0] - at[0]).hypot(n.pos[1] - at[1]));
+            let end = if dist(e.a) <= dist(e.b) { e.a } else { e.b };
+            let from = net.node(end).map_or(at, |n| n.pos);
+            let at = if snap_held { crate::viewport::snap_direction(from, at, step) } else { at };
+            let id = net.add_node(at);
+            tool.selected_edge = net.connect(end, id, &e.family).or(tool.selected_edge);
+            tool.selected = Some(id);
+            doc.history.push(t("Edit route"), Change::RoadNet(before));
+        } else if let Some((e, _)) = hit.and_then(|h| edge_at(tool, &doc.world, v, mouse, [h[0], h[2]])) {
+            tool.selected_edge = Some(e);
+            tool.selected = None;
+        } else {
+            tool.selected_edge = None;
+            tool.selected = None;
+        }
         return;
     }
-    let Some(h) = hit else { return };
-    let at = [h[0], h[2]];
-    let before = doc.world.road_net.clone();
-    let on_node = node_at(&doc.world.road_net, &doc.world, v, mouse);
-    let on_edge = if on_node.is_none() { edge_at(tool, &doc.world, v, mouse, at) } else { None };
-    let net = &mut doc.world.road_net;
-    let (node, what) = match (on_node, on_edge) {
-        (Some(id), _) => (id, t("Join roads")),
-        (None, Some((edge, p))) => match net.split_edge(edge, p) {
-            Some(id) => (id, t("Join roads")),
-            None => return,
-        },
-        _ => (net.add_node(at), t("Add road node")),
-    };
-    if let Some(from) = tool.chain.filter(|c| *c != node) {
-        net.connect(from, node, &fam);
+    if (del || back) && !typing {
+        let before = doc.world.road_net.clone();
+        if let Some(id) = tool.selected.take() {
+            doc.world.road_net.remove_node(id);
+        } else if let Some(e) = tool.selected_edge.take() {
+            doc.world.road_net.remove_edge(e);
+        }
+        if before != doc.world.road_net {
+            doc.history.push(t("Delete road node"), Change::RoadNet(before));
+        }
     }
-    tool.chain = Some(node);
-    tool.selected = Some(node);
-    if before != doc.world.road_net {
-        doc.history.push(what, Change::RoadNet(before));
+    if esc {
+        tool.selected = None;
+        tool.selected_edge = None;
     }
 }
 
-/// The network over the view: road outlines, nodes, and the road about to be laid.
+/// The network over the view: road outlines and their points, the road being drawn at its
+/// width, and the handles of the selected road.
 pub fn draw(app: &App, painter: &egui::Painter, v: &View, world: &dz_core::world::World, cursor: Option<[f32; 2]>) {
     let tool = &app.net;
     let net = &world.road_net;
-    let edge_colour = Color32::from_rgba_unmultiplied(255, 190, 90, 150);
+    let editing = app.line.action == crate::app::LineAction::Edit;
+    let edge_colour = Color32::from_rgba_unmultiplied(255, 190, 90, 110);
     for e in &tool.layout.edges {
+        let selected = editing && tool.selected_edge == Some(e.edge);
         let mut outline = e.outline();
         if let Some(first) = outline.first().copied() {
             outline.push(first);
         }
-        crate::viewport::draw_polyline(painter, v, world, &outline, Stroke::new(1.0_f32, edge_colour));
-        crate::viewport::draw_polyline(painter, v, world, &e.centre(), Stroke::new(1.5_f32, Color32::from_rgba_unmultiplied(255, 150, 40, 200)));
+        let stroke = if selected { Stroke::new(2.0_f32, Color32::from_rgb(255, 170, 40)) } else { Stroke::new(1.0_f32, edge_colour) };
+        crate::viewport::draw_polyline(painter, v, world, &outline, stroke);
     }
     for j in &tool.layout.junctions {
         let mut outline = j.outline.clone();
         if let Some(first) = outline.first().copied() {
             outline.push(first);
         }
-        crate::viewport::draw_polyline(painter, v, world, &outline, Stroke::new(1.5_f32, Color32::from_rgb(120, 190, 255)));
+        let selected = editing && tool.selected == Some(j.node);
+        crate::viewport::draw_polyline(painter, v, world, &outline, Stroke::new(if selected { 2.0_f32 } else { 1.0 }, Color32::from_rgb(120, 190, 255)));
     }
-    if let (Some(from), Some(c)) = (tool.chain.and_then(|c| net.node(c)), cursor) {
-        crate::viewport::draw_polyline(painter, v, world, &[from.pos, c], Stroke::new(2.0_f32, Color32::from_rgb(255, 230, 90)));
+    // The road being drawn, at its width, up to the mouse.
+    if !editing && !app.line.points.is_empty() {
+        let mut pts = app.line.points.clone();
+        if let Some(c) = cursor {
+            pts.push(c);
+        }
+        let fam = family(app);
+        let mut preview = RoadNet::default();
+        let ids: Vec<u64> = pts.iter().map(|p| preview.add_node(*p)).collect();
+        for w in ids.windows(2) {
+            preview.connect(w[0], w[1], &fam);
+        }
+        let styles: HashMap<String, RoadStyle> = [(fam.clone(), tool.styles.get(&fam).cloned().unwrap_or_else(|| RoadStyle::builtin(&fam)))].into();
+        for e in road_net::layout(&preview, &styles).edges {
+            let mut outline = e.outline();
+            if let Some(first) = outline.first().copied() {
+                outline.push(first);
+            }
+            crate::viewport::draw_polyline(painter, v, world, &outline, Stroke::new(1.5_f32, Color32::from_rgb(255, 230, 90)));
+        }
     }
+    let ends: Vec<u64> = tool.selected_edge.filter(|_| editing).and_then(|e| net.edge(e)).map_or(Vec::new(), |e| vec![e.a, e.b]);
     for n in &net.nodes {
-        let Some(s) = v.project([n.pos[0], world.height.sample(n.pos[0], n.pos[1]) + 0.2, n.pos[1]]) else { continue };
+        let Some(s) = screen(world, v, n.pos) else { continue };
         if !v.rect.expand(20.0).contains(s) {
             continue;
         }
-        let selected = tool.selected == Some(n.id);
-        let colour = if selected {
-            Color32::from_rgb(255, 230, 90)
-        } else if net.degree(n.id) >= 3 {
-            Color32::from_rgb(120, 190, 255)
-        } else {
-            Color32::from_rgb(255, 150, 40)
-        };
-        painter.circle(s, if selected { 6.0 } else { 4.5 }, colour, Stroke::new(1.0_f32, Color32::BLACK));
+        let marked = editing && tool.selected == Some(n.id);
+        let handle = ends.contains(&n.id);
+        let junction = net.degree(n.id) >= 3;
+        let colour = if marked { Color32::WHITE } else if junction { Color32::from_rgb(120, 190, 255) } else { Color32::from_rgb(255, 170, 40) };
+        painter.circle_filled(s, if marked { 7.0 } else if handle { 5.0 } else { 3.5 }, colour);
+    }
+    // The + adding a point in the middle of the selected road, as on a classic route.
+    if let Some(c) = tool.selected_edge.filter(|_| editing).and_then(|e| plus_of(tool, e)).and_then(|p| screen(world, v, p)) {
+        let col = Color32::from_rgb(255, 170, 40);
+        painter.circle_stroke(c, 6.0, Stroke::new(1.0_f32, col));
+        painter.text(c, egui::Align2::CENTER_CENTER, "+", egui::FontId::proportional(12.0), col);
     }
 }
 
@@ -307,30 +441,77 @@ pub fn instances(tool: &NetTool, v: &View, world: &dz_core::world::World, mut fo
     }
 }
 
-/// The Roads panel while generated roads are made.
+/// The Roads panel while generated roads are made: the same tools as for classic roads.
 pub fn panel(app: &mut App, ui: &mut egui::Ui) {
-    section(ui, &crate::icons::with(crate::icons::PATH, &t("Generated roads")), true, |ui| {
+    use crate::app::LineAction;
+    if !matches!(app.line.action, LineAction::Road | LineAction::Edit) {
+        app.line.action = LineAction::Road;
+    }
+    section(ui, &crate::icons::with(crate::icons::PATH, &t("Draw")), true, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            for (a, glyph, n) in [(LineAction::Road, crate::tool_icons::Glyph::RoadNew, "New road"), (LineAction::Edit, crate::tool_icons::Glyph::RoadEdit, "Edit routes")] {
+                ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
+                if crate::tool_icons::tile(ui, app.line.action == a, glyph, &t(n), t(n)).clicked() {
+                    app.line.action = a;
+                    app.line.points.clear();
+                }
+            }
+        });
+        ui.add_space(4.0);
         about(ui, &t("Roads made of models the editor generates: they follow any line and meet at any angle. Build (F7) writes the models into the map."));
-        let families = app.road_families.clone();
-        let mut current = family(app);
-        row(ui, &t("Road type"), |ui| {
-            let w = ui.available_width();
-            egui::ComboBox::from_id_salt("net_family").selected_text(current.clone()).width(w).truncate().show_ui(ui, |ui| {
-                let list = if families.is_empty() { vec!["asf1".into(), "asf2".into(), "asf3".into(), "city".into(), "grav".into(), "mud".into()] } else { families };
-                for f in list {
-                    ui.selectable_value(&mut current, f.clone(), f);
+        if app.line.action == LineAction::Road {
+            let families = app.road_families.clone();
+            let mut current = family(app);
+            row(ui, &t("Road type"), |ui| {
+                let w = ui.available_width();
+                egui::ComboBox::from_id_salt("net_family").selected_text(current.clone()).width(w).truncate().show_ui(ui, |ui| {
+                    let list = if families.is_empty() { vec!["asf1".into(), "asf2".into(), "asf3".into(), "city".into(), "grav".into(), "mud".into()] } else { families };
+                    for f in list {
+                        ui.selectable_value(&mut current, f.clone(), f);
+                    }
+                });
+            });
+            app.net.family = current;
+            crate::panels::drawing_status(app, ui);
+            hint(ui, &t("A road begun, ended or bent on another road or on one of its points joins it there; where three or more roads meet, a junction is made."));
+        } else {
+            hint(ui, &t("Click a route to edit it. Drag its points; the + between two points adds one; Ctrl+click beyond an end extends it; Delete or Backspace removes the marked point."));
+        }
+    });
+    if app.line.action != LineAction::Edit {
+        return;
+    }
+    if let (Some(doc), Some(edge)) = (&mut app.doc, app.net.selected_edge) {
+        if let Some(e) = doc.world.road_net.edge(edge).cloned() {
+            section(ui, &crate::icons::with(crate::icons::PATH, &t("Selected road")), true, |ui| {
+                let families = app.road_families.clone();
+                let mut current = e.family.clone();
+                row(ui, &t("Road type"), |ui| {
+                    let w = ui.available_width();
+                    egui::ComboBox::from_id_salt("net_edge_family").selected_text(current.clone()).width(w).truncate().show_ui(ui, |ui| {
+                        let list = if families.is_empty() { vec!["asf1".into(), "asf2".into(), "asf3".into(), "city".into(), "grav".into(), "mud".into()] } else { families };
+                        for f in list {
+                            ui.selectable_value(&mut current, f.clone(), f);
+                        }
+                    });
+                });
+                if current != e.family {
+                    let before = doc.world.road_net.clone();
+                    if let Some(x) = doc.world.road_net.edges.iter_mut().find(|x| x.id == edge) {
+                        x.family = current;
+                    }
+                    doc.history.push(t("Road type"), Change::RoadNet(before));
+                }
+                if ui.button(t("Delete road")).clicked() {
+                    let before = doc.world.road_net.clone();
+                    doc.world.road_net.remove_edge(edge);
+                    doc.history.push(t("Delete road"), Change::RoadNet(before));
+                    app.net.selected_edge = None;
+                    app.net.selected = None;
                 }
             });
-        });
-        app.net.family = current;
-        ui.add_space(2.0);
-        hint(ui, &t("Click on the map to lay a road point by point. Click a node or a road to join it: where three or more roads meet, a junction is made."));
-        key_hints(ui, &[
-            (t("Drag"), t("Move a node")),
-            ("Delete".into(), t("Delete the selected node")),
-            (format!("Esc / {}", t("Right click")), t("End the road")),
-        ]);
-    });
+        }
+    }
     let Some(doc) = &mut app.doc else { return };
     if let Some(id) = app.net.selected.filter(|id| doc.world.road_net.node(*id).is_some()) {
         section(ui, &crate::icons::with(crate::icons::CIRCLE_DASHED, &t("Selected node")), true, |ui| {
@@ -419,7 +600,6 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
                 doc.world.road_net.remove_node(id);
                 doc.history.push(t("Delete road node"), Change::RoadNet(before));
                 app.net.selected = None;
-                app.net.chain = None;
             }
         });
     }
@@ -456,7 +636,7 @@ pub fn system_switch(app: &mut App, ui: &mut egui::Ui) {
         ] {
             if ui.selectable_label(app.net.system == s, t(name)).on_hover_text(t(tip)).clicked() {
                 app.net.system = s;
-                app.net.chain = None;
+                app.line.points.clear();
             }
         }
     });

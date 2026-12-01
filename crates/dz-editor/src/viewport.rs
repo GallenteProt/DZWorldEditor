@@ -1603,6 +1603,10 @@ pub fn place_model_at(app: &mut App, model: &str, x: f32, z: f32, surface_y: Opt
 }
 
 fn finish_line(app: &mut App) {
+    if crate::road_net_ui::active(app) {
+        crate::road_net_ui::finish(app);
+        return;
+    }
     let points = std::mem::take(&mut app.line.points);
     if points.len() < 2 {
         return;
@@ -1917,7 +1921,7 @@ pub fn snap_direction(from: [f32; 2], to: [f32; 2], step: f32) -> [f32; 2] {
 
 /// Where a new point of a line or shape goes: with the snap key held, at a whole angle step
 /// from the point before it.
-fn line_point(app: &App, points: &[[f32; 2]], p: [f32; 2], modifiers: egui::Modifiers) -> [f32; 2] {
+pub(crate) fn line_point(app: &App, points: &[[f32; 2]], p: [f32; 2], modifiers: egui::Modifiers) -> [f32; 2] {
     match points.last() {
         Some(last) if app.settings.keys.held(Hold::AngleSnap, modifiers) => snap_direction(*last, p, app.settings.angle_step),
         _ => p,
@@ -2573,8 +2577,8 @@ fn tool_input(app: &mut App, ctx: &egui::Context, resp: &egui::Response, v: &Vie
                 place_click(app, v, mouse, hit);
             }
         }
-        Mode::Lines if crate::road_net_ui::active(app) => crate::road_net_ui::input(app, ctx, resp, v, hit, mouse),
-        Mode::Lines if app.line.action == LineAction::Road && app.line.roundabout_armed => {
+        Mode::Lines if crate::road_net_ui::active(app) && app.line.action == LineAction::Edit => crate::road_net_ui::edit_input(app, ctx, resp, v, hit, mouse),
+        Mode::Lines if app.line.action == LineAction::Road && app.line.roundabout_armed && !crate::road_net_ui::active(app) => {
             crate::roundabouts::ring(app);
             if resp.clicked() && app.task.is_none() {
                 if let Some(h) = hit { crate::roundabouts::place(app, [h[0], h[2]]); }
@@ -2582,7 +2586,7 @@ fn tool_input(app: &mut App, ctx: &egui::Context, resp: &egui::Response, v: &Vie
             if ctx.input(|i| i.key_pressed(Key::Escape)) { app.line.roundabout_armed = false; }
         }
         Mode::Lines if app.line.action == LineAction::Edit => routes_input(app, ctx, resp, v, hit, mouse),
-        Mode::Lines if app.line.action == LineAction::Road && app.line.draw == RoadDraw::Parts => {
+        Mode::Lines if app.line.action == LineAction::Road && app.line.draw == RoadDraw::Parts && !crate::road_net_ui::active(app) => {
             if resp.clicked() {
                 if let Some(h) = hit {
                     crate::road_draw::parts_click(app, [h[0], h[2]]);
@@ -2599,14 +2603,19 @@ fn tool_input(app: &mut App, ctx: &egui::Context, resp: &egui::Response, v: &Vie
             }
         }
         Mode::Lines => {
-            let live = app.line.action == LineAction::Road && app.line.draw == RoadDraw::Live;
+            // Generated roads are drawn with the same points, joining roads they are put on.
+            let generated = crate::road_net_ui::active(app);
+            let live = !generated && app.line.action == LineAction::Road && app.line.draw == RoadDraw::Live;
             if live {
                 let cursor = hit.map(|h| line_point(app, &app.line.points, [h[0], h[2]], modifiers));
                 crate::road_draw::live_update(app, cursor, ctx);
             }
             if resp.clicked() {
                 if let Some(h) = hit {
-                    let p = line_point(app, &app.line.points, [h[0], h[2]], modifiers);
+                    let mut p = line_point(app, &app.line.points, [h[0], h[2]], modifiers);
+                    if generated {
+                        p = crate::road_net_ui::snap(app, v, mouse, p);
+                    }
                     if live { crate::road_draw::live_click(app, p) } else { app.line.points.push(p) }
                 }
             }
@@ -4001,9 +4010,11 @@ fn draw_overlays(app: &App, ui: &egui::Ui, v: &View, resp: &egui::Response) {
         painter.text(s + vec2(8.0, -2.0), egui::Align2::LEFT_CENTER, t("Player start"), egui::FontId::proportional(11.0), Color32::WHITE);
     }
     if crate::road_net_ui::active(app) {
-        let cursor = resp.hover_pos().and_then(|m| { let (o, d) = v.ray(m); pick_terrain(&world.height, o, d, v.ortho) }).map(|h| [h[0], h[2]]);
+        let mods = painter.ctx().input(|i| i.modifiers);
+        let cursor = resp.hover_pos().and_then(|m| { let (o, d) = v.ray(m); pick_terrain(&world.height, o, d, v.ortho).map(|h| crate::road_net_ui::snap(app, v, m, line_point(app, &app.line.points, [h[0], h[2]], mods))) });
         crate::road_net_ui::draw(app, &painter, v, world, cursor);
-    } else if app.mode == Mode::Lines && !app.line.points.is_empty() {
+    }
+    if app.mode == Mode::Lines && !app.line.points.is_empty() {
         let mut pts = app.line.points.clone();
         let mods = painter.ctx().input(|i| i.modifiers);
         if let Some(m) = resp.hover_pos() {

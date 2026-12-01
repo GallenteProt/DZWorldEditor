@@ -2463,7 +2463,7 @@ fn lines_tool_panel(app: &mut App, ui: &mut egui::Ui) {
 }
 
 /// How many points are set, the keys, and the angle step, while a line is drawn.
-fn drawing_status(app: &mut App, ui: &mut egui::Ui) {
+pub(crate) fn drawing_status(app: &mut App, ui: &mut egui::Ui) {
     let n = app.line.points.len();
     let text = if n == 0 { t(if app.line.action == LineAction::Road { "Click on the map where the road starts." } else { "Click on the map where the line starts." }) } else { tf("{0} points · Enter finishes · Backspace takes the last back · Esc cancels", &[&n.to_string()]) };
     theme::card(ui, if n > 0 { theme::ACCENT.gamma_multiply(0.75) } else { theme::BORDER }, |ui| {

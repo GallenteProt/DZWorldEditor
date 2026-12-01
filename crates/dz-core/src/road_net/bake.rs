@@ -25,7 +25,7 @@
 //! The textures of the roads repeat along them (v) and span them across (u 0 on the left of
 //! the road's line, 1 on the right); the outer tenth or so of each side is transparent.
 
-use super::{add, cross, dot, left, len, mul, sub, JunctionArm, JunctionShape, Marking, RoadStyle, P};
+use super::{add, dot, left, len, mul, sub, JunctionArm, JunctionShape, Marking, RoadStyle, P};
 use crate::noise::Perlin;
 use rayon::prelude::*;
 use std::collections::HashMap;
@@ -303,7 +303,8 @@ impl Baker {
                 along += l;
             }
         }
-        let scene = Scene { j, roads: &roads, edges: &edges, noise: Perlin::new(j.node), center: [j.center[0] as f64, j.center[1] as f64] };
+        let cuts: Vec<(P, P)> = j.cuts.iter().map(|&k| (pts[k], pts[(k + 1) % m])).collect();
+        let scene = Scene { j, roads: &roads, edges: &edges, cuts: &cuts, outline: &pts, noise: Perlin::new(j.node), center: [j.center[0] as f64, j.center[1] as f64] };
         let mut color = vec![0u8; n * n * 4];
         let mut nohq = vec![0u8; n * n * 4];
         let mut sm = vec![0u8; n * n * 4];
@@ -338,9 +339,34 @@ struct Edge {
     b: P,
     /// Distance along the outline where it starts.
     start: f64,
-    /// It goes on past `a` (or `b`) into a road.
+    /// It goes on past `a` (or `b`) into a road: its edge runs on a little way there, so the
+    /// shoulder does not round off at the cut.
     open_a: bool,
     open_b: bool,
+}
+
+/// How far a road's edge is carried on past its cut, m.
+const EDGE_RUN_ON: f64 = 1.5;
+
+/// The distance from `p` to the stretch `a`-`b`, the point of it nearest, and how far along.
+fn to_segment(p: P, a: P, b: P, before: f64, after: f64) -> (f64, f64) {
+    let ab = sub(b, a);
+    let l = len(ab).max(1e-9);
+    let t = (dot(sub(p, a), ab) / l).clamp(-before, l + after);
+    let q = [a[0] + ab[0] * t / l, a[1] + ab[1] * t / l];
+    (len(sub(p, q)), t)
+}
+
+/// Whether `p` is inside the outline, counting crossings.
+fn inside(p: P, poly: &[P]) -> bool {
+    let mut odd = false;
+    for k in 0..poly.len() {
+        let (a, b) = (poly[k], poly[(k + 1) % poly.len()]);
+        if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) {
+            odd = !odd;
+        }
+    }
+    odd
 }
 
 fn smoothstep(a: f64, b: f64, x: f64) -> f64 {
@@ -375,52 +401,113 @@ struct Scene<'a> {
     j: &'a JunctionShape,
     roads: &'a [Option<Road>],
     edges: &'a [Edge],
+    /// The cuts across the roads, where their own models begin.
+    cuts: &'a [(P, P)],
+    outline: &'a [P],
     noise: Perlin,
     center: P,
 }
 
 impl Scene<'_> {
-    /// The road owning the ground at `p` other than the main one, and how much: 0 to 1 across
-    /// the joint.
+    /// The road other than the main one whose ground `p` is, and how much: 0 to 1 across the
+    /// joint where it meets the main road's ground. Each other road has the ground in its
+    /// direction from the middle; the main road keeps a band as wide as its asphalt, across the
+    /// whole junction when it goes on straight across, else out from the middle only.
     fn owner(&self, p: P, wobble: f64) -> Option<(usize, f64)> {
         let j = self.j;
         let main = &j.arms[j.main];
         let dom = self.roads[j.main].as_ref()?;
         let to_p = sub(p, self.center);
         let dist = len(to_p).max(1e-6);
-        let across = dot(to_p, left(main.out));
         let edge_line = main.width * (0.5 - PAVED);
-        let mut owner: Option<(usize, f64, f64)> = None;
-        for (k, a) in j.arms.iter().enumerate() {
-            if k == j.main || Some(k) == j.through {
-                continue;
-            }
-            let Some(road) = &self.roads[k] else { continue };
-            let toward = dot(to_p, a.out);
-            // Only its mouth: as wide as the road with its rounded corners. Beside it the main
-            // road keeps its own edge.
-            let mouth = a.width * 0.5 + j.corner + 0.5;
-            let aside = dot(to_p, left(a.out)).abs();
-            if toward < 0.0 || aside > mouth + 1.0 {
-                continue;
-            }
-            let within = 1.0 - smoothstep(mouth - 1.0, mouth + 1.0, aside + wobble * 0.5);
-            let side = dot(a.out, left(main.out));
-            // How far past where this road's ground begins: past the main road's edge line on
-            // the road's side, or, for a road lying along the main road's line, past the
-            // middle of the junction by as much.
-            let beyond = if side.abs() > 0.35 { across * side.signum() - edge_line } else { toward - edge_line };
-            let spill = !road.paved && dom.paved;
-            // Gravel and dirt thin out onto asphalt before the main road's edge, not over it.
-            let (soft, rag, reach) = if spill { (1.3, 0.6, -1.6) } else { (0.08, 0.3, 0.0) };
-            let own = smoothstep(-soft, soft, beyond + wobble * rag + reach) * within;
-            // Of two roads on one side, the one more in the point's direction takes it.
-            let facing = toward / dist;
-            if own > 0.0 && owner.is_none_or(|(_, _, f)| facing > f) {
-                owner = Some((k, own, facing));
-            }
+        let along_main = dot(to_p, main.out);
+        let across = dot(to_p, left(main.out)).abs();
+        // Metres from the main road's band.
+        let outside = if j.through.is_some() || along_main >= 0.0 { across - edge_line } else { dist - edge_line };
+        let k = (0..j.arms.len())
+            .filter(|&k| k != j.main && Some(k) != j.through && self.roads[k].is_some())
+            .max_by(|&a, &b| dot(to_p, j.arms[a].out).total_cmp(&dot(to_p, j.arms[b].out)))?;
+        let a = &j.arms[k];
+        if dot(to_p, a.out) / dist < -0.2 {
+            return None;
         }
-        owner.map(|(k, own, _)| (k, own))
+        let road = self.roads[k].as_ref()?;
+        // Gravel and dirt thin out onto asphalt before the main road's edge, not over it.
+        let spill = !road.paved && dom.paved;
+        let (soft, rag, reach) = if spill { (1.3, 0.6, -1.6) } else { (0.08, 0.3, 0.0) };
+        let own = smoothstep(-soft, soft, outside + wobble * rag + reach);
+        (own > 0.0).then_some((k, own))
+    }
+
+    /// Asphalt of the main road's type with no markings, its texture lying the way of the road
+    /// of that type the point is towards, and handed over from road to road softly.
+    fn plain_surface(&self, p: P) -> Px {
+        let j = self.j;
+        let main = &j.arms[j.main];
+        let dom = self.roads[j.main].as_ref().unwrap();
+        let to_p = sub(p, self.center);
+        let d = len(to_p);
+        let dir = if d > 1e-3 { mul(to_p, 1.0 / d) } else { [0.0, 0.0] };
+        // Sharper with distance from the middle, where the roads are told apart.
+        let sharp = 10.0 * smoothstep(0.0, main.width * 0.5, d);
+        let arms: Vec<(&JunctionArm, f64)> = j.arms.iter().filter(|a| a.family == main.family).map(|a| (a, dot(dir, a.out))).collect();
+        let top = arms.iter().map(|a| a.1).fold(f64::MIN, f64::max);
+        let mut sum = Px { c: [0.0; 4], n: [0.0; 3], s: [0.0; 4] };
+        let mut total = 0.0;
+        for (a, f) in arms {
+            let w = ((f - top) * sharp).exp();
+            if w < 0.02 {
+                continue;
+            }
+            let rel = sub(p, a.center);
+            let (u, flip) = fold(0.5 + dot(rel, a.u_axis) / a.width);
+            let px = take(dom, u, a.v_cut + a.v_per_out * dot(rel, a.out), mul(a.u_axis, flip), v_dir(a));
+            let w32 = w as f32;
+            for k in 0..4 {
+                sum.c[k] += px.c[k] * w32;
+                sum.s[k] += px.s[k] * w32;
+            }
+            for k in 0..3 {
+                sum.n[k] += px.n[k] * w32;
+            }
+            total += w;
+        }
+        let t = (1.0 / total.max(1e-9)) as f32;
+        let mut px = Px { c: sum.c.map(|v| v * t), n: sum.n.map(|v| v * t), s: sum.s.map(|v| v * t) };
+        px.c[3] = 255.0;
+        px
+    }
+
+    /// The main road's own texture between its cut and the cut of the road it goes on as, laid
+    /// from each end and handed over in the middle, so it meets both where they bend.
+    fn main_surface(&self, p: P) -> Px {
+        let j = self.j;
+        let dom = self.roads[j.main].as_ref().unwrap();
+        let at = |a: &JunctionArm| {
+            let rel = sub(p, a.center);
+            let u = 0.5 + dot(rel, a.u_axis) / a.width;
+            let v = a.v_cut + a.v_per_out * dot(rel, a.out);
+            let mut px = take(dom, u, v, a.u_axis, v_dir(a));
+            px.c[3] = 255.0;
+            px
+        };
+        let main = &j.arms[j.main];
+        match j.through {
+            Some(t) => {
+                let other = &j.arms[t];
+                let span = sub(other.center, main.center);
+                let k = (dot(sub(p, main.center), span) / dot(span, span).max(1e-6)).clamp(0.0, 1.0);
+                let w = smoothstep(0.35, 0.65, k);
+                if w <= 0.0 {
+                    at(main)
+                } else if w >= 1.0 {
+                    at(other)
+                } else {
+                    at(main).mix(at(other), w)
+                }
+            }
+            None => at(main),
+        }
     }
 
     fn pixel(&self, p: P) -> Px {
@@ -428,24 +515,21 @@ impl Scene<'_> {
         let main = &j.arms[j.main];
         let dom = self.roads[j.main].as_ref().unwrap();
         // 1 and 2: the main road's surface, and its own markings straight through.
-        let rel = sub(p, main.center);
-        let ua = 0.5 + dot(rel, main.u_axis) / main.width;
-        let va = main.v_cut + main.v_per_out * dot(rel, main.out);
-        let (uf, flip) = fold(ua);
-        let mut px = take(dom, uf, va, mul(main.u_axis, flip), v_dir(main));
-        px.c[3] = 255.0;
-        if j.through.is_some() {
+        let mut px = self.plain_surface(p);
+        if let Some(t) = j.through {
             let (lo, _) = PLAIN;
-            let k = smoothstep(lo, lo + 0.03, ua) * (1.0 - smoothstep(1.0 - lo - 0.03, 1.0 - lo, ua));
+            let u_of = |a: &JunctionArm| 0.5 + dot(sub(p, a.center), a.u_axis) / a.width;
+            // In the band of the main road's markings, from both ends' point of view.
+            let band = |u: f64| smoothstep(lo, lo + 0.03, u) * (1.0 - smoothstep(1.0 - lo - 0.03, 1.0 - lo, u));
+            let k = band(u_of(main)).min(band(u_of(&j.arms[t])));
             if k > 0.0 {
-                let mut own = take(dom, ua, va, main.u_axis, v_dir(main));
-                own.c[3] = 255.0;
-                px = px.mix(own, k);
+                px = px.mix(self.main_surface(p), k);
             }
         }
-        // 3: the ground of the other roads, met in a joint.
+        // 3: the ground of the other roads, met in a joint. Roads of the main road's type go
+        // on as its own asphalt.
         let wobble = self.noise.fbm(p[0] as f32 * 0.6, p[1] as f32 * 0.6, 3, 0.5, 2.0) as f64;
-        let owner = self.owner(p, wobble);
+        let owner = self.owner(p, wobble).filter(|(k, _)| j.arms[*k].family != main.family);
         if let Some((k, own)) = owner {
             let a = &j.arms[k];
             let road = self.roads[k].as_ref().unwrap();
@@ -455,11 +539,46 @@ impl Scene<'_> {
             ground.c[3] = 255.0;
             px = px.mix(ground, own);
             // A thin dark seam where two kinds of asphalt meet.
-            if a.family != main.family && road.paved && dom.paved {
+            if road.paved && dom.paved {
                 let seam = (4.0 * own * (1.0 - own)) as f32;
                 for c in &mut px.c[..3] {
                     *c *= 1.0 - 0.28 * seam;
                 }
+            }
+        }
+        // 4: the edges of the paved area, as the edges of the road owning the ground there.
+        let mut best = (f64::MAX, 0.0, [1.0, 0.0]);
+        for e in self.edges {
+            let (d, t) = to_segment(p, e.a, e.b, if e.open_a { EDGE_RUN_ON } else { 0.0 }, if e.open_b { EDGE_RUN_ON } else { 0.0 });
+            if d < best.0 {
+                let along = sub(e.b, e.a);
+                best = (d, e.start + t, mul(along, 1.0 / len(along).max(1e-9)));
+            }
+        }
+        let is_in = inside(p, self.outline);
+        let near_cut = self.cuts.iter().map(|(a, b)| to_segment(p, *a, *b, 0.0, 0.0).0).fold(f64::MAX, f64::min);
+        // Beyond a cut lies the road's own model: what is painted there only shows through the
+        // filtering at the seam, so it is painted as if inside.
+        let solid = is_in || near_cut < best.0;
+        let d_in = if is_in { best.0 } else { -best.0 };
+        let edge_of = |road: &Road, width: f64| {
+            let ue = d_in / width;
+            (ue < EDGE).then(|| (take(road, ue.max(0.0), best.1 / road.period, left(best.2), best.2), 1.0 - smoothstep(EDGE * 0.6, EDGE, ue)))
+        };
+        if solid {
+            let main_edge = edge_of(dom, main.width);
+            let side_edge = owner.and_then(|(k, own)| Some((edge_of(self.roads[k].as_ref()?, j.arms[k].width), own)));
+            let (e, k) = match (main_edge, side_edge) {
+                (m, Some((s, own))) => {
+                    let (me, mk) = m.unwrap_or((px, 0.0));
+                    let (se, sk) = s.unwrap_or((px, 0.0));
+                    (me.mix(se, own), mk + (sk - mk) * own)
+                }
+                (Some(m), None) => m,
+                (None, None) => (px, 0.0),
+            };
+            if k > 0.0 {
+                px = px.mix(e, k);
             }
         }
         // Near the cuts, each road's own markings and shoulders carry on and fade out.
@@ -480,43 +599,12 @@ impl Scene<'_> {
             }
             let own = take(road, uk, a.v_cut + a.v_per_out * dot(rel, a.out), a.u_axis, v_dir(a));
             let cover = own.c[3] as f64 / 255.0 * w;
-            let alpha = px.c[3].max((cover * 255.0) as f32);
+            let alpha = if solid { px.c[3].max((cover * 255.0) as f32) } else { px.c[3] };
             px = px.mix(own, cover);
             px.c[3] = alpha;
         }
-        // 4: the edges of the paved area, as the edges of the road owning the ground there.
-        let mut best = (f64::MAX, 0.0, 0.0, [1.0, 0.0]);
-        for e in self.edges {
-            let ab = sub(e.b, e.a);
-            let l2 = dot(ab, ab);
-            let t = dot(sub(p, e.a), ab) / l2;
-            let t = if e.open_a { t } else { t.max(0.0) };
-            let t = if e.open_b { t } else { t.min(1.0) };
-            let q = [e.a[0] + ab[0] * t, e.a[1] + ab[1] * t];
-            let d = len(sub(p, q));
-            if d < best.0 {
-                // Inside is to the left of an anticlockwise outline.
-                let inside = cross(ab, sub(p, e.a)) >= 0.0;
-                best = (d, if inside { d } else { -d }, e.start + t * l2.sqrt(), mul(ab, 1.0 / l2.sqrt()));
-            }
-        }
-        let edge_of = |road: &Road, width: f64| {
-            let ue = best.1 / width;
-            (ue < EDGE).then(|| (take(road, ue.max(0.0), best.2 / road.period, left(best.3), best.3), 1.0 - smoothstep(EDGE * 0.6, EDGE, ue)))
-        };
-        let main_edge = edge_of(dom, main.width);
-        let side_edge = owner.and_then(|(k, own)| Some((edge_of(self.roads[k].as_ref()?, j.arms[k].width), own)));
-        let (e, k) = match (main_edge, side_edge) {
-            (m, Some((s, own))) => {
-                let (me, mk) = m.unwrap_or((px, 0.0));
-                let (se, sk) = s.unwrap_or((px, 0.0));
-                (me.mix(se, own), mk + (sk - mk) * own)
-            }
-            (Some(m), None) => m,
-            (None, None) => (px, 0.0),
-        };
-        if k > 0.0 {
-            px = px.mix(e, k);
+        if !solid {
+            px.c[3] = 0.0;
         }
         // 5: the lines where the roads enter.
         for a in &j.arms {
@@ -526,7 +614,7 @@ impl Scene<'_> {
             let cover = marking_cover(p, a);
             if cover > 0.0 {
                 let wear = 0.82 + 0.18 * self.noise.get(p[0] as f32 * 2.3, p[1] as f32 * 2.3) as f64;
-                let paint = Px { c: [PAINT[0], PAINT[1], PAINT[2], 255.0], n: FLAT, s: px.s };
+                let paint = Px { c: [PAINT[0], PAINT[1], PAINT[2], px.c[3]], n: FLAT, s: px.s };
                 px = px.mix(paint, cover * wear * 0.95);
             }
         }
