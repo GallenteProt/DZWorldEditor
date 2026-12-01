@@ -507,6 +507,7 @@ fn part_name(name: &str) -> String {
         "mask_modifiers" => "Mask modifiers",
         "modifiers" => "Terrain modifiers",
         "routes" => "Roads",
+        "road_net" => "Generated roads",
         "generators" => "Generators",
         "satellite" => "Satellite image",
         "sat_modifiers" => "Satellite modifiers",

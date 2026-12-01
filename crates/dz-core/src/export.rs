@@ -541,6 +541,22 @@ pub fn wrp_objects(w: &World, db: &ModelDb) -> (Vec<WrpObject>, Vec<String>) {
     (out, missing.into_iter().collect())
 }
 
+/// Writes the models of the generated roads into the map's folder, so they go into the PBO,
+/// and returns them as WRP objects numbered from `first`. They stand unturned on the ground:
+/// the game lays their points on the terrain.
+pub fn generated_road_objects(w: &World, root: &Path, first: u32) -> Result<Vec<WrpObject>> {
+    let styles = crate::road_net::styles(Some(root), &w.road_net);
+    let placed = crate::road_net::write_models(&w.road_net, &styles, root, &w.meta.map_id)?;
+    Ok(placed
+        .into_iter()
+        .enumerate()
+        .map(|(k, (model, [x, z]))| {
+            let y = w.height.sample(x, z) - w.meta.sea_level;
+            WrpObject { matrix: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, x, y, z], id: first + k as u32, model, underground: false }
+        })
+        .collect())
+}
+
 /// A text value for a config, with its quotes doubled as the config format wants.
 fn quoted(s: &str) -> String {
     format!("\"{}\"", s.trim().replace('"', "\"\""))
@@ -937,7 +953,8 @@ fn run_within(w: &World, db: &ModelDb, opts: &ExportOptions, job: &Job, max_mate
             material_index[(*j * land + *i) as usize] = *m;
         }
         let elevations: Vec<f32> = w.height.data.par_iter().map(|h| h - w.meta.sea_level).collect();
-        let (objects, missing) = wrp_objects(w, db);
+        let (mut objects, missing) = wrp_objects(w, db);
+        objects.extend(generated_road_objects(w, &opts.root, objects.len() as u32)?);
         report.objects = objects.len();
         report.missing_models = missing;
         let wrp = Wrp {
@@ -1145,6 +1162,30 @@ mod tests {
         let e = run_within(&w, &db, &opts, &Job::default(), 63).unwrap_err();
         assert!(format!("{e:#}").contains("64 texture tiles"), "{e:#}");
         assert!(!d.path().join("TestMap").exists());
+    }
+
+    #[test]
+    fn generated_roads_go_into_the_map_folder_and_the_wrp() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = world();
+        let a = w.road_net.add_node([300.0, 300.0]);
+        let b = w.road_net.add_node([400.0, 330.0]);
+        w.road_net.connect(a, b, "asf2");
+        let db = ModelDb::new(d.path());
+        let opts = ExportOptions { root: d.path().to_path_buf(), layers: false, world: true, config: false, source: false };
+        run(&w, &db, &opts, &Job::default()).unwrap();
+        let wrp = Wrp::parse(&std::fs::read(d.path().join("TestMap/world/testmap.wrp")).unwrap()).unwrap();
+        let roads: Vec<_> = wrp.objects.iter().filter(|o| o.model.starts_with("testmap\\data\\generated_roads\\")).collect();
+        assert_eq!(roads.len(), 1);
+        let o = roads[0];
+        // The work drive is not case sensitive: `testmap\...` is the `TestMap` folder.
+        assert!(d.path().join(o.model.replace('\\', "/")).is_file(), "{}", o.model);
+        // Unturned, on the ground halfway between the nodes.
+        assert_eq!(&o.matrix[..9], &[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
+        assert!((o.matrix[9] - 350.0).abs() < 1.0 && (o.matrix[11] - 315.0).abs() < 1.0, "{:?}", o.matrix);
+        // Ids go on after the map's own objects.
+        let ids: BTreeSet<u32> = wrp.objects.iter().map(|o| o.id).collect();
+        assert_eq!(ids.len(), wrp.objects.len());
     }
 
     #[test]

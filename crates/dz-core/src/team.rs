@@ -484,7 +484,7 @@ impl Patch {
 /// Lists whose elements have ids; the second name is their field of object references.
 const LISTS: [(&str, &str); 3] = [("modifiers", "attached"), ("routes", "objects"), ("generators", "objects")];
 /// Parts merged whole.
-const PARTS: [&str; 5] = ["surfaces", "shapes", "keypoints", "holes", "road_parts"];
+const PARTS: [&str; 6] = ["surfaces", "shapes", "keypoints", "holes", "road_parts", "road_net"];
 
 fn list_values(w: &World, name: &str) -> Vec<Value> {
     let v = match name {
@@ -522,6 +522,7 @@ fn part_value(w: &World, name: &str) -> Value {
         "shapes" => serde_json::to_value(&w.shape_layers),
         "keypoints" => serde_json::to_value(&w.keypoints),
         "holes" => serde_json::to_value(&w.holes),
+        "road_net" => serde_json::to_value(&w.road_net),
         _ => serde_json::to_value((&w.road_removed, &w.road_added)),
     }
     .unwrap_or(Value::Null)
@@ -536,6 +537,7 @@ fn set_part(w: &mut World, name: &str, v: Value) -> Result<()> {
             w.holes = serde_json::from_value(v)?;
             w.holes_rev += 1;
         }
+        "road_net" => w.road_net = serde_json::from_value(v)?,
         _ => (w.road_removed, w.road_added) = serde_json::from_value(v)?,
     }
     Ok(())

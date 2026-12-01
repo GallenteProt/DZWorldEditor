@@ -59,6 +59,9 @@ struct ProjectFile {
     template_libraries: Vec<PathBuf>,
     #[serde(default)]
     routes: Vec<crate::world::RoadRoute>,
+    /// Roads of generated models. Older versions skip the field and open the project without them.
+    #[serde(default, skip_serializing_if = "crate::road_net::RoadNet::is_empty")]
+    road_net: crate::road_net::RoadNet,
     #[serde(default)]
     holes: crate::holes::Holes,
     #[serde(default)]
@@ -192,6 +195,7 @@ pub fn save(w: &World, dir: &Path, parts: SaveParts) -> Result<()> {
         road_project: w.road_project.clone(),
         template_libraries: w.template_libraries.clone(),
         routes,
+        road_net: w.road_net.clone(),
     };
     atomic_write(&dir.join(PROJECT_FILE), &serde_json::to_vec_pretty(&file)?)
 }
@@ -317,6 +321,7 @@ pub fn load_with(dir: &Path, satellite: bool) -> Result<World> {
     w.road_project = file.road_project;
     w.template_libraries = file.template_libraries;
     w.routes = file.routes;
+    w.road_net = file.road_net;
     w.holes = file.holes;
     w.keypoints = file.keypoints;
     w.authors = file.authors;
@@ -400,6 +405,25 @@ mod tests {
         file.as_object_mut().unwrap().remove("terrain_stamps");
         std::fs::write(d.path().join("project.dzwe"), serde_json::to_vec(&file).unwrap()).unwrap();
         assert_eq!(load(d.path()).unwrap().modifiers.len(), 3);
+    }
+
+    #[test]
+    fn generated_roads_are_a_field_older_versions_skip() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = World::new(WorldMeta::new("Net", 64, 8.0), 10.0);
+        save(&w, d.path(), SaveParts::ALL).unwrap();
+        // Without generated roads the file is as before.
+        let file: serde_json::Value = serde_json::from_slice(&std::fs::read(d.path().join("project.dzwe")).unwrap()).unwrap();
+        assert!(file.get("road_net").is_none());
+        let a = w.road_net.add_node([10.0, 10.0]);
+        let b = w.road_net.add_node([60.0, 10.0]);
+        w.road_net.connect(a, b, "asf2");
+        save(&w, d.path(), SaveParts::ALL).unwrap();
+        // A field of its own, which older versions leave alone: nothing in the lists they read.
+        let file: serde_json::Value = serde_json::from_slice(&std::fs::read(d.path().join("project.dzwe")).unwrap()).unwrap();
+        assert!(file["road_net"]["edges"].is_array());
+        assert!(file["routes"].as_array().unwrap().is_empty());
+        assert_eq!(load(d.path()).unwrap().road_net, w.road_net);
     }
 
     #[test]
