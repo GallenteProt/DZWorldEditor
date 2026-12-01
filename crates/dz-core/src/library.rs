@@ -792,14 +792,24 @@ pub enum LibraryItem {
 
 /// A folder of the asset browser made by the user, holding models and object presets that
 /// stay where they are on the work drive. Its name is a path with `/` between the folders it
-/// lies in.
+/// lies in; the folder named "" is the top of them, where favourites can lie too.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct AssetFolder {
     pub name: String,
     pub models: Vec<String>,
     pub presets: Vec<u64>,
+    /// Shortcuts to other places of the browser (folders of the work drive or of the library,
+    /// built-in groups) and to things that are neither models nor object presets (generators,
+    /// prefabs, roads...). Each is `kind:value` text, like `lib:#generators/Rivers` (see
+    /// [`LINK_LIBRARY`]). Plain text, so that a version which does not know a kind still
+    /// reads the folder, and one older than the shortcuts skips the field.
+    pub links: Vec<String>,
 }
+
+/// The start of a shortcut to a folder of the library, followed by its name ("" for its top).
+/// The library keeps these up to date when its folders are renamed or deleted.
+pub const LINK_LIBRARY: &str = "lib:";
 
 /// The folder that holds `name`, or "" for one at the top.
 pub fn parent_folder(name: &str) -> &str {
@@ -930,6 +940,33 @@ impl Library {
         f.models.retain(|m| !keys.contains(m));
         f.presets.retain(|p| !presets.contains(p));
     }
+    /// Puts shortcuts (see [`AssetFolder::links`]) into a folder, made if it is missing. A
+    /// shortcut already there is not added twice. Returns how many were added.
+    pub fn add_links_to_folder(&mut self, name: &str, links: &[String]) -> usize {
+        if self.folder(name).is_none() {
+            self.add_to_folder(name, &[], &[]);
+        }
+        let Some(f) = self.asset_folders.iter_mut().find(|f| f.name == name) else { return 0 };
+        let mut n = 0;
+        for l in links {
+            if !l.is_empty() && !f.links.contains(l) {
+                f.links.push(l.clone());
+                n += 1;
+            }
+        }
+        n
+    }
+    pub fn remove_links_from_folder(&mut self, name: &str, links: &[String]) {
+        if let Some(f) = self.asset_folders.iter_mut().find(|f| f.name == name) {
+            f.links.retain(|l| !links.contains(l));
+        }
+    }
+    /// Takes a shortcut out of every folder, when what it points to is deleted.
+    pub fn forget_link(&mut self, link: &str) {
+        for f in &mut self.asset_folders {
+            f.links.retain(|l| l != link);
+        }
+    }
     /// True for a folder of the library, its two groups included.
     pub fn library_folder_exists(&self, name: &str) -> bool {
         name == GENERATORS_ROOT || name == PRESETS_ROOT || name == PREFABS_ROOT || self.library_folders.iter().any(|f| f == name)
@@ -990,6 +1027,13 @@ impl Library {
         self.generators.iter_mut().for_each(|g| moved(&mut g.folder));
         self.objects.iter_mut().for_each(|p| moved(&mut p.folder));
         self.prefabs.iter_mut().for_each(|p| moved(&mut p.folder));
+        // Shortcuts to the folder and to those inside it follow it.
+        for l in self.asset_folders.iter_mut().flat_map(|f| f.links.iter_mut()) {
+            if let Some(mut name) = l.strip_prefix(LINK_LIBRARY).map(str::to_string) {
+                moved(&mut name);
+                *l = format!("{LINK_LIBRARY}{name}");
+            }
+        }
         self.library_folders.sort_by_key(|f| f.to_lowercase());
         true
     }
@@ -1000,6 +1044,9 @@ impl Library {
             return;
         }
         self.library_folders.retain(|f| !in_folder(f, name));
+        for f in &mut self.asset_folders {
+            f.links.retain(|l| !l.strip_prefix(LINK_LIBRARY).is_some_and(|n| in_folder(n, name)));
+        }
         for g in &mut self.generators {
             if in_folder(&g.folder, name) {
                 g.folder.clear();
@@ -1957,6 +2004,35 @@ mod tests {
         l.delete_folder("Forest");
         assert!(l.folder("Forest/Birch").is_none() && l.folder("Trees 2").is_some());
         assert!(super::in_folder("Rocks/Big", "Rocks") && !super::in_folder("Rocksy", "Rocks"));
+    }
+
+    #[test]
+    fn shortcuts_lie_in_folders_and_follow_library_folders() {
+        let mut l = super::Library::default();
+        let rivers = l.new_library_folder(GENERATORS_ROOT, "Rivers");
+        let deep = l.new_library_folder(&rivers, "Deep");
+        let links = vec![format!("{LINK_LIBRARY}{rivers}"), format!("{LINK_LIBRARY}{deep}"), r"drive:dz\plants".to_string(), "generator:5".to_string()];
+        // Favourites at the top of the folders, and the same ones twice only once.
+        assert_eq!(l.add_links_to_folder("", &links), 4);
+        assert_eq!(l.add_links_to_folder("", &links), 0);
+        assert_eq!(l.add_links_to_folder("Fav/Water", &links[..1]), 1);
+        assert!(l.folder("Fav").is_some(), "the folders above are made");
+        // Renaming a library folder takes the shortcuts to it and into it along.
+        assert!(l.rename_library_folder(&rivers, "Streams"));
+        assert_eq!(l.folder("").unwrap().links[..2], ["lib:#generators/Streams".to_string(), "lib:#generators/Streams/Deep".to_string()]);
+        assert_eq!(l.folder("Fav/Water").unwrap().links, ["lib:#generators/Streams"]);
+        // Deleting it takes them away; the others stay.
+        l.delete_library_folder("#generators/Streams/Deep");
+        assert_eq!(l.folder("").unwrap().links.len(), 3);
+        l.forget_link("generator:5");
+        l.remove_links_from_folder("", &[r"drive:dz\plants".to_string()]);
+        assert_eq!(l.folder("").unwrap().links, ["lib:#generators/Streams"]);
+        // Older library files have no shortcuts and still read. Shortcuts are saved as plain
+        // text, so a version that does not know a kind of them still reads the file.
+        let old: super::Library = serde_json::from_str(r#"{"asset_folders":[{"name":"Trees","models":["a.p3d"],"presets":[3]}]}"#).unwrap();
+        assert!(old.folder("Trees").unwrap().links.is_empty());
+        let saved = serde_json::to_value(&l).unwrap();
+        assert!(saved["asset_folders"].as_array().unwrap().iter().all(|f| f["links"].as_array().unwrap().iter().all(|l| l.is_string())));
     }
     #[test]
     fn a_model_keeps_its_surface_whatever_the_form_of_its_path() {

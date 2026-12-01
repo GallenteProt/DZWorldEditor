@@ -6466,7 +6466,7 @@ pub fn run_script(app: &mut App, ctx: &egui::Context) {
             if let Some(t) = target { crate::deleting::request(app, t); }
             eprintln!("GENSTATS modifiers={} objects={}", app.doc.as_ref().map_or(0, |d| d.world.modifiers.len()), app.doc.as_ref().map_or(0, |d| d.world.objects.len()));
         }
-        "browser" | "browsersel" | "browseradd" | "browserdrop" | "browsertemplates" | "browsertpladd" => crate::asset_browser::script(app, cmd, &arg),
+        "browser" | "browsersel" | "browseradd" | "browserdrop" | "browsertemplates" | "browsertpladd" | "browserlink" => crate::asset_browser::script(app, cmd, &arg),
         "log" => {
             for l in &app.log { eprintln!("LOG {}", l.text); }
         }

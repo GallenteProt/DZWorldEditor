@@ -435,6 +435,14 @@
   "de": "Geländemodifikatoren hinzufügen",
   "pl": "Dodaj modyfikatory terenu"
  },
+ "Add this folder to My folders": {
+  "de": "Diesen Ordner zu Meine Ordner hinzufügen",
+  "pl": "Dodaj ten folder do Moich folderów"
+ },
+ "Add to My folders": {
+  "de": "Zu Meine Ordner hinzufügen",
+  "pl": "Dodaj do Moich folderów"
+ },
  "Add to a group": {
   "de": "Zu einer Gruppe hinzufügen",
   "pl": "Dodaj do grupy"
@@ -2731,9 +2739,9 @@
   "de": "Leer. Modelle hierher ziehen, um Vorlagen daraus zu machen.",
   "pl": "Pusto. Przeciągnij tu modele, aby zrobić z nich szablony."
  },
- "Empty. Drag models or presets here, or add them with the right mouse button.": {
-  "de": "Leer. Modelle oder Presets hierher ziehen oder mit der rechten Maustaste hinzufügen.",
-  "pl": "Pusto. Przeciągnij tu modele lub presety albo dodaj je prawym przyciskiem myszy."
+ "Empty. Drag models, presets or folders here, or add them with the right mouse button.": {
+  "de": "Leer. Modelle, Presets oder Ordner hierher ziehen oder mit der rechten Maustaste hinzufügen.",
+  "pl": "Pusto. Przeciągnij tu modele, presety lub foldery albo dodaj je prawym przyciskiem myszy."
  },
  "Enabled": {
   "de": "Aktiviert",
@@ -3923,6 +3931,10 @@
   "de": "Satellitenbild wird importiert",
   "pl": "Import obrazu satelitarnego"
  },
+ "In My folders. Click to add it to another of them.": {
+  "de": "In Meine Ordner. Klicken, um ihn einem weiteren hinzuzufügen.",
+  "pl": "Jest w Moich folderach. Kliknij, aby dodać go do innego z nich."
+ },
  "In folders": {
   "de": "In Ordnern",
   "pl": "W folderach"
@@ -4070,6 +4082,10 @@
  "Keep this view": {
   "de": "Diese Ansicht merken",
   "pl": "Zapisz ten widok"
+ },
+ "Keeps a shortcut to this folder in My folders.": {
+  "de": "Legt eine Verknüpfung zu diesem Ordner in Meine Ordner ab.",
+  "pl": "Zapisuje skrót do tego folderu w Moich folderach."
  },
  "Keeps the economy of the mission and drops what was placed on the other map: spawns, zones, areas, map groups and area flags.": {
   "de": "Behält die Wirtschaft der Mission und verwirft, was auf der anderen Karte platziert war: Spawns, Zonen, Gebiete, Kartengruppen und Gebietsflags.",
@@ -4835,6 +4851,10 @@
   "de": "Häufigste Oberfläche der Kachel",
   "pl": "Najczęstsza powierzchnia kafelka"
  },
+ "Moved {0} from {1} to {2}": {
+  "de": "{0} von {1} nach {2} verschoben",
+  "pl": "Przeniesiono {0} z {1} do {2}"
+ },
  "Nearest": {
   "de": "Nächste",
   "pl": "Najbliższa"
@@ -4850,6 +4870,10 @@
  "No matching shortcuts.": {
   "de": "Keine passenden Tastenkürzel.",
   "pl": "Brak pasujących skrótów."
+ },
+ "Only the shortcut goes; the folder it leads to stays.": {
+  "de": "Nur die Verknüpfung wird entfernt; der Ordner, zu dem sie führt, bleibt.",
+  "pl": "Znika tylko skrót; folder, do którego prowadzi, zostaje."
  },
  "Project": {
   "de": "Projekt",
@@ -8326,6 +8350,10 @@
  "Slope: <20° cars · 20–42° foot · >42° steep": {
   "de": "Hang: <20° Autos · 20–42° zu Fuß · >42° steil",
   "pl": "Nachylenie: <20° auta · 20–42° pieszo · >42° stromo"
+ },
+ "Your own folders and favourites. Drag models, presets or folders here, or add them with the right mouse button.": {
+  "de": "Deine eigenen Ordner und Favoriten. Modelle, Presets oder Ordner hierher ziehen oder mit der rechten Maustaste hinzufügen.",
+  "pl": "Twoje własne foldery i ulubione. Przeciągnij tu modele, presety lub foldery albo dodaj je prawym przyciskiem myszy."
  },
  "protected": {
   "de": "geschützt",
