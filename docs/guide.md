@@ -119,7 +119,7 @@ options, and lists the forest generators of the map. See [Objects](objects.md#fo
 
 ### 6 Roads
 
-Roads and railways fitted from the game's own parts, with bridges, crossroads and roundabouts. See [Roads](roads.md).
+Roads and railways fitted from the game's own parts, with bridges, crossroads and roundabouts, and (experimental) generated roads with junctions at any angle. See [Roads](roads.md).
 
 ### 7 Shapes
 

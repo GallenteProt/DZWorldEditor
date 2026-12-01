@@ -32,7 +32,7 @@ pub struct ViewCache {
     infos: Vec<ModelInfo>,
     tints: Vec<[f32; 4]>,
     frames_since: u32,
-    toggles: Option<(bool, bool, Shading, i32, bool, u32, i32, usize, u64, bool, u64, bool)>,
+    toggles: Option<(bool, bool, Shading, i32, bool, u32, i32, usize, u64, bool, (u64, u64), bool)>,
     /// Objects left out of the last view because terrain or other objects hide them.
     pub occluded: usize,
     /// Objects whose geometry hid others in the last view.
@@ -707,12 +707,13 @@ fn prepare_objects(app: &mut App, v: &View, top: bool) -> ObjectDraw {
 
 /// The objects of view `which`: 0 the 3D view, 1 the top view, 2 the minimap.
 fn prepare_objects_for(app: &mut App, v: &View, top: bool, which: u8) -> ObjectDraw {
+    crate::road_net_ui::refresh(app);
     let renderer = app.renderer.clone();
     let renderer = renderer.lock().unwrap();
     let Some(doc) = &app.doc else { return ObjectDraw::default() };
     let world = &doc.world;
     let cache = match which { 0 => &mut app.view3, 1 => &mut app.view2, _ => &mut app.view_mini };
-    if !app.show_objects || (world.objects.is_empty() && app.clutter_models.is_empty() && crate::mission_ui::ghosts_of(&app.mission, app.mode).is_none()) {
+    if !app.show_objects || (world.objects.is_empty() && app.clutter_models.is_empty() && app.net.pieces.is_empty() && crate::mission_ui::ghosts_of(&app.mission, app.mode).is_none()) {
         cache.draw = ObjectDraw::default();
         return ObjectDraw::default();
     }
@@ -720,7 +721,7 @@ fn prepare_objects_for(app: &mut App, v: &View, top: bool, which: u8) -> ObjectD
     let shift = dot(sub(cache.eye, v.eye), sub(cache.eye, v.eye)).sqrt();
     let shadow_range = app.settings.lighting.shadow_range;
     let ghost_version = crate::mission_ui::ghosts_of(&app.mission, app.mode).map_or(0, |g| g.version() | 1);
-    let toggles = (app.show_grass, app.show_shadows, if top { app.shading2 } else { app.shading3 }, shadow_range as i32, app.grass_under_objects, world.holes_rev, (app.settings.grass_ground_color * 100.0) as i32, app.pick_meshes.len(), ghost_version, app.show_proxies, app.proxies.rev, app.settings.occlusion && !app.camera_under);
+    let toggles = (app.show_grass, app.show_shadows, if top { app.shading2 } else { app.shading3 }, shadow_range as i32, app.grass_under_objects, world.holes_rev, (app.settings.grass_ground_color * 100.0) as i32, app.pick_meshes.len(), ghost_version, app.show_proxies, (app.proxies.rev, app.net.rev), app.settings.occlusion && !app.camera_under);
     let toggled = cache.toggles != Some(toggles);
     let moved = toggled || if v.ortho {
         let margin = v.rect.width().min(v.rect.height()) * v.mpp * 0.2;
@@ -1040,6 +1041,15 @@ fn prepare_objects_for(app: &mut App, v: &View, top: bool, which: u8) -> ObjectD
     }
     ghost_requests.sort_unstable();
     ghost_requests.dedup();
+    // The generated roads, unturned on the ground: their points follow the terrain.
+    let mut net_requests: Vec<(u32, Arc<dayz_road_tool::mesh3d::ModelMesh>)> = Vec::new();
+    if !v.ortho || (app.settings.top_models && v.mpp < 1.5) {
+        let unturned = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        crate::road_net_ui::instances(&app.net, v, world, |p, at| match renderer.best_lod(p.key, 0) {
+            Some((lod, _)) => write_instance(instances.entry((p.key, lod)).or_default(), &unturned, at, [1.0, 1.0, 1.0, 0.0]),
+            None => net_requests.push((p.key, p.mesh.clone())),
+        });
+    }
     // Ground clutter on a grid, thinned with distance like the game's clutter range.
     let mut clutter_requests: Vec<(u32, u8)> = Vec::new();
     if !v.ortho && app.show_grass && !app.clutter_models.is_empty() {
@@ -1126,6 +1136,23 @@ fn prepare_objects_for(app: &mut App, v: &View, top: bool, which: u8) -> ObjectD
                     }
                 }
             });
+            // Nor does it grow on generated roads.
+            for tri in &app.net.ground {
+                let (lo_x, hi_x) = (tri[0][0].min(tri[1][0]).min(tri[2][0]), tri[0][0].max(tri[1][0]).max(tri[2][0]));
+                let (lo_z, hi_z) = (tri[0][1].min(tri[1][1]).min(tri[2][1]), tri[0][1].max(tri[1][1]).max(tri[2][1]));
+                let (x0, x1) = ((lo_x.floor() as i32 - ox).max(0), (hi_x.ceil() as i32 - ox).min(side as i32 - 1));
+                let (z0, z1) = ((lo_z.floor() as i32 - oz).max(0), (hi_z.ceil() as i32 - oz).min(side as i32 - 1));
+                let edge = |a: [f32; 2], b: [f32; 2], p: [f32; 2]| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+                for gz in z0..=z1 {
+                    for gx in x0..=x1 {
+                        let p = [(ox + gx) as f32 + 0.5, (oz + gz) as f32 + 0.5];
+                        let (a, b, c) = (edge(tri[0], tri[1], p), edge(tri[1], tri[2], p), edge(tri[2], tri[0], p));
+                        if (a >= 0.0 && b >= 0.0 && c >= 0.0) || (a <= 0.0 && b <= 0.0 && c <= 0.0) {
+                            blocked[gz as usize * side + gx as usize] = true;
+                        }
+                    }
+                }
+            }
             let on_ground_kept = |x: f32, z: f32| {
                 let (gx, gz) = (x.floor() as i32 - ox, z.floor() as i32 - oz);
                 gx >= 0 && gz >= 0 && (gx as usize) < side && (gz as usize) < side && blocked[gz as usize * side + gx as usize]
@@ -1216,6 +1243,9 @@ fn prepare_objects_for(app: &mut App, v: &View, top: bool, which: u8) -> ObjectD
     let to_load: Vec<(u32, u8, String)> = requests.into_iter().map(|(m, l)| (m, l, world.objects.models[m as usize].path.clone())).collect();
     for (m, l, path) in to_load {
         app.loader.request((m, l), &path);
+    }
+    for (key, mesh) in net_requests {
+        app.loader.request_mesh((key, 0), mesh);
     }
     for (m, l) in ghost_requests {
         if let Some(path) = app.mission.ghosts.models.get(m as usize).cloned() {
@@ -2543,6 +2573,7 @@ fn tool_input(app: &mut App, ctx: &egui::Context, resp: &egui::Response, v: &Vie
                 place_click(app, v, mouse, hit);
             }
         }
+        Mode::Lines if crate::road_net_ui::active(app) => crate::road_net_ui::input(app, ctx, resp, v, hit, mouse),
         Mode::Lines if app.line.action == LineAction::Road && app.line.roundabout_armed => {
             crate::roundabouts::ring(app);
             if resp.clicked() && app.task.is_none() {
@@ -3969,7 +4000,10 @@ fn draw_overlays(app: &App, ui: &egui::Ui, v: &View, resp: &egui::Response) {
         painter.circle_filled(s, 5.0, Color32::from_rgb(90, 220, 110));
         painter.text(s + vec2(8.0, -2.0), egui::Align2::LEFT_CENTER, t("Player start"), egui::FontId::proportional(11.0), Color32::WHITE);
     }
-    if app.mode == Mode::Lines && !app.line.points.is_empty() {
+    if crate::road_net_ui::active(app) {
+        let cursor = resp.hover_pos().and_then(|m| { let (o, d) = v.ray(m); pick_terrain(&world.height, o, d, v.ortho) }).map(|h| [h[0], h[2]]);
+        crate::road_net_ui::draw(app, &painter, v, world, cursor);
+    } else if app.mode == Mode::Lines && !app.line.points.is_empty() {
         let mut pts = app.line.points.clone();
         let mods = painter.ctx().input(|i| i.modifiers);
         if let Some(m) = resp.hover_pos() {
@@ -3989,7 +4023,7 @@ fn draw_overlays(app: &App, ui: &egui::Ui, v: &View, resp: &egui::Response) {
         }
         end_marker(&painter, v, world, app.line.points[0], true);
     }
-    if app.mode == Mode::Lines && matches!(app.line.action, LineAction::Road | LineAction::Edit) {
+    if app.mode == Mode::Lines && !crate::road_net_ui::active(app) && matches!(app.line.action, LineAction::Road | LineAction::Edit) {
         let cursor = resp.hover_pos().and_then(|m| { let (o, d) = v.ray(m); pick_terrain(&world.height, o, d, v.ortho) }).map(|h| [h[0], h[2]]);
         if app.line.action == LineAction::Road && app.line.roundabout_armed {
             crate::roundabouts::draw(app, &painter, v, world, cursor);
@@ -6580,6 +6614,24 @@ pub fn run_script(app: &mut App, ctx: &egui::Context) {
         "routetool" => app.line.action = LineAction::Edit,
         "proxies" => app.show_proxies = arg == "1",
         "experimental" => app.settings.experimental = arg == "1",
+        // Generated roads: `netsys generated|classic` switches the Roads panel, `net <type> x z x z ...`
+        // lays a road through the points, joining nodes already within 2 m.
+        "netsys" => app.net.system = if arg == "generated" { crate::road_net_ui::RoadSystem::Generated } else { crate::road_net_ui::RoadSystem::Classic },
+        "net" => {
+            if let Some(doc) = &mut app.doc {
+                let family = arg.split_whitespace().next().unwrap_or("asf2").to_string();
+                let net = &mut doc.world.road_net;
+                let mut last = None;
+                for p in nums.chunks_exact(2) {
+                    let id = net.nearest_node([p[0], p[1]], 2.0).unwrap_or_else(|| net.add_node([p[0], p[1]]));
+                    if let Some(l) = last {
+                        net.connect(l, id, &family);
+                    }
+                    last = Some(id);
+                }
+                eprintln!("NET nodes={} edges={}", net.nodes.len(), net.edges.len());
+            }
+        }
         // Text typed into the focused field.
         "type" => app.synthetic.push(egui::Event::Text(arg)),
         // Team work: `team` opens its window, `teamname n`, `teamstart folder`, `teamsend`,

@@ -12250,5 +12250,85 @@
  "Each one is planted where you paint as well, for example undergrowth under the trees.": {
   "de": "Jede wird ebenfalls dort gepflanzt, wo Sie malen, zum Beispiel Unterholz unter den Bäumen.",
   "pl": "Każdy jest też sadzony tam, gdzie malujesz, na przykład podszyt pod drzewami."
+ },
+ "Add road node": {
+  "de": "Straßenknoten hinzufügen",
+  "pl": "Dodaj węzeł drogi"
+ },
+ "Classic roads": {
+  "de": "Klassische Straßen",
+  "pl": "Drogi klasyczne"
+ },
+ "Click on the map to lay a road point by point. Click a node or a road to join it: where three or more roads meet, a junction is made.": {
+  "de": "Klicke auf die Karte, um eine Straße Punkt für Punkt zu legen. Klicke auf einen Knoten oder eine Straße, um sie anzuschließen: Wo sich drei oder mehr Straßen treffen, entsteht eine Kreuzung.",
+  "pl": "Klikaj na mapie, aby kłaść drogę punkt po punkcie. Kliknij węzeł albo drogę, aby się z nią połączyć: tam, gdzie spotykają się trzy lub więcej dróg, powstaje skrzyżowanie."
+ },
+ "Corner radius": {
+  "de": "Eckradius",
+  "pl": "Promień narożnika"
+ },
+ "Delete node": {
+  "de": "Knoten löschen",
+  "pl": "Usuń węzeł"
+ },
+ "Delete road node": {
+  "de": "Straßenknoten löschen",
+  "pl": "Usuń węzeł drogi"
+ },
+ "Delete the selected node": {
+  "de": "Ausgewählten Knoten löschen",
+  "pl": "Usuń zaznaczony węzeł"
+ },
+ "Drag": {
+  "de": "Ziehen",
+  "pl": "Przeciągnij"
+ },
+ "End the road": {
+  "de": "Straße beenden",
+  "pl": "Zakończ drogę"
+ },
+ "Generated roads": {
+  "de": "Generierte Straßen",
+  "pl": "Drogi generowane"
+ },
+ "Join roads": {
+  "de": "Straßen verbinden",
+  "pl": "Połącz drogi"
+ },
+ "Move a node": {
+  "de": "Knoten verschieben",
+  "pl": "Przesuń węzeł"
+ },
+ "Move road node": {
+  "de": "Straßenknoten verschieben",
+  "pl": "Przesuń węzeł drogi"
+ },
+ "Right click": {
+  "de": "Rechtsklick",
+  "pl": "Prawy przycisk"
+ },
+ "Roads laid from the game's road parts, as Terrain Builder lays them.": {
+  "de": "Straßen aus den Straßenteilen des Spiels, wie Terrain Builder sie legt.",
+  "pl": "Drogi układane z części dróg z gry, tak jak robi to Terrain Builder."
+ },
+ "Roads made of models the editor generates: any curve, junctions at any angle. Experimental.": {
+  "de": "Straßen aus Modellen, die der Editor erzeugt: jede Kurve, Kreuzungen in jedem Winkel. Experimentell.",
+  "pl": "Drogi z modeli generowanych przez edytor: dowolne łuki, skrzyżowania pod dowolnym kątem. Eksperymentalne."
+ },
+ "Roads made of models the editor generates: they follow any line and meet at any angle. Build (F7) writes the models into the map.": {
+  "de": "Straßen aus Modellen, die der Editor erzeugt: Sie folgen jeder Linie und treffen sich in jedem Winkel. Build (F7) schreibt die Modelle in die Karte.",
+  "pl": "Drogi z modeli generowanych przez edytor: biegną po dowolnej linii i łączą się pod dowolnym kątem. Build (F7) zapisuje modele do mapy."
+ },
+ "Selected node": {
+  "de": "Ausgewählter Knoten",
+  "pl": "Zaznaczony węzeł"
+ },
+ "The corner radius rounds the corners of a junction of three or more roads.": {
+  "de": "Der Eckradius rundet die Ecken einer Kreuzung aus drei oder mehr Straßen ab.",
+  "pl": "Promień narożnika zaokrągla narożniki skrzyżowania trzech lub więcej dróg."
+ },
+ "{0} roads, {1} junctions, {2} models": {
+  "de": "{0} Straßen, {1} Kreuzungen, {2} Modelle",
+  "pl": "Drogi: {0}, skrzyżowania: {1}, modele: {2}"
  }
 }

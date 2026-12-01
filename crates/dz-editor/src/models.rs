@@ -40,6 +40,8 @@ struct Job {
     key: (u32, u8),
     path: String,
     generation: u64,
+    /// A model made in memory, drawn instead of reading `path`.
+    mesh: Option<Arc<dayz_road_tool::mesh3d::ModelMesh>>,
 }
 
 pub struct ModelLoader {
@@ -128,6 +130,20 @@ fn from_model3d(mesh: &model3d::ModelMesh, center: [f32; 3], key: (u32, u8), wit
 /// MLOD models and everything `model3d` refuses go through the road tool's reader.
 fn from_mesh3d(file: &Path, root: &Path, cache: &dayz_road_tool::mesh3d::Cache, key: (u32, u8), texture_limit: u32) -> Option<MeshData> {
     let m = cache.mesh(file)?;
+    from_surfaces(&m, file, root, cache, key, texture_limit)
+}
+
+/// A generated road piece: drawn on the terrain as the game lays road parts.
+fn generated_road(m: &dayz_road_tool::mesh3d::ModelMesh, root: &Path, cache: &dayz_road_tool::mesh3d::Cache, key: (u32, u8), texture_limit: u32) -> Option<MeshData> {
+    // Its textures are the game's, found from the work drive.
+    let mut mesh = from_surfaces(m, &root.join("dz").join("generated.p3d"), root, cache, key, texture_limit)?;
+    tessellate(&mut mesh, 2.0);
+    mesh.conform = true;
+    Some(mesh)
+}
+
+/// The mesh of a model read by the road tool's reader; textures are looked for from `file` up.
+fn from_surfaces(m: &dayz_road_tool::mesh3d::ModelMesh, file: &Path, root: &Path, cache: &dayz_road_tool::mesh3d::Cache, key: (u32, u8), texture_limit: u32) -> Option<MeshData> {
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
     let mut batches = Vec::new();
@@ -189,7 +205,11 @@ impl ModelLoader {
                     let _ = tx.send((job.generation, None, job.key));
                     continue;
                 }
-                let result = load(&db, &job.path, job.key, &cache, lod_texture_limit(limit.load(std::sync::atomic::Ordering::Relaxed), job.key.1));
+                let limit = lod_texture_limit(limit.load(std::sync::atomic::Ordering::Relaxed), job.key.1);
+                let result = match &job.mesh {
+                    Some(m) => generated_road(m, db.root(), &cache, job.key, limit),
+                    None => load(&db, &job.path, job.key, &cache, limit),
+                };
                 let _: Result<(), _> = tx.send((job.generation, result, job.key));
                 ctx.request_repaint();
             });
@@ -209,7 +229,14 @@ impl ModelLoader {
     pub fn request(&mut self, key: (u32, u8), path: &str) {
         if self.state.insert(key) {
             self.pending += 1;
-            self.queue.push(Job { key, path: path.to_string(), generation: self.generation.load(std::sync::atomic::Ordering::Relaxed) });
+            self.queue.push(Job { key, path: path.to_string(), generation: self.generation.load(std::sync::atomic::Ordering::Relaxed), mesh: None });
+        }
+    }
+    /// Asks for a model made in memory, such as a piece of a generated road.
+    pub fn request_mesh(&mut self, key: (u32, u8), mesh: Arc<dayz_road_tool::mesh3d::ModelMesh>) {
+        if self.state.insert(key) {
+            self.pending += 1;
+            self.queue.push(Job { key, path: String::new(), generation: self.generation.load(std::sync::atomic::Ordering::Relaxed), mesh: Some(mesh) });
         }
     }
     /// Lets a model let go of by the renderer be asked for again.

@@ -192,12 +192,17 @@ fn odol(b: &[u8]) -> Result<ModelMesh> {
 pub fn read(path: &Path) -> Result<ModelMesh> {
     let b =
         std::fs::read(path).with_context(|| format!("Nie można odczytać {}", path.display()))?;
+    parse(&b).with_context(|| path.display().to_string())
+}
+
+/// The most detailed visual LOD of a P3D model held in memory.
+pub fn parse(b: &[u8]) -> Result<ModelMesh> {
     if b.starts_with(b"MLOD") {
-        mlod(&b)
+        mlod(b)
     } else if b.starts_with(b"ODOL") {
-        odol(&b)
+        odol(b)
     } else {
-        bail!("Nieznany format P3D {}", path.display())
+        bail!("Nieznany format P3D")
     }
 }
 

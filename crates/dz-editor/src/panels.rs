@@ -2325,6 +2325,13 @@ fn crossroad_fields(app: &mut App, ui: &mut egui::Ui, index: usize) {
 }
 
 fn lines_mode(app: &mut App, ui: &mut egui::Ui) {
+    if app.settings.experimental {
+        crate::road_net_ui::system_switch(app, ui);
+        if crate::road_net_ui::active(app) {
+            crate::road_net_ui::panel(app, ui);
+            return;
+        }
+    }
     lines_tool_panel(app, ui);
     if app.line.action == LineAction::Edit {
         route_details(app, ui);
