@@ -266,9 +266,9 @@ impl Lod {
         }
     }
 
-    /// Adds the points of a memory LOD, with no faces or normals.
-    pub fn add_points(&mut self, points: &[[f32; 3]]) {
-        self.points.extend(points.iter().map(|p| (*p, 0)));
+    /// Adds points with no faces or normals, as a memory LOD has them.
+    pub fn add_points(&mut self, points: &[[f32; 3]], flags: u32) {
+        self.points.extend(points.iter().map(|p| (*p, flags)));
     }
 
     pub fn set_property(&mut self, name: &str, value: &str) {
@@ -414,7 +414,7 @@ mod tests {
         visual.set_property("class", "road");
         visual.add_uv_set();
         let mut memory = Lod::new(LOD_MEMORY);
-        memory.add_points(&pts);
+        memory.add_points(&pts, POINT_ON_SURFACE);
         memory.add_selection("LB", &[3]);
         memory.add_selection("PE", &[1]);
         let m = Model { lods: vec![visual, memory] };

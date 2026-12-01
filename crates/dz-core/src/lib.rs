@@ -36,6 +36,7 @@ pub mod maskmod;
 pub mod mission;
 pub mod project;
 pub mod real_terrain;
+pub mod road_net;
 pub mod satgen;
 pub mod satmod;
 pub mod shapes;
