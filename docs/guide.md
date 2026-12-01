@@ -3,7 +3,7 @@
 This guide walks through the window of DZ World Editor, the views, the tabs and the menus. Each
 tab has a page of its own:
 
-* [Objects](objects.md): Select and Place, rows of walls and fences
+* [Objects](objects.md): Select, Place and Forest, snapping objects to each other, rows of walls and fences
 * [Terrain](terrain.md): Sculpt
 * [Surfaces](surfaces.md): Paint, surfaces from the satellite, map surfaces
 * [Roads](roads.md)

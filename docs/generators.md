@@ -29,6 +29,10 @@ this generator, the library, an object preset, or the built-in group.
 
 ![A forest generator and its settings in the Details](screenshots/forest.jpg)
 
+To plant a forest by hand instead, use the brush of the **Forest** tab (key `5`): it has the same
+options as the forest generator, and the tab also lists the forest generators of the map and the
+forest presets to drag onto a shape. See [Forest](objects.md#forest).
+
 The rules of Surface painting and of the Scatter generator have **More conditions** besides height
 and slope: hollows and ridges (how far the ground lies below the ground round it), wetness (where
 water runs and gathers), and the distance to water and to roads, each with ragged edges if wanted.

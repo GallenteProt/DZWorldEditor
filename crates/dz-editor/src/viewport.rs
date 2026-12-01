@@ -6305,6 +6305,8 @@ pub fn run_script(app: &mut App, ctx: &egui::Context) {
             app.synthetic.push(egui::Event::PointerMoved(at));
             app.synthetic.push(egui::Event::PointerButton { pos: at, button, pressed: nums[0] != 0.0, modifiers: app.synthetic_modifiers });
         }
+        // `maximize`: the window fills the screen, as for the pictures of the docs.
+        "maximize" => ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true)),
         "winsize" if nums.len() >= 2 => ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(nums[0], nums[1]))),
         // How clicks lay a road: points, live or parts; `roadpiece <name part>` picks a piece.
         "roaddraw" => {
@@ -6356,6 +6358,9 @@ pub fn run_script(app: &mut App, ctx: &egui::Context) {
         "forest" => if arg.is_empty() { app.forest_tool.gen.preset.clear() } else { crate::library_ui::use_forest(app, &arg) },
         "objsnap" => app.settings.object_snap = arg != "0",
         "snapfaces" => app.settings.snap_faces = arg != "0",
+        // `placeyaw 30`: objects are placed turned 30 degrees, as after a turn by hand.
+        "placeyaw" if !nums.is_empty() => (app.place.turned, app.place.yaw) = (true, nums[0]),
+        "bodydrag" => app.settings.drag_by_body = arg != "0",
         // `forestedge width per_ha jagged blend`: the forest brush gives its forest an edge; `forestedge 0` none.
         "forestedge" => {
             let e = &mut app.forest_tool.gen.project.edges;
