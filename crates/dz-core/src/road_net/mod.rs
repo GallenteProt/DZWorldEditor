@@ -22,6 +22,8 @@
 //! box, so binarising does not move them.
 
 pub mod junction;
+pub mod marks;
+pub mod signs;
 
 use crate::fsutil::atomic_write;
 use anyhow::{Context, Result};
@@ -70,6 +72,70 @@ pub struct NetEdge {
     pub place_a: MarkPlace,
     #[serde(default, skip_serializing_if = "MarkPlace::is_default")]
     pub place_b: MarkPlace,
+    /// Markings painted on the road anywhere along it: arrows, crossings, lines, textures of
+    /// one's own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub marks: Vec<RoadMark>,
+    /// Signs standing where the road comes to its `a` end and its `b` end.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub signs_a: Vec<RoadSign>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub signs_b: Vec<RoadSign>,
+}
+
+/// A marking painted on a road: one of the kinds the editor knows (`marks::KINDS`), or a
+/// texture of one's own. It follows the road as it bends.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RoadMark {
+    /// What is painted: a kind's id (`arrow_straight`, `crossing`...), or the path of a texture,
+    /// on the work drive (`mymod\data\sign_ca.paa`) or any image file; it is packed into the map.
+    pub kind: String,
+    /// Metres along the road from its `a` end to the marking's middle.
+    pub along: f32,
+    /// Metres from the road's middle line to the marking's middle, to the right as the road
+    /// runs from `a` to `b`.
+    #[serde(default)]
+    pub across: f32,
+    /// Degrees turned anticlockwise from pointing along the road from `a` to `b`.
+    #[serde(default)]
+    pub angle: f32,
+    /// Size across the road and along it, m; a width of 0 is the road's paved width.
+    pub width: f32,
+    pub length: f32,
+}
+
+/// A sign (a model of the game's, such as `dz\structures\signs\traffic\sign_stop_new.p3d`)
+/// standing beside a road where it comes to a node, facing the coming driver.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RoadSign {
+    pub model: String,
+    /// Metres before the line where the road enters a junction (before the node itself where
+    /// there is none), along the road.
+    #[serde(default = "default_sign_back")]
+    pub back: f32,
+    /// Metres beyond the edge of the paved road (or of the junction's paving).
+    #[serde(default = "default_sign_out")]
+    pub out: f32,
+    /// On the coming driver's left rather than right.
+    #[serde(default)]
+    pub left: bool,
+    /// Degrees turned from facing the coming driver, clockwise seen from above.
+    #[serde(default)]
+    pub turn: f32,
+}
+
+fn default_sign_back() -> f32 {
+    1.0
+}
+
+fn default_sign_out() -> f32 {
+    0.6
+}
+
+impl RoadSign {
+    pub fn new(model: &str) -> Self {
+        RoadSign { model: model.to_string(), back: default_sign_back(), out: default_sign_out(), left: false, turn: 0.0 }
+    }
 }
 
 /// Where the line across an entering road lies: measured from the edge of the road it
@@ -83,15 +149,30 @@ pub struct MarkPlace {
     /// Degrees turned from along that edge, anticlockwise.
     #[serde(default)]
     pub angle: f32,
+    /// Metres moved along the line, to the coming driver's right.
+    #[serde(default)]
+    pub shift: f32,
+    /// Length of the line across the road, m; 0 for the whole incoming lane. Give-way lines
+    /// take as many triangles or blocks as fit.
+    #[serde(default)]
+    pub length: f32,
+    /// How thick the line is (along the road), as a share of the usual: 0.5 m for a stop line
+    /// and blocks, 0.6 m for triangles.
+    #[serde(default = "default_mark_thick")]
+    pub thick: f32,
 }
 
 fn default_mark_offset() -> f32 {
     0.5
 }
 
+fn default_mark_thick() -> f32 {
+    1.0
+}
+
 impl Default for MarkPlace {
     fn default() -> Self {
-        MarkPlace { offset: default_mark_offset(), angle: 0.0 }
+        MarkPlace { offset: default_mark_offset(), angle: 0.0, shift: 0.0, length: 0.0, thick: default_mark_thick() }
     }
 }
 
@@ -163,7 +244,7 @@ impl RoadNet {
             return None;
         }
         let id = self.new_id();
-        self.edges.push(NetEdge { id, a, b, family: family.to_string(), mark_a: Marking::None, mark_b: Marking::None, place_a: MarkPlace::default(), place_b: MarkPlace::default() });
+        self.edges.push(NetEdge { id, a, b, family: family.to_string(), mark_a: Marking::None, mark_b: Marking::None, place_a: MarkPlace::default(), place_b: MarkPlace::default(), marks: Vec::new(), signs_a: Vec::new(), signs_b: Vec::new() });
         Some(id)
     }
 
@@ -192,16 +273,41 @@ impl RoadNet {
         self.nodes.retain(|n| used.contains(&n.id));
     }
 
-    /// Puts a new node into a road at `pos`; the road becomes two of the same type.
+    /// Puts a new node into a road at `pos`; the road becomes two of the same type. Its
+    /// markings go with the part they lie on (by how far along the road `pos` is, as the
+    /// crow flies), and its signs with their ends.
     pub fn split_edge(&mut self, id: u64, pos: [f32; 2]) -> Option<u64> {
         let e = self.edge(id)?.clone();
+        let (pa, pb) = (self.node(e.a)?.pos, self.node(e.b)?.pos);
+        let (d1, d2) = ((pos[0] - pa[0]).hypot(pos[1] - pa[1]), (pb[0] - pos[0]).hypot(pb[1] - pos[1]));
+        let share = d1 / (d1 + d2).max(1e-6);
+        // Metres along the road where it is split: the markings know only their own metres,
+        // so the road's length is taken as the crow flies.
+        let at = share * (pb[0] - pa[0]).hypot(pb[1] - pa[1]);
+        let (marks_1, marks_2): (Vec<RoadMark>, Vec<RoadMark>) = e.marks.iter().cloned().partition(|m| m.along < at);
+        let marks_2 = marks_2.into_iter().map(|m| RoadMark { along: m.along - at, ..m }).collect();
         let n = self.add_node(pos);
         self.edges.retain(|x| x.id != id);
         let first = self.new_id();
-        self.edges.push(NetEdge { id: first, a: e.a, b: n, family: e.family.clone(), mark_a: e.mark_a, mark_b: Marking::None, place_a: e.place_a, place_b: MarkPlace::default() });
+        self.edges.push(NetEdge { id: first, a: e.a, b: n, family: e.family.clone(), mark_a: e.mark_a, mark_b: Marking::None, place_a: e.place_a, place_b: MarkPlace::default(), marks: marks_1, signs_a: e.signs_a.clone(), signs_b: Vec::new() });
         let second = self.new_id();
-        self.edges.push(NetEdge { id: second, a: n, b: e.b, family: e.family, mark_a: Marking::None, mark_b: e.mark_b, place_a: MarkPlace::default(), place_b: e.place_b });
+        self.edges.push(NetEdge { id: second, a: n, b: e.b, family: e.family, mark_a: Marking::None, mark_b: e.mark_b, place_a: MarkPlace::default(), place_b: e.place_b, marks: marks_2, signs_a: Vec::new(), signs_b: e.signs_b });
         Some(n)
+    }
+
+    /// The signs where road `edge` comes to node `node`.
+    pub fn signs(&self, edge: u64, node: u64) -> Vec<RoadSign> {
+        self.edge(edge).map_or(Vec::new(), |e| if e.a == node { e.signs_a.clone() } else if e.b == node { e.signs_b.clone() } else { Vec::new() })
+    }
+
+    pub fn set_signs(&mut self, edge: u64, node: u64, signs: Vec<RoadSign>) {
+        if let Some(e) = self.edges.iter_mut().find(|e| e.id == edge) {
+            if e.a == node {
+                e.signs_a = signs;
+            } else if e.b == node {
+                e.signs_b = signs;
+            }
+        }
     }
 
     /// The line painted where road `edge` enters node `node`.
@@ -447,7 +553,8 @@ impl EdgeShape {
     fn heading(&self, s: f64) -> P {
         self.curve.at(s).1
     }
-    fn length(&self) -> f64 {
+    /// Length of the road's line, m.
+    pub fn length(&self) -> f64 {
         self.curve.length()
     }
     /// Distances of the cross-sections of the road between its junctions.
@@ -975,6 +1082,9 @@ pub struct Piece {
     pub textures: Vec<(String, std::sync::Arc<junction::Image>)>,
     /// Materials made for it (`.rvmat` text), by the path its faces name them with.
     pub materials: Vec<(String, String)>,
+    /// Lies over the roads (markings): views that draw see-through faces without keeping
+    /// their depth draw it after them, so it stays on top.
+    pub over_roads: bool,
 }
 
 /// The model of flat road faces: `points` on the map, the same texture coordinates in every
@@ -1013,7 +1123,7 @@ fn road_model(points: &[P], uv: &[[f32; 2]], triangles: &[[u32; 3]], style: &Roa
     roadway.add_triangles(&local, uv, triangles, POINT_ON_SURFACE, &style.roadway, "");
     roadway.add_uv_set();
     lods.push(roadway);
-    Piece { origin: [origin[0] as f32, origin[1] as f32], model: Model { lods }, textures: Vec::new(), materials: Vec::new() }
+    Piece { origin: [origin[0] as f32, origin[1] as f32], model: Model { lods }, textures: Vec::new(), materials: Vec::new(), over_roads: false }
 }
 
 /// The models of the whole network: each road cut into pieces of about a hundred metres, and
@@ -1055,6 +1165,11 @@ pub fn pieces(net: &RoadNet, styles: &HashMap<String, RoadStyle>, textures: Opti
     }
     for j in &lay.junctions {
         out.push(junction::model(j, &lay, styles, textures, map_id));
+    }
+    for (shape, edge) in lay.edges.iter().filter_map(|s| Some((s, net.edge(s.edge)?))) {
+        if let Some(p) = marks::model(edge, shape, style_of(&edge.family), textures, map_id) {
+            out.push(p);
+        }
     }
     out
 }

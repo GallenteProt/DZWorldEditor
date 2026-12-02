@@ -12334,5 +12334,157 @@
  "Delete road": {
   "de": "Straße löschen",
   "pl": "Usuń drogę"
+ },
+ "Add a marking": {
+  "de": "Markierung hinzufügen",
+  "pl": "Dodaj oznakowanie"
+ },
+ "Add a sign": {
+  "de": "Schild hinzufügen",
+  "pl": "Dodaj znak"
+ },
+ "Along the road": {
+  "de": "Entlang der Straße",
+  "pl": "Wzdłuż drogi"
+ },
+ "Before the line": {
+  "de": "Vor der Linie",
+  "pl": "Przed linią"
+ },
+ "Beside the road": {
+  "de": "Neben der Straße",
+  "pl": "Obok drogi"
+ },
+ "From the middle": {
+  "de": "Von der Mitte",
+  "pl": "Od środka"
+ },
+ "Length": {
+  "de": "Länge",
+  "pl": "Długość"
+ },
+ "Length (0: the lane)": {
+  "de": "Länge (0: die Spur)",
+  "pl": "Długość (0: cały pas)"
+ },
+ "Markings on the road": {
+  "de": "Markierungen auf der Straße",
+  "pl": "Oznakowanie na drodze"
+ },
+ "On the left": {
+  "de": "Links",
+  "pl": "Po lewej"
+ },
+ "Picture of one's own...": {
+  "de": "Eigenes Bild...",
+  "pl": "Własny obrazek..."
+ },
+ "Sideways": {
+  "de": "Seitlich",
+  "pl": "W bok"
+ },
+ "Signs where the roads come in": {
+  "de": "Schilder an den Einmündungen",
+  "pl": "Znaki przy wlotach dróg"
+ },
+ "The model chosen in the Content Browser": {
+  "de": "Das im Content Browser gewählte Modell",
+  "pl": "Model wybrany w Content Browser"
+ },
+ "Thickness": {
+  "de": "Dicke",
+  "pl": "Grubość"
+ },
+ "Width (0: the road)": {
+  "de": "Breite (0: die Straße)",
+  "pl": "Szerokość (0: cała droga)"
+ },
+ "Road signs": {
+  "de": "Verkehrsschilder",
+  "pl": "Znaki drogowe"
+ },
+ "Road markings": {
+  "de": "Fahrbahnmarkierungen",
+  "pl": "Oznakowanie poziome"
+ },
+ "Give way (A-7)": {
+  "de": "Vorfahrt gewähren (A-7)",
+  "pl": "Ustąp pierwszeństwa (A-7)"
+ },
+ "Give way, worn (A-7)": {
+  "de": "Vorfahrt gewähren, verwittert (A-7)",
+  "pl": "Ustąp pierwszeństwa, zniszczony (A-7)"
+ },
+ "Stop (B-20)": {
+  "de": "Stopp (B-20)",
+  "pl": "Stop (B-20)"
+ },
+ "Stop, worn (B-20)": {
+  "de": "Stopp, verwittert (B-20)",
+  "pl": "Stop, zniszczony (B-20)"
+ },
+ "Priority road (D-1)": {
+  "de": "Vorfahrtstraße (D-1)",
+  "pl": "Droga z pierwszeństwem (D-1)"
+ },
+ "Priority road, worn (D-1)": {
+  "de": "Vorfahrtstraße, verwittert (D-1)",
+  "pl": "Droga z pierwszeństwem, zniszczony (D-1)"
+ },
+ "End of priority road (D-2)": {
+  "de": "Ende der Vorfahrtstraße (D-2)",
+  "pl": "Koniec drogi z pierwszeństwem (D-2)"
+ },
+ "Crossroads with a minor road (A-6a)": {
+  "de": "Kreuzung mit untergeordneter Straße (A-6a)",
+  "pl": "Skrzyżowanie z drogą podporządkowaną (A-6a)"
+ },
+ "Other danger (A-30)": {
+  "de": "Sonstige Gefahr (A-30)",
+  "pl": "Inne niebezpieczeństwo (A-30)"
+ },
+ "No entry (B-2)": {
+  "de": "Verbot der Einfahrt (B-2)",
+  "pl": "Zakaz wjazdu (B-2)"
+ },
+ "One way (D-3)": {
+  "de": "Einbahnstraße (D-3)",
+  "pl": "Droga jednokierunkowa (D-3)"
+ },
+ "Pedestrian crossing (D-6)": {
+  "de": "Fußgängerüberweg (D-6)",
+  "pl": "Przejście dla pieszych (D-6)"
+ },
+ "Arrow: straight on": {
+  "de": "Pfeil: geradeaus",
+  "pl": "Strzałka: na wprost"
+ },
+ "Arrow: turn left": {
+  "de": "Pfeil: links abbiegen",
+  "pl": "Strzałka: w lewo"
+ },
+ "Arrow: turn right": {
+  "de": "Pfeil: rechts abbiegen",
+  "pl": "Strzałka: w prawo"
+ },
+ "Arrow: straight on or left": {
+  "de": "Pfeil: geradeaus oder links",
+  "pl": "Strzałka: na wprost lub w lewo"
+ },
+ "Arrow: straight on or right": {
+  "de": "Pfeil: geradeaus oder rechts",
+  "pl": "Strzałka: na wprost lub w prawo"
+ },
+ "Pedestrian crossing (P-10)": {
+  "de": "Fußgängerüberweg (P-10)",
+  "pl": "Przejście dla pieszych (P-10)"
+ },
+ "Solid line (P-2)": {
+  "de": "Durchgezogene Linie (P-2)",
+  "pl": "Linia ciągła (P-2)"
+ },
+ "Dashed line (P-1)": {
+  "de": "Unterbrochene Linie (P-1)",
+  "pl": "Linia przerywana (P-1)"
  }
 }

@@ -1050,6 +1050,34 @@ fn prepare_objects_for(app: &mut App, v: &View, top: bool, which: u8) -> ObjectD
             None => net_requests.push((p.key, p.mesh.clone(), p.textures.clone(), p.materials.clone())),
         });
     }
+    // The signs beside them, standing on the ground as placed objects do.
+    let mut sign_requests: Vec<(u32, u8)> = Vec::new();
+    if !app.net.signs.is_empty() {
+        let half = (v.rect.width().max(v.rect.height()) * v.mpp * 0.75).max(10.0);
+        let close_top = app.settings.top_models && v.mpp < 1.5;
+        for (k, s) in &app.net.signs {
+            let d = (s.x - v.eye[0]).hypot(s.z - v.eye[2]);
+            let far = if v.ortho { !close_top || (s.x - v.eye[0]).abs() > half || (s.z - v.eye[2]).abs() > half } else { d > 1500.0 };
+            let Some(info) = app.net.sign_infos.get(*k as usize).filter(|_| !far) else { continue };
+            let o = Obj { x: s.x, z: s.z, elevation: 0.0, yaw: s.yaw, pitch: 0.0, roll: 0.0, scale: 1.0, model: 0, flags: 0 };
+            let y0 = ObjectStore::origin_y(&o, &world.height);
+            let (m, y) = placed_matrix(&o, info, &world.height, y0);
+            let id = crate::road_net_ui::SIGN_BASE + k;
+            let last = renderer.lod_count(id).map_or(u8::MAX, |c| c.saturating_sub(1));
+            let want = if v.ortho || d < 80.0 { 0 } else if d < 400.0 { 1 } else { 2 }.min(last);
+            match renderer.best_lod(id, want) {
+                Some((lod, _)) => {
+                    write_instance(instances.entry((id, lod)).or_default(), &m, [s.x, y, s.z], [1.0, 1.0, 1.0, 0.0]);
+                    if lod != want {
+                        sign_requests.push((*k, want));
+                    }
+                }
+                None => sign_requests.push((*k, want)),
+            }
+        }
+    }
+    sign_requests.sort_unstable();
+    sign_requests.dedup();
     // Ground clutter on a grid, thinned with distance like the game's clutter range.
     let mut clutter_requests: Vec<(u32, u8)> = Vec::new();
     if !v.ortho && app.show_grass && !app.clutter_models.is_empty() {
@@ -1219,7 +1247,11 @@ fn prepare_objects_for(app: &mut App, v: &View, top: bool, which: u8) -> ObjectD
     clutter_requests.dedup();
     let mut flat = Vec::with_capacity(instances.values().map(|v| v.len()).sum());
     let mut groups = Vec::with_capacity(instances.len());
-    for (k, list) in instances {
+    // Markings over the generated roads come after them: see-through faces keep no depth, so
+    // what is drawn later lies on top.
+    let mut ordered: Vec<_> = instances.into_iter().collect();
+    ordered.sort_by_key(|((id, _), _)| app.net.over_roads.contains(id));
+    for (k, list) in ordered {
         groups.push((k, (flat.len() / 16) as u32, (list.len() / 16) as u32));
         flat.extend_from_slice(&list);
     }
@@ -1246,6 +1278,11 @@ fn prepare_objects_for(app: &mut App, v: &View, top: bool, which: u8) -> ObjectD
     }
     for (key, mesh, textures, materials) in net_requests {
         app.loader.request_mesh((key, 0), mesh, textures, materials);
+    }
+    for (k, l) in sign_requests {
+        if let Some(path) = app.net.sign_models.get(k as usize).cloned() {
+            app.loader.request((crate::road_net_ui::SIGN_BASE + k, l), &path);
+        }
     }
     for (m, l) in ghost_requests {
         if let Some(path) = app.mission.ghosts.models.get(m as usize).cloned() {
@@ -6645,7 +6682,53 @@ pub fn run_script(app: &mut App, ctx: &egui::Context) {
                 eprintln!("NET nodes={} edges={}", net.nodes.len(), net.edges.len());
             }
         }
-        // `netmark x z ox oz stop|triangles|blocks|none [offset angle]`: the line where the road towards
+        // `netselect x z [ox oz]`: selects the node at (x, z), and the road from it towards (ox, oz).
+        "netselect" if nums.len() >= 2 => {
+            if let Some(doc) = &app.doc {
+                let net = &doc.world.road_net;
+                if let Some(node) = net.nearest_node([nums[0], nums[1]], 2.0) {
+                    app.net.selected = Some(node);
+                    if nums.len() >= 4 {
+                        let pos = |id: u64| net.node(id).map_or([f32::MAX; 2], |n| n.pos);
+                        let toward = |e: &dz_core::road_net::NetEdge| { let o = pos(if e.a == node { e.b } else { e.a }); (o[0] - nums[2]).hypot(o[1] - nums[3]) };
+                        app.net.selected_edge = net.edges.iter().filter(|e| e.a == node || e.b == node).min_by(|a, b| toward(a).total_cmp(&toward(b))).map(|e| e.id);
+                    }
+                }
+            }
+        }
+        // `netsign x z ox oz <model file in dz\structures\signs\traffic> [back out]`: a sign where the
+        // road towards (ox, oz) comes to the node at (x, z).
+        "netsign" if nums.len() >= 4 => {
+            if let Some(doc) = &mut app.doc {
+                let net = &mut doc.world.road_net;
+                let file = arg.split_whitespace().find(|w| w.parse::<f32>().is_err()).unwrap_or("sign_stop_new").to_string();
+                if let Some(node) = net.nearest_node([nums[0], nums[1]], 2.0) {
+                    let pos = |id: u64| net.node(id).map_or([f32::MAX; 2], |n| n.pos);
+                    let toward = |e: &dz_core::road_net::NetEdge| { let o = pos(if e.a == node { e.b } else { e.a }); (o[0] - nums[2]).hypot(o[1] - nums[3]) };
+                    if let Some(e) = net.edges.iter().filter(|e| e.a == node || e.b == node).min_by(|a, b| toward(a).total_cmp(&toward(b))).map(|e| e.id) {
+                        let mut sign = dz_core::road_net::RoadSign::new(&dz_core::road_net::signs::preset_model(&file));
+                        if let Some(b) = nums.get(4) { sign.back = *b; }
+                        if let Some(o) = nums.get(5) { sign.out = *o; }
+                        let mut signs = net.signs(e, node);
+                        signs.push(sign);
+                        net.set_signs(e, node, signs);
+                    }
+                }
+            }
+        }
+        // `netpaint ax az bx bz <kind or picture> along across angle width length`: a marking on the
+        // road between the nodes at (ax, az) and (bx, bz).
+        "netpaint" if nums.len() >= 9 => {
+            if let Some(doc) = &mut app.doc {
+                let net = &mut doc.world.road_net;
+                let kind = arg.split_whitespace().find(|w| w.parse::<f32>().is_err()).unwrap_or("arrow_straight").to_string();
+                let (a, b) = (net.nearest_node([nums[0], nums[1]], 2.0), net.nearest_node([nums[2], nums[3]], 2.0));
+                if let Some(e) = net.edges.iter_mut().find(|e| Some(e.a) == a && Some(e.b) == b || Some(e.a) == b && Some(e.b) == a) {
+                    e.marks.push(dz_core::road_net::RoadMark { kind, along: nums[4], across: nums[5], angle: nums[6], width: nums[7], length: nums[8] });
+                }
+            }
+        }
+        // `netmark x z ox oz stop|triangles|blocks|none [offset angle shift length thick]`: the line where the road towards
         // (ox, oz) enters the node at (x, z), and where it lies.
         "netmark" if nums.len() >= 4 => {
             if let Some(doc) = &mut app.doc {
@@ -6662,6 +6745,10 @@ pub fn run_script(app: &mut App, ctx: &egui::Context) {
                         let mut place = net.mark_place(e, node);
                         if let Some(o) = nums.get(4) { place.offset = *o; }
                         if let Some(a) = nums.get(5) { place.angle = *a; }
+                        // And the shift along it, its length and thickness.
+                        if let Some(s) = nums.get(6) { place.shift = *s; }
+                        if let Some(l) = nums.get(7) { place.length = *l; }
+                        if let Some(t) = nums.get(8) { place.thick = *t; }
                         net.set_mark_place(e, node, place);
                     }
                 }

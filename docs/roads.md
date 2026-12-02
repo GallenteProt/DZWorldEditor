@@ -48,11 +48,29 @@ road follows any curve and roads meet at any angle.
 * For each junction, choose the line painted where each road enters: none, a stop line (P-12),
   a give-way line of triangles (P-13) or of blocks (P-14). It covers the incoming lane (the right
   half, as traffic keeps right) and lies along the edge of the road it enters, also when the
-  roads meet at an angle. **Distance from the edge** moves it back from that edge, **Angle** turns it.
-* **Build (F7)** writes the models and the textures made for their junctions (corners, paving,
-  fading road ends and paint, each with its normal and specular map and material, so the light
-  falls on them as on the roads) into `P:\<map>\data\generated_roads` and puts the models into the
-  map, like the game's road parts: they lie on the terrain.
+  roads meet at an angle. **Distance from the edge** moves it back from that edge, **Angle** turns it,
+  **Sideways** moves it along itself, **Length** makes it longer or shorter (0 is the whole incoming
+  lane) and **Thickness** makes it thicker or thinner. Triangles and blocks keep their size: a longer
+  give-way line gets more of them.
+* **Signs where the roads come in**: click any node of the roads and add signs to each road that
+  comes to it: give way (A-7), stop (B-20), priority road (D-1) and its end (D-2), crossroads with a
+  minor road (A-6a) and more, all the game's own models, or the model chosen in the Content
+  Browser. A sign stands on the right of the coming driver (or on the left), beside the road and
+  off the junction's paving, facing the driver. **Before the line** moves it back along the road
+  (it follows the road's bends), **Beside the road** further out, **Turn** turns it. Signs move with
+  the roads and go into the map at Build as objects of their models.
+* **Markings on the road**: select a road and add markings anywhere along it: arrows (straight on,
+  left, right, straight on or left, straight on or right), a pedestrian crossing (P-10), a solid
+  (P-2) or dashed (P-1) line, or a picture of one's own (a `.paa` on the work drive, or a PNG, JPG,
+  TGA or BMP file, packed into the map at Build). **Along the road** and **From the middle** place it
+  (to the right is positive, as the road was drawn), **Angle** turns it, **Width** and **Length**
+  size it (a width of 0 is the road's paved width). Markings bend with the road. A crossing that is
+  made wider and a dashed line that is made longer get more stripes and dashes, not stretched ones.
+  Keep pictures of your own on the work drive: a file elsewhere is found only on your computer.
+* **Build (F7)** writes the models and the textures made for their junctions and markings
+  (corners, paving, fading road ends, paint and pictures, each with its normal and specular map and
+  material, so the light falls on them as on the roads) into `P:\<map>\data\generated_roads` and
+  puts the models into the map, like the game's road parts: they lie on the terrain.
 
 Not there yet: bridges, end pieces, Terrain Builder export of these roads, and terrain grading under
 them.

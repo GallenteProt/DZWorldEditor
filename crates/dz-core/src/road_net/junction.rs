@@ -55,7 +55,7 @@ pub struct Image {
 }
 
 /// A road texture read from the work drive.
-struct Tex {
+pub(super) struct Tex {
     w: usize,
     h: usize,
     rgba: Vec<u8>,
@@ -75,7 +75,7 @@ impl Tex {
         sum.map(|v| v / (x1.max(x0 + 1) - x0) as f64)
     }
     /// Mean colour of the columns from u `from` to `to`.
-    fn mean(&self, from: f64, to: f64) -> [f64; 3] {
+    pub(super) fn mean(&self, from: f64, to: f64) -> [f64; 3] {
         let (x0, x1) = (((from * self.w as f64) as usize).min(self.w - 1), ((to * self.w as f64) as usize).clamp(1, self.w));
         let mut sum = [0.0; 3];
         let mut n = 0.0f64;
@@ -105,7 +105,7 @@ impl Tex {
 /// through), its normal map or its specular map. Only the colour fades out; the normal map's
 /// sideways tilt turns round where the paving is mirrored.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Map {
+pub(super) enum Map {
     Colour,
     Normal,
     Specular,
@@ -113,7 +113,7 @@ enum Map {
 
 /// A road style's own maps as the game has them: its colour, the normal and specular maps its
 /// material names (each with that name), and the material's text.
-struct Source {
+pub(super) struct Source {
     colour: Arc<Tex>,
     normal: Option<(String, Arc<Tex>)>,
     specular: Option<(String, Arc<Tex>)>,
@@ -138,17 +138,19 @@ fn replace_any_case(text: &str, old: &str, new: &str) -> String {
 pub struct Textures {
     root: PathBuf,
     cache: Mutex<HashMap<String, Option<Arc<Tex>>>>,
+    /// Pictures of one's own markings, read so far, by their path.
+    images: Mutex<HashMap<String, Option<Arc<Image>>>>,
 }
 
 impl Textures {
     /// Reads the textures from the work drive `root`.
     pub fn new(root: &Path) -> Textures {
-        Textures { root: root.to_path_buf(), cache: Default::default() }
+        Textures { root: root.to_path_buf(), cache: Default::default(), images: Default::default() }
     }
 
     /// The maps of road style `st`: its texture, and the normal and specular maps of its
     /// material (stages 1 and 2) when that is a text file that names them.
-    fn source(&self, st: &RoadStyle) -> Option<Source> {
+    pub(super) fn source(&self, st: &RoadStyle) -> Option<Source> {
         let colour = self.get(&st.texture)?;
         let text = std::fs::read(self.root.join(st.material.trim().trim_start_matches(['\\', '/']))).ok().and_then(|b| String::from_utf8(b).ok()).filter(|t| t.to_ascii_lowercase().contains("stage1"));
         let stages = text.as_ref().map(|t| forest_core::rvmat::material(&st.material, &forest_core::rvmat::parse_text(t.as_bytes())).stages).unwrap_or_default();
@@ -162,6 +164,31 @@ impl Textures {
         };
         let (normal, specular) = (stage(1), stage(2));
         Some(Source { colour, normal, specular, material: text })
+    }
+
+    /// A picture for a marking of one's own: a texture on the work drive (`path` relative to it)
+    /// or any image file, at sides of a power of two up to 1024, as the game takes them.
+    pub(super) fn image(&self, path: &str) -> Option<Arc<Image>> {
+        let key = path.trim().to_ascii_lowercase();
+        if let Some(i) = self.images.lock().unwrap().get(&key) {
+            return i.clone();
+        }
+        let given = Path::new(path.trim());
+        let file = if given.is_absolute() { given.to_path_buf() } else { self.root.join(path.trim().trim_start_matches(['\\', '/'])) };
+        let ext = file.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+        let rgba = if ext == "paa" || ext == "pac" {
+            std::fs::read(&file).ok().and_then(|b| forest_core::paa::decode(&b, 1024).ok()).and_then(|t| image::RgbaImage::from_raw(t.width, t.height, t.rgba))
+        } else {
+            image::open(&file).ok().map(|i| i.into_rgba8())
+        };
+        let image = rgba.filter(|i| i.width() > 0 && i.height() > 0).map(|i| {
+            let side = |v: u32| v.next_power_of_two().min(1024).max(4);
+            let (w, h) = (side(i.width()), side(i.height()));
+            let i = if (w, h) == i.dimensions() { i } else { image::imageops::resize(&i, w, h, image::imageops::FilterType::Lanczos3) };
+            Arc::new(Image { width: w, height: h, rgba: i.into_raw() })
+        });
+        self.images.lock().unwrap().insert(key, image.clone());
+        image
     }
 
     fn get(&self, name: &str) -> Option<Arc<Tex>> {
@@ -339,7 +366,7 @@ pub(super) fn paved(family: &str) -> bool {
 }
 
 /// FNV-1a, as the model names are made.
-fn fnv(bytes: &[u8]) -> u64 {
+pub(super) fn fnv(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x0100_0000_01b3))
 }
 
@@ -347,7 +374,7 @@ fn fnv(bytes: &[u8]) -> u64 {
 /// colour: `<stem>_ca.paa`, the normal and specular maps `<stem>_nohq.paa` and `<stem>_sm.paa`,
 /// and `<stem>.rvmat`, the style's material using them, so the light falls on the layer as on
 /// the road. Returns the texture and the material its faces take.
-fn layer(src: &Source, material: &str, folder: &str, prefix: &str, draw: &dyn Fn(&Tex, Map) -> Image, made: &mut Vec<(String, Arc<Image>)>, materials: &mut Vec<(String, String)>) -> (String, String) {
+pub(super) fn layer(src: &Source, material: &str, folder: &str, prefix: &str, draw: &dyn Fn(&Tex, Map) -> Image, made: &mut Vec<(String, Arc<Image>)>, materials: &mut Vec<(String, String)>) -> (String, String) {
     let colour = draw(&src.colour, Map::Colour);
     let stem = format!("{folder}\\{prefix}_{:016x}", fnv(&colour.rgba));
     let texture = format!("{stem}_ca.paa");
@@ -366,12 +393,12 @@ fn layer(src: &Source, material: &str, folder: &str, prefix: &str, draw: &dyn Fn
 }
 
 /// An image of one colour, `rgba`.
-fn flat(rgba: [u8; 4]) -> Image {
+pub(super) fn flat(rgba: [u8; 4]) -> Image {
     Image { width: 8, height: 8, rgba: rgba.repeat(64) }
 }
 
 /// The plain paint of road markings: white, a little worn.
-fn paint_image() -> Image {
+pub(super) fn paint_image() -> Image {
     let n = 64u32;
     let noise = Perlin::new(7);
     let mut rgba = Vec::with_capacity((n * n * 4) as usize);
@@ -612,18 +639,27 @@ fn edge_image(t: &Tex, map: Map, outer: f64, length: f64, (v0, rate): (f64, f64)
 
 /// The lines where road `a` enters: polygons (anticlockwise) with their texture coordinates.
 /// A line lies along the edge the road enters (`mark_at`, `mark_along`), `offset` metres back
-/// from it, turned by `angle`, across the incoming lane only: the driver comes in heading
-/// `-out` and keeps right, which is the left of `out`. Blocks and triangles stand in a row
-/// centred on the lane, whole ones only, and nothing goes past the cut.
+/// from it, turned by `angle`, across the incoming lane (or `length` metres, moved by `shift`):
+/// the driver comes in heading `-out` and keeps right, which is the left of `out`. It is
+/// `thick` times as thick as usual. Blocks and triangles keep their size and stand in a row
+/// centred on the line, as many whole ones as fit; nothing goes past the road's edge band or
+/// the cut.
 pub fn marking_polygons(a: &JunctionArm) -> Vec<(Vec<P>, Vec<[f32; 2]>)> {
     let thick = match a.marking {
         Marking::None => return Vec::new(),
         Marking::GiveWayTriangles => 0.6,
         _ => 0.5,
-    };
+    } * (a.mark_place.thick as f64).clamp(0.1, 10.0);
     let half = a.width * 0.5;
     let side = left(a.out);
-    let (start, end) = (0.15, half - a.width * EDGE * 0.75);
+    let reach = half - a.width * EDGE * 0.75;
+    let (lane_start, lane_end) = (0.15, reach);
+    let centre = (lane_start + lane_end) * 0.5 + a.mark_place.shift as f64;
+    let half_len = if a.mark_place.length > 0.0 { a.mark_place.length as f64 * 0.5 } else { (lane_end - lane_start) * 0.5 };
+    let (start, end) = ((centre - half_len).max(-reach), (centre + half_len).min(reach));
+    if end - start < 0.1 {
+        return Vec::new();
+    }
     let along0 = a.mark_along;
     let normal0 = if dot(left(along0), a.out) >= 0.0 { left(along0) } else { mul(left(along0), -1.0) };
     let mid = (start + end) * 0.5;
@@ -1268,7 +1304,7 @@ fn assemble(groups: &[Group], outline: &[P], roadway: &[[u32; 3]], cuts: &[(P, P
     let uv: Vec<[f32; 2]> = outline.iter().map(|p| [((p[0] - lo[0]) / 10.0) as f32, ((p[1] - lo[1]) / 10.0) as f32]).collect();
     road.add_triangles(&pts, &uv, roadway, POINT_ON_SURFACE, surface, "");
     road.add_uv_set();
-    Piece { origin: [origin[0] as f32, origin[1] as f32], model: Model { lods: vec![visual, geometry, road] }, textures: Vec::new(), materials: Vec::new() }
+    Piece { origin: [origin[0] as f32, origin[1] as f32], model: Model { lods: vec![visual, geometry, road] }, textures: Vec::new(), materials: Vec::new(), over_roads: false }
 }
 
 #[cfg(test)]
@@ -1443,7 +1479,7 @@ mod tests {
 
     #[test]
     fn lines_lie_on_the_incoming_lane_back_from_the_edge_entered() {
-        let place = super::super::MarkPlace { offset: 0.5, angle: 0.0 };
+        let place = super::super::MarkPlace { offset: 0.5, ..Default::default() };
         let stop = marking_polygons(&arm(Marking::Stop, place));
         assert_eq!(stop.len(), 1);
         let p = &stop[0].0;
@@ -1467,5 +1503,18 @@ mod tests {
         assert!(tri.len() >= 3 && tri.iter().all(|(p, _)| p.len() == 3));
         // Points towards the driver: north of the bases.
         assert!(tri.iter().all(|(p, _)| p[2][1] > p[0][1]));
+        // Longer: more blocks of the same size, not wider ones.
+        let size = |b: &Vec<(Vec<P>, Vec<[f32; 2]>)>| len(sub(b[0].0[1], b[0].0[0]));
+        let long = marking_polygons(&arm(Marking::GiveWayBlocks, super::super::MarkPlace { length: 6.0, ..place }));
+        assert!(long.len() > blocks.len() && (size(&long) - size(&blocks)).abs() < 1e-9, "{} {}", long.len(), blocks.len());
+        // Thicker, and moved along the line to the driver's right (west).
+        let thick = marking_polygons(&arm(Marking::Stop, super::super::MarkPlace { thick: 2.0, ..place }));
+        assert!((area(&thick[0].0).abs() - 2.0 * area(p).abs()).abs() < 1e-6);
+        let moved = marking_polygons(&arm(Marking::Stop, super::super::MarkPlace { shift: 0.5, length: 1.0, ..place }));
+        let mid_x = |q: &[P]| q.iter().map(|v| v[0]).sum::<f64>() / q.len() as f64;
+        assert!((mid_x(&moved[0].0) - (mid_x(p) - 0.5)).abs() < 0.05, "{} {}", mid_x(&moved[0].0), mid_x(p));
+        // Never onto the road's edge band, however long.
+        let all = marking_polygons(&arm(Marking::Stop, super::super::MarkPlace { length: 40.0, ..place }));
+        assert!(all[0].0.iter().all(|q| q[0].abs() <= 4.5 - 9.0 * EDGE * 0.75 + 1e-9));
     }
 }

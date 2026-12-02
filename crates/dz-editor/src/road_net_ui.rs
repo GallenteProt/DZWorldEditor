@@ -68,7 +68,17 @@ pub struct NetTool {
     keys: HashMap<u64, u32>,
     /// Goes up whenever the pieces change, so the views list them again.
     pub rev: u64,
+    /// The signs beside the roads where they stand, by the index of their model in
+    /// `sign_models`, and what is known of those models.
+    pub signs: Vec<(u32, road_net::signs::PlacedSign)>,
+    /// Renderer ids of the pieces lying over the roads (their markings), drawn after them.
+    pub over_roads: std::collections::HashSet<u32>,
+    pub sign_models: Vec<String>,
+    pub sign_infos: Vec<dz_core::model_info::ModelInfo>,
 }
+
+/// Model ids of the signs beside generated roads in the renderer.
+pub const SIGN_BASE: u32 = 0x7A00_0000;
 
 /// The generated roads tool is in use.
 pub fn active(app: &App) -> bool {
@@ -111,6 +121,7 @@ pub fn refresh(app: &mut App) {
     tool.layout = road_net::layout(net, &tool.styles);
     tool.ground = ground_triangles(&tool.layout);
     tool.pieces.clear();
+    tool.over_roads.clear();
     for p in road_net::pieces(net, &tool.styles, Some(&textures), &doc.world.meta.map_id) {
         let bytes = p.model.write();
         let Ok(mesh) = dayz_road_tool::mesh3d::parse(&bytes) else { continue };
@@ -123,7 +134,22 @@ pub fn refresh(app: &mut App) {
         let next = GEN_BASE + tool.keys.len() as u32;
         let key = *tool.keys.entry(hash).or_insert(next);
         let radius = mesh.surfaces.iter().flat_map(|s| &s.positions).map(|q| q[0].hypot(q[2])).fold(0.0, f32::max);
+        if p.over_roads {
+            tool.over_roads.insert(key);
+        }
         tool.pieces.push(NetPiece { key, origin: p.origin, radius, mesh: Arc::new(mesh), textures: p.textures, materials: p.materials });
+    }
+    tool.signs.clear();
+    for s in road_net::signs::placed(net, &tool.layout) {
+        let k = match tool.sign_models.iter().position(|m| m.eq_ignore_ascii_case(&s.model)) {
+            Some(k) => k,
+            None => {
+                tool.sign_models.push(s.model.clone());
+                tool.sign_infos.push(app.db.get(&s.model));
+                tool.sign_models.len() - 1
+            }
+        };
+        tool.signs.push((k as u32, s));
     }
     tool.made_for = Some(net.clone());
     tool.rev += 1;
@@ -498,6 +524,9 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
                     }
                     doc.history.push(t("Road type"), Change::RoadNet(before));
                 }
+                let length = app.net.layout.edges.iter().find(|s| s.edge == edge).map_or(50.0, |s| s.length() as f32);
+                let half = app.net.styles.get(&e.family).map_or(4.5, |s| s.width * 0.5);
+                mark_rows(ui, &mut doc.world.road_net, &mut doc.history, &mut app.net.mark_before, edge, length, half, app.db.root());
                 if ui.button(t("Delete road")).clicked() {
                     let before = doc.world.road_net.clone();
                     doc.world.road_net.remove_edge(edge);
@@ -573,7 +602,13 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
                     // Where the line lies: back from the edge of the road it enters, and turned.
                     let mut place = doc.world.road_net.mark_place(edge, id);
                     let mut settled = true;
-                    for (label, value, range) in [(t("Distance from the edge"), &mut place.offset, 0.0..=12.0), (t("Angle"), &mut place.angle, -60.0..=60.0)] {
+                    for (label, value, range) in [
+                        (t("Distance from the edge"), &mut place.offset, 0.0..=12.0),
+                        (t("Angle"), &mut place.angle, -60.0..=60.0),
+                        (t("Sideways"), &mut place.shift, -10.0..=10.0),
+                        (t("Length (0: the lane)"), &mut place.length, 0.0..=30.0),
+                        (t("Thickness"), &mut place.thick, 0.2..=4.0),
+                    ] {
                         row(ui, &format!("    {label}"), |ui| {
                             let r = ui.add(crate::theme::ValueField::new(value, range));
                             settled &= !r.dragged() && !r.has_focus();
@@ -592,6 +627,11 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
                     }
                 }
             }
+            let picked = app.browser.selected.iter().find_map(|p| match p {
+                crate::asset_browser::Pick::Model(m) => Some(m.clone()),
+                _ => None,
+            });
+            sign_rows(ui, &mut doc.world.road_net, &mut doc.history, &mut app.net.mark_before, id, picked);
             if ui.button(t("Delete node")).clicked() {
                 doc.world.road_net.remove_node(id);
                 doc.history.push(t("Delete road node"), Change::RoadNet(before));
@@ -603,6 +643,155 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
     ui.add_space(4.0);
     ui.label(egui::RichText::new(tf("{0} roads, {1} junctions, {2} models", &[&lay.edges.len().to_string(), &lay.junctions.len().to_string(), &app.net.pieces.len().to_string()])).small().color(theme::TEXT_DIM));
     ui.add_space(2.0);
+}
+
+/// A change made in the panel over several frames (a value dragged or typed) goes into the
+/// history once, when it settles.
+fn settle(net: &RoadNet, history: &mut dz_core::edit::History, before: &mut Option<RoadNet>, settled: bool, what: &str) {
+    if settled {
+        if let Some(b) = before.take().filter(|b| b != net) {
+            history.push(t(what), Change::RoadNet(b));
+        }
+    }
+}
+
+/// The signs where each road comes to node `node`: what they are, where they stand, and a sign
+/// to add (one of the game's, or the model `picked` in the Content Browser).
+fn sign_rows(ui: &mut egui::Ui, net: &mut RoadNet, history: &mut dz_core::edit::History, before: &mut Option<RoadNet>, node: u64, picked: Option<String>) {
+    use road_net::signs::{preset_model, preset_name, PRESETS};
+    ui.add_space(4.0);
+    ui.label(egui::RichText::new(t("Signs where the roads come in")).small().color(theme::TEXT_DIM));
+    let here = net.node(node).map_or([0.0; 2], |n| n.pos);
+    let roads: Vec<(u64, String)> = net
+        .edges
+        .iter()
+        .filter(|e| e.a == node || e.b == node)
+        .filter_map(|e| {
+            let other = net.node(if e.a == node { e.b } else { e.a })?;
+            Some((e.id, format!("{} · {}", compass(other.pos[0] - here[0], other.pos[1] - here[1]), e.family)))
+        })
+        .collect();
+    let mut settled = true;
+    for (edge, name) in roads {
+        let mut signs = net.signs(edge, node);
+        let mut remove = None;
+        ui.label(egui::RichText::new(name).small());
+        for (k, sign) in signs.iter_mut().enumerate() {
+            let title = preset_name(&sign.model).map(t).unwrap_or_else(|| sign.model.rsplit(['\\', '/']).next().unwrap_or(&sign.model).to_string());
+            ui.horizontal(|ui| {
+                ui.label(format!("    {title}"));
+                if ui.small_button(crate::icons::TRASH).on_hover_text(t("Delete")).clicked() {
+                    remove = Some(k);
+                }
+            });
+            for (label, value, range) in [(t("Before the line"), &mut sign.back, 0.0..=300.0), (t("Beside the road"), &mut sign.out, -2.0..=15.0), (t("Turn"), &mut sign.turn, -180.0..=180.0)] {
+                row(ui, &format!("        {label}"), |ui| {
+                    let r = ui.add(crate::theme::ValueField::new(value, range));
+                    settled &= !r.dragged() && !r.has_focus();
+                });
+            }
+            row(ui, &format!("        {}", t("On the left")), |ui| {
+                ui.checkbox(&mut sign.left, "");
+            });
+        }
+        let mut add: Option<String> = None;
+        row(ui, &format!("    {}", t("Add a sign")), |ui| {
+            let w = ui.available_width();
+            egui::ComboBox::from_id_salt(("net_sign_add", edge, node)).selected_text(t("Choose...")).width(w).show_ui(ui, |ui| {
+                for (name, file) in PRESETS {
+                    if ui.selectable_label(false, t(name)).clicked() {
+                        add = Some(preset_model(file));
+                    }
+                }
+                let other = ui.add_enabled(picked.is_some(), egui::Button::new(t("The model chosen in the Content Browser")).frame(false));
+                if other.clicked() {
+                    add = picked.clone();
+                }
+            });
+        });
+        if let Some(k) = remove {
+            signs.remove(k);
+        }
+        if let Some(m) = add {
+            signs.push(road_net::RoadSign::new(&m));
+        }
+        if signs != net.signs(edge, node) {
+            if before.is_none() {
+                *before = Some(net.clone());
+            }
+            net.set_signs(edge, node, signs);
+        }
+    }
+    settle(net, history, before, settled, "Road signs");
+}
+
+/// The markings painted along road `edge` (`length` m long, `half` its half width): where each
+/// lies and how big it is, and a marking to add, one of the editor's or a picture of one's own.
+fn mark_rows(ui: &mut egui::Ui, net: &mut RoadNet, history: &mut dz_core::edit::History, before: &mut Option<RoadNet>, edge: u64, length: f32, half: f32, root: &std::path::Path) {
+    use road_net::marks::{kind, KINDS};
+    let Some(mut marks) = net.edge(edge).map(|e| e.marks.clone()) else { return };
+    ui.add_space(4.0);
+    ui.label(egui::RichText::new(t("Markings on the road")).small().color(theme::TEXT_DIM));
+    let mut remove = None;
+    let mut settled = true;
+    for (k, m) in marks.iter_mut().enumerate() {
+        let title = kind(&m.kind).map(|k| t(k.name)).unwrap_or_else(|| m.kind.rsplit(['\\', '/']).next().unwrap_or(&m.kind).to_string());
+        ui.horizontal(|ui| {
+            ui.label(title);
+            if ui.small_button(crate::icons::TRASH).on_hover_text(t("Delete")).clicked() {
+                remove = Some(k);
+            }
+        });
+        for (label, value, range) in [
+            (t("Along the road"), &mut m.along, 0.0..=length.max(1.0)),
+            (t("From the middle"), &mut m.across, -2.0 * half..=2.0 * half),
+            (t("Angle"), &mut m.angle, -180.0..=180.0),
+            (t("Width (0: the road)"), &mut m.width, 0.0..=40.0),
+            (t("Length"), &mut m.length, 0.1..=200.0),
+        ] {
+            row(ui, &format!("    {label}"), |ui| {
+                let r = ui.add(crate::theme::ValueField::new(value, range));
+                settled &= !r.dragged() && !r.has_focus();
+            });
+        }
+    }
+    let mut add: Option<road_net::RoadMark> = None;
+    // New markings come in the middle of the road.
+    let new = |kind: &str, width: f32, size: f32, across: f32| road_net::RoadMark { kind: kind.to_string(), along: length * 0.5, across, angle: 0.0, width, length: size };
+    row(ui, &t("Add a marking"), |ui| {
+        let w = ui.available_width();
+        egui::ComboBox::from_id_salt(("net_mark_add", edge)).selected_text(t("Choose...")).width(w).show_ui(ui, |ui| {
+            for k in KINDS {
+                if ui.selectable_label(false, t(k.name)).clicked() {
+                    // Arrows on the right-hand lane, the rest on the middle.
+                    let across = if k.id.starts_with("arrow") { half * 0.5 } else { 0.0 };
+                    add = Some(new(k.id, k.width, k.length, across));
+                }
+            }
+            if ui.selectable_label(false, t("Picture of one's own...")).clicked() {
+                if let Some(file) = rfd::FileDialog::new().add_filter(t("Pictures"), &["paa", "png", "jpg", "jpeg", "tga", "bmp"]).pick_file() {
+                    // On the work drive it is named from there, as the game names it.
+                    let path = file.strip_prefix(root).map(|r| r.to_string_lossy().replace('/', "\\")).unwrap_or_else(|_| file.to_string_lossy().to_string());
+                    add = Some(new(&path, 2.0, 2.0, 0.0));
+                }
+            }
+        });
+    });
+    if let Some(k) = remove {
+        marks.remove(k);
+    }
+    if let Some(m) = add {
+        marks.push(m);
+    }
+    if net.edge(edge).is_some_and(|e| e.marks != marks) {
+        if before.is_none() {
+            *before = Some(net.clone());
+        }
+        if let Some(e) = net.edges.iter_mut().find(|e| e.id == edge) {
+            e.marks = marks;
+        }
+    }
+    settle(net, history, before, settled, "Road markings");
 }
 
 fn marking_name(m: dz_core::road_net::Marking) -> String {

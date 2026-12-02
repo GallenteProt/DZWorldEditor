@@ -523,38 +523,58 @@ pub fn wrp_objects(w: &World, db: &ModelDb) -> (Vec<WrpObject>, Vec<String>) {
         if !i.known {
             missing.insert(w.objects.models[o.model as usize].path.clone());
         }
-        let m = rotation(o.yaw, o.pitch, o.roll, o.scale);
         let y = ObjectStore::origin_y(o, &w.height) - w.meta.sea_level;
-        let c = i.center;
-        let mut matrix = [0.0f32; 12];
-        for k in 0..3 {
-            matrix[k] = m[0][k];
-            matrix[3 + k] = m[1][k];
-            matrix[6 + k] = m[2][k];
-            matrix[9 + k] = m[0][k] * c[0] + m[1][k] * c[1] + m[2][k] * c[2];
-        }
-        matrix[9] += o.x;
-        matrix[10] += y;
-        matrix[11] += o.z;
-        out.push(WrpObject { matrix, id: out.len() as u32, model: w.objects.models[o.model as usize].path.clone(), underground: o.flags & FLAG_UNDERGROUND != 0 });
+        out.push(WrpObject { matrix: object_matrix(o, i.center, y), id: out.len() as u32, model: w.objects.models[o.model as usize].path.clone(), underground: o.flags & FLAG_UNDERGROUND != 0 });
     }
     (out, missing.into_iter().collect())
 }
 
+/// The WRP matrix of object `o` whose model's mesh origin lies `c` from its ground origin,
+/// with that origin at height `y` above the sea.
+fn object_matrix(o: &crate::objects::Obj, c: [f32; 3], y: f32) -> [f32; 12] {
+    let m = rotation(o.yaw, o.pitch, o.roll, o.scale);
+    let mut matrix = [0.0f32; 12];
+    for k in 0..3 {
+        matrix[k] = m[0][k];
+        matrix[3 + k] = m[1][k];
+        matrix[6 + k] = m[2][k];
+        matrix[9 + k] = m[0][k] * c[0] + m[1][k] * c[1] + m[2][k] * c[2];
+    }
+    matrix[9] += o.x;
+    matrix[10] += y;
+    matrix[11] += o.z;
+    matrix
+}
+
 /// Writes the models of the generated roads into the map's folder, so they go into the PBO,
 /// and returns them as WRP objects numbered from `first`. They stand unturned on the ground:
-/// the game lays their points on the terrain.
-pub fn generated_road_objects(w: &World, root: &Path, first: u32) -> Result<Vec<WrpObject>> {
+/// the game lays their points on the terrain. The signs beside them follow, standing on the
+/// ground as placed objects do, with the models of them `db` does not know.
+pub fn generated_road_objects(w: &World, db: &ModelDb, root: &Path, first: u32) -> Result<(Vec<WrpObject>, Vec<String>)> {
     let styles = crate::road_net::styles(Some(root), &w.road_net);
     let placed = crate::road_net::write_models(&w.road_net, &styles, root, &w.meta.map_id)?;
-    Ok(placed
+    let mut out: Vec<WrpObject> = placed
         .into_iter()
-        .enumerate()
-        .map(|(k, (model, [x, z]))| {
+        .map(|(model, [x, z])| {
             let y = w.height.sample(x, z) - w.meta.sea_level;
-            WrpObject { matrix: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, x, y, z], id: first + k as u32, model, underground: false }
+            WrpObject { matrix: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, x, y, z], id: 0, model, underground: false }
         })
-        .collect())
+        .collect();
+    let mut missing = BTreeSet::new();
+    let lay = crate::road_net::layout(&w.road_net, &styles);
+    for s in crate::road_net::signs::placed(&w.road_net, &lay) {
+        let info = db.get(&s.model);
+        if !info.known {
+            missing.insert(s.model.clone());
+        }
+        let o = crate::objects::Obj { x: s.x, z: s.z, elevation: 0.0, yaw: s.yaw, pitch: 0.0, roll: 0.0, scale: 1.0, model: 0, flags: 0 };
+        let y = ObjectStore::origin_y(&o, &w.height) - w.meta.sea_level;
+        out.push(WrpObject { matrix: object_matrix(&o, info.center, y), id: 0, model: s.model, underground: false });
+    }
+    for (k, o) in out.iter_mut().enumerate() {
+        o.id = first + k as u32;
+    }
+    Ok((out, missing.into_iter().collect()))
 }
 
 /// A text value for a config, with its quotes doubled as the config format wants.
@@ -953,8 +973,10 @@ fn run_within(w: &World, db: &ModelDb, opts: &ExportOptions, job: &Job, max_mate
             material_index[(*j * land + *i) as usize] = *m;
         }
         let elevations: Vec<f32> = w.height.data.par_iter().map(|h| h - w.meta.sea_level).collect();
-        let (mut objects, missing) = wrp_objects(w, db);
-        objects.extend(generated_road_objects(w, &opts.root, objects.len() as u32)?);
+        let (mut objects, mut missing) = wrp_objects(w, db);
+        let (generated, signs_missing) = generated_road_objects(w, db, &opts.root, objects.len() as u32)?;
+        objects.extend(generated);
+        missing.extend(signs_missing.into_iter().filter(|m| !missing.contains(m)).collect::<Vec<_>>());
         report.objects = objects.len();
         report.missing_models = missing;
         let wrp = Wrp {
@@ -1170,7 +1192,10 @@ mod tests {
         let mut w = world();
         let a = w.road_net.add_node([300.0, 300.0]);
         let b = w.road_net.add_node([400.0, 330.0]);
-        w.road_net.connect(a, b, "asf2");
+        let e = w.road_net.connect(a, b, "asf2").unwrap();
+        // A sign where the road comes to its end at `b`.
+        let sign = crate::road_net::signs::preset_model("sign_stop_new");
+        w.road_net.set_signs(e, b, vec![crate::road_net::RoadSign::new(&sign)]);
         let db = ModelDb::new(d.path());
         let opts = ExportOptions { root: d.path().to_path_buf(), layers: false, world: true, config: false, source: false };
         run(&w, &db, &opts, &Job::default()).unwrap();
@@ -1183,6 +1208,9 @@ mod tests {
         // Unturned, on the ground halfway between the nodes.
         assert_eq!(&o.matrix[..9], &[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
         assert!((o.matrix[9] - 350.0).abs() < 1.0 && (o.matrix[11] - 315.0).abs() < 1.0, "{:?}", o.matrix);
+        // The sign stands beside the road near `b`, facing back along it, as an object.
+        let s = wrp.objects.iter().find(|o| o.model == sign).expect("the sign");
+        assert!((s.matrix[9] - 400.0).abs() < 8.0 && (s.matrix[11] - 330.0).abs() < 8.0, "{:?}", s.matrix);
         // Ids go on after the map's own objects.
         let ids: BTreeSet<u32> = wrp.objects.iter().map(|o| o.id).collect();
         assert_eq!(ids.len(), wrp.objects.len());
