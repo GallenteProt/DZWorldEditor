@@ -47,8 +47,9 @@ road follows any curve and roads meet at any angle.
   on both sides.
 * For each junction, choose the line painted where each road enters: none, a stop line (P-12),
   a give-way line of triangles (P-13) or of blocks (P-14). It covers the incoming lane (the right
-  half, as traffic keeps right) and lies along the edge of the road it enters, also when the
-  roads meet at an angle. **Distance from the edge** moves it back from that edge, **Angle** turns it,
+  half, as traffic keeps right) from the middle line to the edge of the paving where it lies, also
+  where the rounded corner makes the road wider, and lies along the edge of the road it enters,
+  also when the roads meet at an angle. **Distance from the edge** moves it back from that edge, **Angle** turns it,
   **Sideways** moves it along itself, **Length** makes it longer or shorter (0 is the whole incoming
   lane) and **Thickness** makes it thicker or thinner. Triangles and blocks keep their size: a longer
   give-way line gets more of them.

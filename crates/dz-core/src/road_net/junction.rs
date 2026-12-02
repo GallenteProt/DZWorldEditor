@@ -747,11 +747,14 @@ fn edge_image(t: &Tex, map: Map, outer: f64, length: f64, (v0, rate): (f64, f64)
 /// The lines where road `a` enters: polygons (anticlockwise) with their texture coordinates.
 /// A line lies along the edge the road enters (`mark_at`, `mark_along`), `offset` metres back
 /// from it, turned by `angle`, across the incoming lane (or `length` metres, moved by `shift`):
-/// the driver comes in heading `-out` and keeps right, which is the left of `out`. It is
-/// `thick` times as thick as usual. Blocks and triangles keep their size and stand in a row
-/// centred on the line, as many whole ones as fit; nothing goes past the road's edge band or
-/// the cut.
-pub fn marking_polygons(a: &JunctionArm) -> Vec<(Vec<P>, Vec<[f32; 2]>)> {
+/// the driver comes in heading `-out` and keeps right, which is the left of `out`. The lane
+/// runs from the road's middle line to the edge of the paving where the line lies: across the
+/// road, and in the junction (`outline`, anticlockwise, the stretches after the points `cuts`
+/// being cuts across roads) on over the rounded corners beside the road (each its point and
+/// arc), as far as the edge band of the junction. It is `thick` times as thick as usual.
+/// Blocks and triangles keep their size and stand in a row centred on the line, as many whole
+/// ones as fit; nothing goes onto the edge band of the road or the junction.
+pub fn marking_polygons(a: &JunctionArm, outline: &[P], cuts: &[usize], corners: &[(P, Vec<P>)]) -> Vec<(Vec<P>, Vec<[f32; 2]>)> {
     let thick = match a.marking {
         Marking::None => return Vec::new(),
         Marking::GiveWayTriangles => 0.6,
@@ -759,46 +762,99 @@ pub fn marking_polygons(a: &JunctionArm) -> Vec<(Vec<P>, Vec<[f32; 2]>)> {
     } * (a.mark_place.thick as f64).clamp(0.1, 10.0);
     let half = a.width * 0.5;
     let side = left(a.out);
-    let reach = half - a.width * EDGE * 0.75;
-    let (lane_start, lane_end) = (0.15, reach);
-    let centre = (lane_start + lane_end) * 0.5 + a.mark_place.shift as f64;
-    let half_len = if a.mark_place.length > 0.0 { a.mark_place.length as f64 * 0.5 } else { (lane_end - lane_start) * 0.5 };
-    let (start, end) = ((centre - half_len).max(-reach), (centre + half_len).min(reach));
-    if end - start < 0.1 {
-        return Vec::new();
-    }
+    // Kept off the edge band: the road's shoulder and edge line, or the corner's.
+    let margin = a.width * EDGE * 0.75;
+    let reach = half - margin;
+    let lane_start = 0.15;
     let along0 = a.mark_along;
     let normal0 = if dot(left(along0), a.out) >= 0.0 { left(along0) } else { mul(left(along0), -1.0) };
-    let mid = (start + end) * 0.5;
+    let mid = (lane_start + reach) * 0.5;
     let on_mid = add(a.center, mul(side, mid));
     let facing = dot(a.out, normal0).max(0.3);
     let t = (a.mark_place.offset as f64 - dot(sub(on_mid, a.mark_at), normal0)) / facing;
     let (sin, cos) = (a.mark_place.angle as f64).to_radians().sin_cos();
     let along = [along0[0] * cos - along0[1] * sin, along0[0] * sin + along0[1] * cos];
     let normal = if dot(left(along), a.out) >= 0.0 { left(along) } else { mul(left(along), -1.0) };
-    let slant = (end - start) * 0.5 * dot(along, a.out).abs() / dot(normal, a.out).abs().max(0.3);
+    let slant = (reach - lane_start) * 0.5 * dot(along, a.out).abs() / dot(normal, a.out).abs().max(0.3);
     let t = t.min(-0.2 - thick - slant);
     let pivot = add(on_mid, mul(a.out, t));
-    // The point `back` metres from the line towards the driver where the lane is `across`
-    // from the road's middle line.
+    // How far a point is across the road from its middle line, to the coming driver's right.
     let across_of = |p: P| dot(sub(p, a.center), side);
     let slide = dot(along, side);
     if slide.abs() < 0.2 {
         return Vec::new();
     }
-    let at = |across: f64, back: f64| {
-        let base = add(pivot, mul(normal, back));
-        add(base, mul(along, (across - across_of(base)) / slide))
-    };
-    let x_of = |across: f64| (across - across_of(pivot)) / slide;
     let on = |x: f64, back: f64| add(add(pivot, mul(along, x)), mul(normal, back));
+    // Along the line `back` metres from it towards the driver: where it is `across` the road.
+    let x_at = |across: f64, back: f64| (across - across_of(on(0.0, back))) / slide;
+    let inside = |poly: &[P], p: P| {
+        let n = poly.len();
+        let mut inside = false;
+        for k in 0..n {
+            let (u, v) = (poly[k], poly[(k + 1) % n]);
+            if (u[1] > p[1]) != (v[1] > p[1]) && p[0] < u[0] + (v[0] - u[0]) * (p[1] - u[1]) / (v[1] - u[1]) {
+                inside = !inside;
+            }
+        }
+        inside
+    };
+    // In the junction: on the road (its shoulders are paved over there) or on a corner beside
+    // it, away from the corners' edges.
+    let in_junction = |p: P| {
+        inside(outline, p)
+            && (across_of(p).abs() <= half || corners.iter().any(|(point, arc)| inside(&std::iter::once(*point).chain(arc.iter().copied()).collect::<Vec<_>>(), p)))
+            && (0..outline.len()).filter(|k| !cuts.contains(k)).map(|k| [outline[k], outline[(k + 1) % outline.len()]]).chain(corners.iter().flat_map(|(_, arc)| arc.windows(2).map(|w| [w[0], w[1]]))).all(|w| {
+                let uv = sub(w[1], w[0]);
+                let f = (dot(sub(p, w[0]), uv) / dot(uv, uv).max(1e-12)).clamp(0.0, 1.0);
+                len(sub(p, add(w[0], mul(uv, f)))) >= margin
+            })
+    };
+    // How far the paving goes along the line from the middle line, `dir` 1 or -1: across the
+    // road as far as its edge band, and on through the junction as far as it is paved.
+    let paved_to = |back: f64, dir: f64| -> f64 {
+        let road = x_at(reach * dir * slide.signum(), back);
+        let mut x = x_at(0.0, back);
+        if !in_junction(on(x, back)) {
+            return road;
+        }
+        let step = 0.05;
+        while (x - x_at(0.0, back)).abs() < 60.0 && in_junction(on(x + dir * step, back)) {
+            x += dir * step;
+        }
+        let mut gap = step;
+        for _ in 0..6 {
+            gap *= 0.5;
+            if in_junction(on(x + dir * gap, back)) {
+                x += dir * gap;
+            }
+        }
+        if dir > 0.0 { x.max(road) } else { x.min(road) }
+    };
+    // Each long side of the line, from end to end.
+    let row = |back: f64| -> Option<(f64, f64)> {
+        let (lo, hi) = (paved_to(back, -1.0), paved_to(back, 1.0));
+        let start = x_at(lane_start, back);
+        let end = if slide > 0.0 { hi } else { lo };
+        let (a0, b0) = (start.min(end), start.max(end));
+        let shift = a.mark_place.shift as f64 * slide.signum();
+        let (a1, b1) = if a.mark_place.length > 0.0 {
+            let c = (a0 + b0) * 0.5 + shift;
+            let h = a.mark_place.length as f64 * 0.5;
+            (c - h, c + h)
+        } else {
+            (a0 + shift, b0 + shift)
+        };
+        let (a1, b1) = (a1.max(lo), b1.min(hi));
+        (b1 - a1 >= 0.1).then_some((a1, b1))
+    };
+    let (Some(near), Some(far)) = (row(0.0), row(thick)) else { return Vec::new() };
     let quad = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
     match a.marking {
         Marking::None => Vec::new(),
-        Marking::Stop => vec![(vec![at(start, 0.0), at(end, 0.0), at(end, thick), at(start, thick)], quad.to_vec())],
+        Marking::Stop => vec![(vec![on(near.0, 0.0), on(near.1, 0.0), on(far.1, thick), on(far.0, thick)], quad.to_vec())],
         Marking::GiveWayBlocks | Marking::GiveWayTriangles => {
             let (size, period) = if a.marking == Marking::GiveWayBlocks { (0.5, 1.0) } else { (0.5, 0.75) };
-            let (x0, x1) = (x_of(start).min(x_of(end)), x_of(start).max(x_of(end)));
+            let (x0, x1) = (near.0.max(far.0), near.1.min(far.1));
             let count = ((x1 - x0 - size) / period).floor() + 1.0;
             if count < 1.0 {
                 return Vec::new();
@@ -1323,7 +1379,15 @@ pub fn model(j: &JunctionShape, lay: &Layout, styles: &HashMap<String, RoadStyle
     groups.extend(late);
 
     // 6. The lines where the roads enter.
-    let marks: Vec<_> = j.arms.iter().flat_map(marking_polygons).collect();
+    let marks: Vec<_> = j
+        .arms
+        .iter()
+        .enumerate()
+        .flat_map(|(k, a)| {
+            let beside: Vec<(P, Vec<P>)> = j.corners.iter().filter(|c| c.arms.0 == k || c.arms.1 == k).map(|c| (c.point, c.arc.clone())).collect();
+            marking_polygons(a, &outline, &j.cuts, &beside)
+        })
+        .collect();
     if !marks.is_empty() {
         // Paint lies flat, and shines as the road does on average.
         let (name, material) = match textures.and_then(|t| t.source(style(main))) {
@@ -1581,6 +1645,10 @@ mod tests {
         JunctionArm { edge: 1, family: "asf2".into(), marking, center: [0.0, 0.0], out: [0.0, 1.0], u_axis: [1.0, 0.0], width: 9.0, v_cut: 0.0, v_per_out: -0.12, mark_at: [0.0, -4.0], mark_along: [1.0, 0.0], mark_place: place, join: 4.0, index: 0, starts: true }
     }
 
+    fn marking_polygons_alone(a: &JunctionArm) -> Vec<(Vec<P>, Vec<[f32; 2]>)> {
+        marking_polygons(a, &[], &[], &[])
+    }
+
     fn area(p: &[P]) -> f64 {
         (0..p.len()).map(|k| cross(p[k], p[(k + 1) % p.len()])).sum::<f64>() * 0.5
     }
@@ -1588,7 +1656,7 @@ mod tests {
     #[test]
     fn lines_lie_on_the_incoming_lane_back_from_the_edge_entered() {
         let place = super::super::MarkPlace { offset: 0.5, ..Default::default() };
-        let stop = marking_polygons(&arm(Marking::Stop, place));
+        let stop = marking_polygons_alone(&arm(Marking::Stop, place));
         assert_eq!(stop.len(), 1);
         let p = &stop[0].0;
         // West of the middle (the driver comes south and keeps right), 0.5 to 1 m north of the
@@ -1596,34 +1664,69 @@ mod tests {
         assert!(p.iter().all(|q| q[0] <= -0.1 && q[0] >= -4.5 && q[1] >= -3.51 && q[1] <= -2.99), "{p:?}");
         assert!((area(p).abs() - 0.5 * (4.5 - 9.0 * EDGE * 0.75 - 0.15)).abs() < 1e-6);
         // Further back as asked, and never past the cut.
-        let far = marking_polygons(&arm(Marking::Stop, super::super::MarkPlace { offset: 2.0, ..place }));
+        let far = marking_polygons_alone(&arm(Marking::Stop, super::super::MarkPlace { offset: 2.0, ..place }));
         assert!(far[0].0.iter().all(|q| (q[1] - -2.0).abs() < 0.51));
-        let past = marking_polygons(&arm(Marking::Stop, super::super::MarkPlace { offset: 9.0, ..place }));
+        let past = marking_polygons_alone(&arm(Marking::Stop, super::super::MarkPlace { offset: 9.0, ..place }));
         assert!(past[0].0.iter().all(|q| q[1] < -0.19));
         // Turned: one end further back than the other.
-        let turned = marking_polygons(&arm(Marking::Stop, super::super::MarkPlace { angle: 10.0, ..place }));
+        let turned = marking_polygons_alone(&arm(Marking::Stop, super::super::MarkPlace { angle: 10.0, ..place }));
         let q = &turned[0].0;
         assert!((q[0][1] - q[1][1]).abs() > 0.3, "{q:?}");
         // Whole blocks and triangles only, in a row on the lane.
-        let blocks = marking_polygons(&arm(Marking::GiveWayBlocks, place));
+        let blocks = marking_polygons_alone(&arm(Marking::GiveWayBlocks, place));
         assert_eq!(blocks.len(), 3);
-        let tri = marking_polygons(&arm(Marking::GiveWayTriangles, place));
+        let tri = marking_polygons_alone(&arm(Marking::GiveWayTriangles, place));
         assert!(tri.len() >= 3 && tri.iter().all(|(p, _)| p.len() == 3));
         // Points towards the driver: north of the bases.
         assert!(tri.iter().all(|(p, _)| p[2][1] > p[0][1]));
         // Longer: more blocks of the same size, not wider ones.
         let size = |b: &Vec<(Vec<P>, Vec<[f32; 2]>)>| len(sub(b[0].0[1], b[0].0[0]));
-        let long = marking_polygons(&arm(Marking::GiveWayBlocks, super::super::MarkPlace { length: 6.0, ..place }));
+        let long = marking_polygons_alone(&arm(Marking::GiveWayBlocks, super::super::MarkPlace { length: 6.0, ..place }));
         assert!(long.len() > blocks.len() && (size(&long) - size(&blocks)).abs() < 1e-9, "{} {}", long.len(), blocks.len());
         // Thicker, and moved along the line to the driver's right (west).
-        let thick = marking_polygons(&arm(Marking::Stop, super::super::MarkPlace { thick: 2.0, ..place }));
+        let thick = marking_polygons_alone(&arm(Marking::Stop, super::super::MarkPlace { thick: 2.0, ..place }));
         assert!((area(&thick[0].0).abs() - 2.0 * area(p).abs()).abs() < 1e-6);
-        let moved = marking_polygons(&arm(Marking::Stop, super::super::MarkPlace { shift: 0.5, length: 1.0, ..place }));
+        let moved = marking_polygons_alone(&arm(Marking::Stop, super::super::MarkPlace { shift: 0.5, length: 1.0, ..place }));
         let mid_x = |q: &[P]| q.iter().map(|v| v[0]).sum::<f64>() / q.len() as f64;
         assert!((mid_x(&moved[0].0) - (mid_x(p) - 0.5)).abs() < 0.05, "{} {}", mid_x(&moved[0].0), mid_x(p));
         // Never onto the road's edge band, however long.
-        let all = marking_polygons(&arm(Marking::Stop, super::super::MarkPlace { length: 40.0, ..place }));
+        let all = marking_polygons_alone(&arm(Marking::Stop, super::super::MarkPlace { length: 40.0, ..place }));
         assert!(all[0].0.iter().all(|q| q[0].abs() <= 4.5 - 9.0 * EDGE * 0.75 + 1e-9));
+    }
+
+    /// In a junction the lane widens where a corner takes it out: the line goes on over the
+    /// corner to its edge band, and a line moved along stays as long as asked.
+    #[test]
+    fn lines_reach_the_paving_edge_in_junctions() {
+        // The junction south of the cut; the corner on the driver's right (west) runs from the
+        // road's edge at the cut round to the edge entered, 4 m south.
+        let outline: Vec<P> = vec![[-20.0, -10.0], [20.0, -10.0], [20.0, 0.0], [-20.0, 0.0]];
+        let arc: Vec<P> = (0..=16).map(|k| {
+            let t = k as f64 / 16.0 * std::f64::consts::FRAC_PI_2;
+            [-8.5 + 4.0 * t.cos(), -4.0 * t.sin()]
+        }).collect();
+        let corners = vec![([-4.5, -4.0], arc)];
+        let margin = 9.0 * EDGE * 0.75;
+        let place = super::super::MarkPlace { offset: 0.5, ..Default::default() };
+        let stop = marking_polygons(&arm(Marking::Stop, place), &outline, &[2], &corners);
+        let p = &stop[0].0;
+        let west = p.iter().map(|q| q[0]).fold(f64::MAX, f64::min);
+        // Past the road's edge band, and past its edge, but off the corner's edge band.
+        assert!(west < -4.0, "{p:?}");
+        assert!(p.iter().all(|q| len(sub(*q, [-8.5, 0.0])) >= 4.0 + margin - 0.01), "{p:?}");
+        // Without the corner, as far as the road's edge (the junction is paved there), and off
+        // the edge band where the junction's edge comes near.
+        let plain = marking_polygons(&arm(Marking::Stop, place), &outline, &[2], &[]);
+        assert!((plain[0].0.iter().map(|q| q[0]).fold(f64::MAX, f64::min) + 4.5).abs() < 0.01);
+        let narrow: Vec<P> = vec![[-5.0, -10.0], [20.0, -10.0], [20.0, 0.0], [-5.0, 0.0]];
+        let near = marking_polygons(&arm(Marking::Stop, place), &narrow, &[2], &[]);
+        assert!((near[0].0.iter().map(|q| q[0]).fold(f64::MAX, f64::min) + 5.0 - margin).abs() < 0.01);
+        // Three metres long, moved a little to the driver's right: still three, though the
+        // road's own lane is narrower.
+        let moved = marking_polygons(&arm(Marking::Stop, super::super::MarkPlace { length: 3.0, shift: 0.3, ..place }), &outline, &[2], &corners);
+        let q = &moved[0].0;
+        assert!((len(sub(q[1], q[0])) - 3.0).abs() < 1e-6 && (len(sub(q[2], q[3])) - 3.0).abs() < 1e-6, "{q:?}");
+        assert!(q.iter().map(|v| v[0]).fold(f64::MAX, f64::min) < -4.5 + margin);
     }
 
     /// A change to the lines of a junction paints none of its textures again: the layers
