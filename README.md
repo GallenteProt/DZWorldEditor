@@ -5,7 +5,7 @@ generate forests and rivers, edit the server mission, then build the map and sta
 
 ![A town in the 3D view](docs/screenshots/town.jpg)
 
-[**Download the latest release**](https://github.com/MrKamil404/DZWorldEditor/releases/latest) · [Support the project](https://buymeacoffee.com/mrkamil404) · Written in Rust · Windows 10/11 · English, Polish and German
+[**Download the latest release**](https://github.com/MrKamil404/DZWorldEditor/releases/latest) · [Support the project](https://buymeacoffee.com/mrkamil404) · Written in Rust · Windows 10/11 · English, Polish, German and Russian
 
 ## Features
 
