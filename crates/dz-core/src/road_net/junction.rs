@@ -149,6 +149,8 @@ pub struct Textures {
     pictures: Mutex<crate::pictures::Pictures>,
     /// The maps of each road style read so far, by its texture and material.
     sources: Mutex<HashMap<String, Option<Source>>>,
+    /// The game's textures and materials the layers were made from.
+    used: Mutex<std::collections::BTreeSet<String>>,
     /// The layers painted so far, so a change to one junction or line paints again only what
     /// it changed.
     layers: Arc<Mutex<Layers>>,
@@ -212,7 +214,7 @@ impl Layers {
 impl Textures {
     /// Reads the textures from the work drive `root`.
     pub fn new(root: &Path) -> Textures {
-        Textures { root: root.to_path_buf(), cache: Default::default(), images: Default::default(), pictures: Default::default(), sources: Default::default(), layers: Default::default() }
+        Textures { root: root.to_path_buf(), cache: Default::default(), images: Default::default(), pictures: Default::default(), sources: Default::default(), used: Default::default(), layers: Default::default() }
     }
 
     /// Starts making a network's models: returns what `settled` takes when they are made.
@@ -238,12 +240,30 @@ impl Textures {
     /// material (stages 1 and 2) when that is a text file that names them.
     pub(super) fn source(&self, st: &RoadStyle) -> Option<Source> {
         let name = format!("{}|{}", st.texture.trim().to_ascii_lowercase(), st.material.trim().to_ascii_lowercase());
-        if let Some(s) = self.sources.lock().unwrap().get(&name) {
-            return s.clone();
+        let known = self.sources.lock().unwrap().get(&name).cloned();
+        let s = known.unwrap_or_else(|| {
+            let s = self.read_source(st, name.clone());
+            self.sources.lock().unwrap().insert(name, s.clone());
+            s
+        });
+        if let Some(src) = &s {
+            let file = |n: &str| Path::new(n.trim().trim_start_matches(['\\', '/'])).with_extension("paa").to_string_lossy().to_ascii_lowercase();
+            let mut used = self.used.lock().unwrap();
+            used.insert(file(&st.texture));
+            if src.material.is_some() {
+                used.insert(st.material.trim().trim_start_matches(['\\', '/']).to_ascii_lowercase());
+            }
+            for (n, _) in src.normal.iter().chain(&src.specular) {
+                used.insert(file(n));
+            }
         }
-        let s = self.read_source(st, name.clone());
-        self.sources.lock().unwrap().insert(name, s.clone());
         s
+    }
+
+    /// The game's textures and materials (paths on the work drive) that the textures and
+    /// materials made so far come from.
+    pub fn used(&self) -> Vec<String> {
+        self.used.lock().unwrap().iter().cloned().collect()
     }
 
     fn read_source(&self, st: &RoadStyle, name: String) -> Option<Source> {

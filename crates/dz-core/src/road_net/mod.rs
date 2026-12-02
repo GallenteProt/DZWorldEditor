@@ -1224,6 +1224,53 @@ pub fn model_path(map_id: &str, bytes: &[u8]) -> String {
     format!("{}\\{MODEL_FOLDER}\\r_{:016x}.p3d", map_id.to_ascii_lowercase(), fnv(bytes))
 }
 
+/// The file beside the generated models that says where their textures come from.
+pub const NOTICE_FILE: &str = "NOTICE.txt";
+
+/// Where the DayZ Public License is published.
+pub const DPL_LINK: &str = "https://www.bohemia.net/community/licenses/dayz-public-license";
+
+/// The notice packed with the generated models. The textures and materials of junctions and
+/// markings are made from the game's road textures and materials (`used`), which Bohemia
+/// Interactive shares under the DayZ Public License (DPL). It lets them be changed and shared,
+/// for DayZ only and not commercially, when the work says who made the original, that it was
+/// changed and how, and under what licence it is (its section 3a); and the changed work may not
+/// be put under terms that keep others from what the DPL allows them.
+pub fn notice_text(used: &[String]) -> String {
+    let mut lines: Vec<String> = [
+        "Textures and materials in this folder",
+        "",
+        "The road junctions and road markings of this map are models made by DZ World Editor.",
+        "Their textures (*_ca.paa, *_nohq.paa, *_sm.paa) and materials (*.rvmat) are made from these",
+        "textures and materials of DayZ, by Bohemia Interactive a.s.:",
+        "",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    lines.extend(used.iter().map(|u| format!("  {u}")));
+    lines.extend(
+        [
+            "",
+            "They were changed: cut into parts, scaled, mirrored, evened out in brightness, given edges",
+            "that fade out, and laid round the corners of junctions; normal and specular maps were made",
+            "the same way, and the materials were changed to name the new textures. The paint of road",
+            "markings is made by the editor. Pictures of road markings may be the map author's own.",
+            "",
+            "The original material is licensed under the DayZ Public License (DPL), and these changed",
+            "textures and materials are shared under the same licence: for DayZ only, and not for",
+            "commercial purposes. The licence and its disclaimer of warranties:",
+            DPL_LINK,
+            "",
+            "Bohemia Interactive a.s. does not endorse this map and is not connected with it.",
+            "",
+        ]
+        .iter()
+        .map(|s| s.to_string()),
+    );
+    lines.join("\r\n")
+}
+
 /// Writes the models of the network into the map's folder on the work drive, and takes away
 /// the ones an earlier build left there that are no longer used. Returns each piece's model
 /// path (relative to the work drive) and origin.
@@ -1261,6 +1308,17 @@ pub fn write_models(net: &RoadNet, styles: &HashMap<String, RoadStyle>, root: &P
             }
         }
         placed.push((path, p.origin));
+    }
+    // Where the textures made from the game's come from, and under what licence they go on.
+    let notice = dir.join(NOTICE_FILE);
+    let used = textures.used();
+    if used.is_empty() {
+        let _ = std::fs::remove_file(&notice);
+    } else {
+        let text = notice_text(&used);
+        if std::fs::read_to_string(&notice).ok().as_deref() != Some(&text) {
+            atomic_write(&notice, text.as_bytes())?;
+        }
     }
     if let Ok(rd) = std::fs::read_dir(&dir) {
         for e in rd.flatten() {
@@ -1403,6 +1461,30 @@ mod tests {
         let second = write_models(&n, &styles, d.path(), "MyMap", &Default::default()).unwrap();
         assert_eq!(second.len(), 2);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+    }
+
+    /// Textures made from the game's go into the map with a notice of where they come from and
+    /// under what licence they are, as the DayZ Public License asks; none without them.
+    #[test]
+    fn a_notice_names_the_game_textures_the_junctions_are_made_from() {
+        let d = tempfile::tempdir().unwrap();
+        let n = tee();
+        let styles = style_book(&n);
+        let dir = d.path().join("MyMap").join(MODEL_FOLDER);
+        write_models(&n, &styles, d.path(), "MyMap", &Default::default()).unwrap();
+        assert!(!dir.join(NOTICE_FILE).exists());
+        // The game's road textures on the drive: the junction is made from them.
+        for s in styles.values() {
+            let file = d.path().join(Path::new(&s.texture.replace('\\', "/")).with_extension("paa"));
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            let rgba: Vec<u8> = (0..64 * 64).flat_map(|k| [90, 90, (k % 200) as u8, 255]).collect();
+            std::fs::write(&file, crate::paa_write::encode(&rgba, 64, 64, crate::paa_write::Format::Dxt5)).unwrap();
+        }
+        write_models(&n, &styles, d.path(), "MyMap", &Default::default()).unwrap();
+        let text = std::fs::read_to_string(dir.join(NOTICE_FILE)).unwrap();
+        assert!(text.contains("dz\\structures\\roads\\parts\\data\\asf2_dashedline_ca.paa"), "{text}");
+        assert!(text.contains("DayZ Public License") && text.contains(DPL_LINK) && text.contains("Bohemia Interactive a.s."));
+        assert!(text.contains("They were changed") && text.contains("not for\r\ncommercial"));
     }
 
     #[test]

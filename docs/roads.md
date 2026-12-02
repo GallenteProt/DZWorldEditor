@@ -77,6 +77,16 @@ road follows any curve and roads meet at any angle.
   (corners, paving, fading road ends, paint and pictures, each with its normal and specular map and
   material, so the light falls on them as on the roads) into `P:\<map>\data\generated_roads` and
   puts the models into the map, like the game's road parts: they lie on the terrain.
+* **Where the textures come from.** Roads between junctions and signs use the game's own files,
+  named by their path; nothing is copied. The textures of junctions and markings are made from the
+  game's road textures and materials (Bohemia Interactive's, under the DayZ Public License): they
+  are changed (cut, scaled, mirrored, evened out, given edges that fade out) and packed into your
+  map. Build writes `NOTICE.txt` beside them, with the textures they come from, what was changed
+  and the licence, and packs it into the map too. The licence allows this for DayZ only and not for
+  commercial purposes, and asks that the changed textures stay under it: when you publish the map,
+  say so in its description too (for example, "Road junction textures are made from DayZ textures
+  by Bohemia Interactive, changed, under the DayZ Public License"), do not sell the map or access
+  to it, and do not put terms on these textures that the licence does not allow.
 
 Not there yet: bridges, end pieces, Terrain Builder export of these roads, and terrain grading under
 them.
