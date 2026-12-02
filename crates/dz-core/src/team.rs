@@ -409,6 +409,9 @@ struct Body {
     parts: BTreeMap<String, Value>,
     satellite: Option<SatBody>,
     mission: Option<MissionBody>,
+    /// Pictures of the road markings the base has not got, whole: a name is always the same
+    /// picture, so they are only ever added.
+    pictures: Vec<FileRec>,
     /// Owners of the object layers by layer name, when they changed.
     layer_owners: Option<BTreeMap<String, String>>,
     /// Who made what, where it is not as in the shared version: what is new, and what was given
@@ -838,6 +841,16 @@ pub fn diff(base: &World, base_dir: Option<&Path>, now: &World, now_dir: Option<
             summary.other.push(name.to_string());
             body.parts.insert(name.to_string(), v);
         }
+    }
+    // Pictures the road markings use that the others have not got.
+    for name in crate::pictures::used(&now.road_net) {
+        if let (None, Some(bytes)) = (base.pictures.get(&name), now.pictures.get(&name)) {
+            body.pictures.push(FileRec { path: name, at: bin.len(), len: bytes.len() });
+            bin.extend(bytes.iter());
+        }
+    }
+    if !body.pictures.is_empty() {
+        summary.other.push("pictures".into());
     }
     // The mission, file by file.
     let (bf, nf) = (mission_files(base.mission.as_deref())?, mission_files(now.mission.as_deref())?);
@@ -1281,6 +1294,12 @@ pub fn merge(base: &World, patch: &Patch, mine: &mut World, dirs: Dirs, choices:
         if merge_list(name, &list_values(base, name), &mut list, &d.set, &d.removed, id_of, name_of, place_of, by_author, choices, &mut out) {
             set_list(mine, name, list, &mine_ids)?;
             out.taken.other.push(name.to_string());
+        }
+    }
+    for f in &b.pictures {
+        if !mine.pictures.contains_key(&f.path) {
+            mine.pictures.insert(f.path.clone(), std::sync::Arc::new(patch.u8s(f.at, f.len)?.to_vec()));
+            out.taken.other.push("pictures".into());
         }
     }
     for name in PARTS {

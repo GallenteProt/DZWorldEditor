@@ -552,7 +552,7 @@ fn object_matrix(o: &crate::objects::Obj, c: [f32; 3], y: f32) -> [f32; 12] {
 /// ground as placed objects do, with the models of them `db` does not know.
 pub fn generated_road_objects(w: &World, db: &ModelDb, root: &Path, first: u32) -> Result<(Vec<WrpObject>, Vec<String>)> {
     let styles = crate::road_net::styles(Some(root), &w.road_net);
-    let placed = crate::road_net::write_models(&w.road_net, &styles, root, &w.meta.map_id)?;
+    let placed = crate::road_net::write_models(&w.road_net, &styles, root, &w.meta.map_id, &w.pictures)?;
     let mut out: Vec<WrpObject> = placed
         .into_iter()
         .map(|(model, [x, z])| {
@@ -1196,13 +1196,22 @@ mod tests {
         // A sign where the road comes to its end at `b`.
         let sign = crate::road_net::signs::preset_model("sign_stop_new");
         w.road_net.set_signs(e, b, vec![crate::road_net::RoadSign::new(&sign)]);
+        // A picture of one's own kept in the project, painted on the road.
+        let pic = d.path().join("logo.png");
+        image::RgbaImage::from_pixel(8, 8, image::Rgba([255, 255, 255, 255])).save(&pic).unwrap();
+        let kind = crate::pictures::import(&mut w.pictures, &pic).unwrap();
+        w.road_net.edges[0].marks.push(crate::road_net::RoadMark { kind, along: 50.0, across: 0.0, angle: 0.0, width: 2.0, length: 2.0 });
         let db = ModelDb::new(d.path());
         let opts = ExportOptions { root: d.path().to_path_buf(), layers: false, world: true, config: false, source: false };
         run(&w, &db, &opts, &Job::default()).unwrap();
         let wrp = Wrp::parse(&std::fs::read(d.path().join("TestMap/world/testmap.wrp")).unwrap()).unwrap();
         let roads: Vec<_> = wrp.objects.iter().filter(|o| o.model.starts_with("testmap\\data\\generated_roads\\")).collect();
-        assert_eq!(roads.len(), 1);
-        let o = roads[0];
+        // The road, and the model of its marking.
+        assert_eq!(roads.len(), 2);
+        let o = roads.iter().find(|o| o.matrix[9] > 345.0 && o.matrix[9] < 355.0 && (o.matrix[11] - 315.0).abs() < 1.0).copied().unwrap_or(roads[0]);
+        // The picture is packed into the map with it.
+        let packed: Vec<String> = std::fs::read_dir(d.path().join("TestMap/data/generated_roads")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        assert!(packed.iter().any(|n| n.starts_with("u_") && n.ends_with("_ca.paa")), "{packed:?}");
         // The work drive is not case sensitive: `testmap\...` is the `TestMap` folder.
         assert!(d.path().join(o.model.replace('\\', "/")).is_file(), "{}", o.model);
         // Unturned, on the ground halfway between the nodes.

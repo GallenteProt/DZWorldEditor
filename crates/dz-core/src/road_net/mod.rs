@@ -1226,11 +1226,12 @@ pub fn model_path(map_id: &str, bytes: &[u8]) -> String {
 /// Writes the models of the network into the map's folder on the work drive, and takes away
 /// the ones an earlier build left there that are no longer used. Returns each piece's model
 /// path (relative to the work drive) and origin.
-pub fn write_models(net: &RoadNet, styles: &HashMap<String, RoadStyle>, root: &Path, map_id: &str) -> Result<Vec<(String, [f32; 2])>> {
+pub fn write_models(net: &RoadNet, styles: &HashMap<String, RoadStyle>, root: &Path, map_id: &str, pictures: &crate::pictures::Pictures) -> Result<Vec<(String, [f32; 2])>> {
     let dir = root.join(map_id).join(MODEL_FOLDER);
     let mut placed = Vec::new();
     let mut names = BTreeSet::new();
     let textures = junction::Textures::new(root);
+    textures.set_pictures(pictures);
     let pieces = pieces(net, styles, Some(&textures), map_id);
     if !pieces.is_empty() {
         std::fs::create_dir_all(&dir).with_context(|| dir.display().to_string())?;
@@ -1390,7 +1391,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let mut n = tee();
         let styles = style_book(&n);
-        let first = write_models(&n, &styles, d.path(), "MyMap").unwrap();
+        let first = write_models(&n, &styles, d.path(), "MyMap", &Default::default()).unwrap();
         assert_eq!(first.len(), 4);
         assert!(first.iter().all(|(p, _)| p.starts_with("mymap\\data\\generated_roads\\r_")));
         let dir = d.path().join("MyMap").join(MODEL_FOLDER);
@@ -1398,7 +1399,7 @@ mod tests {
         // Taking the road north away leaves one straight road: its pieces only.
         let north = n.edges.iter().find(|e| e.family == "asf3").unwrap().id;
         n.remove_edge(north);
-        let second = write_models(&n, &styles, d.path(), "MyMap").unwrap();
+        let second = write_models(&n, &styles, d.path(), "MyMap", &Default::default()).unwrap();
         assert_eq!(second.len(), 2);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
     }

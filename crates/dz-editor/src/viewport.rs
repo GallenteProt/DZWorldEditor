@@ -6720,8 +6720,14 @@ pub fn run_script(app: &mut App, ctx: &egui::Context) {
         // road between the nodes at (ax, az) and (bx, bz).
         "netpaint" if nums.len() >= 9 => {
             if let Some(doc) = &mut app.doc {
+                let mut kind = arg.split_whitespace().find(|w| w.parse::<f32>().is_err()).unwrap_or("arrow_straight").to_string();
+                // A picture file is taken into the project, as the panel takes it.
+                if std::path::Path::new(&kind).is_file() {
+                    if let Ok(k) = dz_core::pictures::import(&mut doc.world.pictures, std::path::Path::new(&kind)) {
+                        kind = k;
+                    }
+                }
                 let net = &mut doc.world.road_net;
-                let kind = arg.split_whitespace().find(|w| w.parse::<f32>().is_err()).unwrap_or("arrow_straight").to_string();
                 let (a, b) = (net.nearest_node([nums[0], nums[1]], 2.0), net.nearest_node([nums[2], nums[3]], 2.0));
                 if let Some(e) = net.edges.iter_mut().find(|e| Some(e.a) == a && Some(e.b) == b || Some(e.a) == b && Some(e.b) == a) {
                     e.marks.push(dz_core::road_net::RoadMark { kind, along: nums[4], across: nums[5], angle: nums[6], width: nums[7], length: nums[8] });

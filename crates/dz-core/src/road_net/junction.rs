@@ -140,12 +140,22 @@ pub struct Textures {
     cache: Mutex<HashMap<String, Option<Arc<Tex>>>>,
     /// Pictures of one's own markings, read so far, by their path.
     images: Mutex<HashMap<String, Option<Arc<Image>>>>,
+    /// The pictures kept in the project.
+    pictures: Mutex<crate::pictures::Pictures>,
 }
 
 impl Textures {
     /// Reads the textures from the work drive `root`.
     pub fn new(root: &Path) -> Textures {
-        Textures { root: root.to_path_buf(), cache: Default::default(), images: Default::default() }
+        Textures { root: root.to_path_buf(), cache: Default::default(), images: Default::default(), pictures: Default::default() }
+    }
+
+    /// The pictures kept in the project, which markings name as `project:<name>`.
+    pub fn set_pictures(&self, pictures: &crate::pictures::Pictures) {
+        let mut mine = self.pictures.lock().unwrap();
+        if *mine != *pictures {
+            *mine = pictures.clone();
+        }
     }
 
     /// The maps of road style `st`: its texture, and the normal and specular maps of its
@@ -173,13 +183,17 @@ impl Textures {
         if let Some(i) = self.images.lock().unwrap().get(&key) {
             return i.clone();
         }
-        let given = Path::new(path.trim());
-        let file = if given.is_absolute() { given.to_path_buf() } else { self.root.join(path.trim().trim_start_matches(['\\', '/'])) };
-        let ext = file.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-        let rgba = if ext == "paa" || ext == "pac" {
-            std::fs::read(&file).ok().and_then(|b| forest_core::paa::decode(&b, 1024).ok()).and_then(|t| image::RgbaImage::from_raw(t.width, t.height, t.rgba))
-        } else {
-            image::open(&file).ok().map(|i| i.into_rgba8())
+        let rgba = match crate::pictures::name_in(path.trim()) {
+            // Kept in the project: never cached when missing, it may come with the next change.
+            Some(name) => {
+                let bytes = self.pictures.lock().unwrap().get(name).cloned()?;
+                crate::pictures::decode(name, &bytes)
+            }
+            None => {
+                let given = Path::new(path.trim());
+                let file = if given.is_absolute() { given.to_path_buf() } else { self.root.join(path.trim().trim_start_matches(['\\', '/'])) };
+                std::fs::read(&file).ok().and_then(|b| crate::pictures::decode(&file.to_string_lossy(), &b))
+            }
         };
         let image = rgba.filter(|i| i.width() > 0 && i.height() > 0).map(|i| {
             let side = |v: u32| v.next_power_of_two().min(1024).max(4);

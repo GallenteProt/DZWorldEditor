@@ -61,12 +61,14 @@ road follows any curve and roads meet at any angle.
   the roads and go into the map at Build as objects of their models.
 * **Markings on the road**: select a road and add markings anywhere along it: arrows (straight on,
   left, right, straight on or left, straight on or right), a pedestrian crossing (P-10), a solid
-  (P-2) or dashed (P-1) line, or a picture of one's own (a `.paa` on the work drive, or a PNG, JPG,
-  TGA or BMP file, packed into the map at Build). **Along the road** and **From the middle** place it
-  (to the right is positive, as the road was drawn), **Angle** turns it, **Width** and **Length**
-  size it (a width of 0 is the road's paved width). Markings bend with the road. A crossing that is
-  made wider and a dashed line that is made longer get more stripes and dashes, not stretched ones.
-  Keep pictures of your own on the work drive: a file elsewhere is found only on your computer.
+  (P-2) or dashed (P-1) line, or a picture of one's own (a PAA, PNG, JPG, TGA or BMP file).
+  **Along the road** and **From the middle** place it (to the right is positive, as the road was
+  drawn), **Angle** turns it, **Width** and **Length** size it (a width of 0 is the road's paved
+  width). Markings bend with the road. A crossing that is made wider and a dashed line that is made
+  longer get more stripes and dashes, not stretched ones.
+* A picture of one's own is taken into the project (the `pictures` folder beside `project.dzwe`),
+  wherever the file was: it goes with the project, its backups and [team work](team-work.md), and
+  Build packs it into the map. The same picture taken twice is kept once.
 * **Build (F7)** writes the models and the textures made for their junctions and markings
   (corners, paving, fading road ends, paint and pictures, each with its normal and specular map and
   material, so the light falls on them as on the roads) into `P:\<map>\data\generated_roads` and

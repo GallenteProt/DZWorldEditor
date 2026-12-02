@@ -112,6 +112,7 @@ pub fn refresh(app: &mut App) {
     let tool = &mut app.net;
     let root = app.db.root();
     let textures = tool.textures.get_or_insert_with(|| Arc::new(road_net::junction::Textures::new(root))).clone();
+    textures.set_pictures(&doc.world.pictures);
 
     for e in &net.edges {
         if !tool.styles.contains_key(&e.family) {
@@ -526,7 +527,7 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
                 }
                 let length = app.net.layout.edges.iter().find(|s| s.edge == edge).map_or(50.0, |s| s.length() as f32);
                 let half = app.net.styles.get(&e.family).map_or(4.5, |s| s.width * 0.5);
-                mark_rows(ui, &mut doc.world.road_net, &mut doc.history, &mut app.net.mark_before, edge, length, half, app.db.root());
+                mark_rows(ui, &mut doc.world.road_net, &mut doc.history, &mut app.net.mark_before, edge, length, half, &mut doc.world.pictures, &mut app.status);
                 if ui.button(t("Delete road")).clicked() {
                     let before = doc.world.road_net.clone();
                     doc.world.road_net.remove_edge(edge);
@@ -727,7 +728,10 @@ fn sign_rows(ui: &mut egui::Ui, net: &mut RoadNet, history: &mut dz_core::edit::
 
 /// The markings painted along road `edge` (`length` m long, `half` its half width): where each
 /// lies and how big it is, and a marking to add, one of the editor's or a picture of one's own.
-fn mark_rows(ui: &mut egui::Ui, net: &mut RoadNet, history: &mut dz_core::edit::History, before: &mut Option<RoadNet>, edge: u64, length: f32, half: f32, root: &std::path::Path) {
+/// A picture of one's own is taken into the project (`pictures`), so it goes with it; what went
+/// wrong goes to `status`.
+#[allow(clippy::too_many_arguments)]
+fn mark_rows(ui: &mut egui::Ui, net: &mut RoadNet, history: &mut dz_core::edit::History, before: &mut Option<RoadNet>, edge: u64, length: f32, half: f32, pictures: &mut dz_core::pictures::Pictures, status: &mut String) {
     use road_net::marks::{kind, KINDS};
     let Some(mut marks) = net.edge(edge).map(|e| e.marks.clone()) else { return };
     ui.add_space(4.0);
@@ -735,7 +739,7 @@ fn mark_rows(ui: &mut egui::Ui, net: &mut RoadNet, history: &mut dz_core::edit::
     let mut remove = None;
     let mut settled = true;
     for (k, m) in marks.iter_mut().enumerate() {
-        let title = kind(&m.kind).map(|k| t(k.name)).unwrap_or_else(|| m.kind.rsplit(['\\', '/']).next().unwrap_or(&m.kind).to_string());
+        let title = kind(&m.kind).map(|k| t(k.name)).unwrap_or_else(|| dz_core::pictures::shown_name(&m.kind));
         ui.horizontal(|ui| {
             ui.label(title);
             if ui.small_button(crate::icons::TRASH).on_hover_text(t("Delete")).clicked() {
@@ -769,10 +773,15 @@ fn mark_rows(ui: &mut egui::Ui, net: &mut RoadNet, history: &mut dz_core::edit::
                 }
             }
             if ui.selectable_label(false, t("Picture of one's own...")).clicked() {
-                if let Some(file) = rfd::FileDialog::new().add_filter(t("Pictures"), &["paa", "png", "jpg", "jpeg", "tga", "bmp"]).pick_file() {
-                    // On the work drive it is named from there, as the game names it.
-                    let path = file.strip_prefix(root).map(|r| r.to_string_lossy().replace('/', "\\")).unwrap_or_else(|_| file.to_string_lossy().to_string());
-                    add = Some(new(&path, 2.0, 2.0, 0.0));
+                if let Some(file) = rfd::FileDialog::new().add_filter(t("Pictures"), &dz_core::pictures::EXTENSIONS).pick_file() {
+                    match dz_core::pictures::import(pictures, &file) {
+                        Ok(kind) => {
+                            // 2 m wide, as long as the picture's sides say.
+                            let (w, h) = dz_core::pictures::name_in(&kind).and_then(|n| dz_core::pictures::decode(n, pictures.get(n)?)).map_or((1, 1), |i| i.dimensions());
+                            add = Some(new(&kind, 2.0, 2.0 * h as f32 / w.max(1) as f32, 0.0));
+                        }
+                        Err(e) => *status = format!("{e:#}"),
+                    }
                 }
             }
         });

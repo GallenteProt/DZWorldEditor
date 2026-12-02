@@ -728,3 +728,27 @@ fn inspect_diff_reports_changed_tiles_and_objects() {
     let b = diff.bounds.expect("bounds");
     assert!(b[0] <= 125.0 && b[2] >= 500.0 && b[1] <= 200.0 && b[3] >= 600.0, "{b:?}");
 }
+
+#[test]
+fn pictures_of_road_markings_go_with_the_patch() {
+    let mut base = world();
+    let a = base.road_net.add_node([100.0, 100.0]);
+    let b = base.road_net.add_node([160.0, 100.0]);
+    base.road_net.connect(a, b, "asf2");
+    // Ania paints a picture of her own on the road; Bartek has not got it.
+    let mut ania = base.clone();
+    let d = tempfile::tempdir().unwrap();
+    let file = d.path().join("logo.png");
+    image::RgbaImage::from_pixel(4, 4, image::Rgba([250, 250, 250, 255])).save(&file).unwrap();
+    let kind = crate::pictures::import(&mut ania.pictures, &file).unwrap();
+    ania.road_net.edges[0].marks.push(crate::road_net::RoadMark { kind: kind.clone(), along: 30.0, across: 0.0, angle: 0.0, width: 2.0, length: 2.0 });
+    let mut bartek = base.clone();
+    let r = merge_into(&base, &ania, &mut bartek, &HashMap::new());
+    assert!(r.conflicts.is_empty(), "{:?}", r.conflicts);
+    assert_eq!(bartek.road_net.edges[0].marks[0].kind, kind);
+    let name = crate::pictures::name_in(&kind).unwrap();
+    assert_eq!(bartek.pictures.get(name), ania.pictures.get(name));
+    // Sent again from a base that has it, it is not carried a second time.
+    let p = diff(&ania, None, &ania, None, header()).unwrap();
+    assert!(p.body.pictures.is_empty());
+}

@@ -75,7 +75,8 @@ owner your own version is suggested, as before.
 | Terrain modifiers, roads, generators | By id, whole |
 | Mission | File by file; text files (XML, JSON, scripts) line by line, as `diff3` does, and lines changed in place one by one. Other files whole. The server's persistence is left out |
 | Map settings | Setting by setting |
-| Surface layers, shapes, key points, holes, road catalog | Whole: taken over when only the other person changed them |
+| Surface layers, shapes, key points, holes, road catalog, generated roads | Whole: taken over when only the other person changed them |
+| Pictures of road markings | Added: a patch carries the pictures the other side has not got (a picture's name comes from its contents, so two never clash) |
 
 A new satellite image of another size, a new terrain size or a new class name of the map cannot
 travel in a patch: the patch says so, and a full copy is sent instead.

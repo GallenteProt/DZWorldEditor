@@ -197,6 +197,8 @@ pub fn save(w: &World, dir: &Path, parts: SaveParts) -> Result<()> {
         routes,
         road_net: w.road_net.clone(),
     };
+    // The pictures the road markings use, beside the project file.
+    crate::pictures::save(&w.pictures, &crate::pictures::used(&w.road_net), dir)?;
     atomic_write(&dir.join(PROJECT_FILE), &serde_json::to_vec_pretty(&file)?)
 }
 
@@ -322,6 +324,7 @@ pub fn load_with(dir: &Path, satellite: bool) -> Result<World> {
     w.template_libraries = file.template_libraries;
     w.routes = file.routes;
     w.road_net = file.road_net;
+    w.pictures = crate::pictures::load(dir);
     w.holes = file.holes;
     w.keypoints = file.keypoints;
     w.authors = file.authors;
@@ -358,6 +361,28 @@ pub fn project_dir_of(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pictures_of_road_markings_are_saved_with_the_project() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = World::new(crate::world::WorldMeta::new("Pics", 64, 4.0), 10.0);
+        let a = w.road_net.add_node([10.0, 10.0]);
+        let b = w.road_net.add_node([60.0, 10.0]);
+        w.road_net.connect(a, b, "asf2");
+        let file = d.path().join("arrow.png");
+        image::RgbaImage::from_pixel(4, 8, image::Rgba([255, 255, 255, 255])).save(&file).unwrap();
+        let kind = crate::pictures::import(&mut w.pictures, &file).unwrap();
+        w.road_net.edges[0].marks.push(crate::road_net::RoadMark { kind: kind.clone(), along: 20.0, across: 0.0, angle: 0.0, width: 2.0, length: 4.0 });
+        let dir = d.path().join("p");
+        save(&w, &dir, SaveParts::ALL).unwrap();
+        let back = load(&dir).unwrap();
+        assert_eq!(back.pictures, w.pictures);
+        assert_eq!(back.road_net, w.road_net);
+        // The marking gone, its picture goes from the project folder at the next save.
+        w.road_net.edges[0].marks.clear();
+        save(&w, &dir, SaveParts::ALL).unwrap();
+        assert!(load(&dir).unwrap().pictures.is_empty());
+    }
     use crate::objects::Obj;
     use crate::world::{ModMode, ModShape};
     #[test]
