@@ -35,8 +35,8 @@ pub struct NetPiece {
     /// Farthest point from the origin, m.
     pub radius: f32,
     pub mesh: Arc<dayz_road_tool::mesh3d::ModelMesh>,
-    /// The painted junction textures it uses.
-    pub textures: Vec<(String, Arc<road_net::bake::Image>)>,
+    /// The textures made for it (ends of roads in a junction, road paint).
+    pub textures: Vec<(String, Arc<road_net::junction::Image>)>,
     /// The materials made for it.
     pub materials: Vec<(String, String)>,
 }
@@ -55,12 +55,10 @@ pub struct NetTool {
     edit_before: Option<RoadNet>,
     /// The same for the place of a line where a road enters.
     mark_before: Option<RoadNet>,
-    /// The network the layout and the pieces were made for, and whether its junctions were
-    /// painted coarsely, as they are while a node is dragged.
+    /// The network the layout and the pieces were made for.
     made_for: Option<RoadNet>,
-    made_coarse: bool,
-    /// Painters of junction textures: fine, and coarse while dragging.
-    bakers: Option<(Arc<road_net::bake::Baker>, Arc<road_net::bake::Baker>)>,
+    /// The road textures read for junctions, kept for the next changes.
+    textures: Option<Arc<road_net::junction::Textures>>,
     pub layout: road_net::Layout,
     pub pieces: Vec<NetPiece>,
     /// The paved ground of the network as triangles on the map, to keep clutter off it.
@@ -98,14 +96,13 @@ pub fn refresh(app: &mut App) {
         return;
     };
     let net = &doc.world.road_net;
-    let coarse = app.net.drag.is_some();
-    if app.net.made_for.as_ref() == Some(net) && app.net.made_coarse == coarse {
+    if app.net.made_for.as_ref() == Some(net) {
         return;
     }
     let tool = &mut app.net;
     let root = app.db.root();
-    let (fine, rough) = tool.bakers.get_or_insert_with(|| (Arc::new(road_net::bake::Baker::new(root, 512)), Arc::new(road_net::bake::Baker::new(root, 128)))).clone();
-    let baker = if coarse { rough } else { fine };
+    let textures = tool.textures.get_or_insert_with(|| Arc::new(road_net::junction::Textures::new(root))).clone();
+
     for e in &net.edges {
         if !tool.styles.contains_key(&e.family) {
             tool.styles.insert(e.family.clone(), RoadStyle::of(Some(root), &e.family));
@@ -114,7 +111,7 @@ pub fn refresh(app: &mut App) {
     tool.layout = road_net::layout(net, &tool.styles);
     tool.ground = ground_triangles(&tool.layout);
     tool.pieces.clear();
-    for p in road_net::pieces(net, &tool.styles, Some(&baker), &doc.world.meta.map_id) {
+    for p in road_net::pieces(net, &tool.styles, Some(&textures), &doc.world.meta.map_id) {
         let bytes = p.model.write();
         let Ok(mesh) = dayz_road_tool::mesh3d::parse(&bytes) else { continue };
         let hash = {
@@ -129,7 +126,6 @@ pub fn refresh(app: &mut App) {
         tool.pieces.push(NetPiece { key, origin: p.origin, radius, mesh: Arc::new(mesh), textures: p.textures, materials: p.materials });
     }
     tool.made_for = Some(net.clone());
-    tool.made_coarse = coarse;
     tool.rev += 1;
 }
 

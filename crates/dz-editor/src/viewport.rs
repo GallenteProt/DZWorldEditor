@@ -1042,7 +1042,7 @@ fn prepare_objects_for(app: &mut App, v: &View, top: bool, which: u8) -> ObjectD
     ghost_requests.sort_unstable();
     ghost_requests.dedup();
     // The generated roads, unturned on the ground: their points follow the terrain.
-    let mut net_requests: Vec<(u32, Arc<dayz_road_tool::mesh3d::ModelMesh>, Vec<(String, Arc<dz_core::road_net::bake::Image>)>, Vec<(String, String)>)> = Vec::new();
+    let mut net_requests: Vec<(u32, Arc<dayz_road_tool::mesh3d::ModelMesh>, Vec<(String, Arc<dz_core::road_net::junction::Image>)>, Vec<(String, String)>)> = Vec::new();
     if !v.ortho || (app.settings.top_models && v.mpp < 1.5) {
         let unturned = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
         crate::road_net_ui::instances(&app.net, v, world, |p, at| match renderer.best_lod(p.key, 0) {

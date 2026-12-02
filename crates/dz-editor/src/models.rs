@@ -42,7 +42,7 @@ struct Job {
     generation: u64,
     /// A model made in memory, drawn instead of reading `path`, and textures made for it.
     mesh: Option<Arc<dayz_road_tool::mesh3d::ModelMesh>>,
-    textures: Vec<(String, Arc<dz_core::road_net::bake::Image>)>,
+    textures: Vec<(String, Arc<dz_core::road_net::junction::Image>)>,
     /// Materials made for it: path and `.rvmat` text.
     materials: Vec<(String, String)>,
 }
@@ -140,7 +140,7 @@ fn from_mesh3d(file: &Path, root: &Path, cache: &dayz_road_tool::mesh3d::Cache, 
 /// Maps and materials made in memory, which the model names as if they were files.
 #[derive(Default)]
 struct Made<'a> {
-    maps: &'a [(String, Arc<dz_core::road_net::bake::Image>)],
+    maps: &'a [(String, Arc<dz_core::road_net::junction::Image>)],
     materials: &'a [(String, String)],
 }
 
@@ -163,7 +163,7 @@ fn from_surfaces(m: &dayz_road_tool::mesh3d::ModelMesh, file: &Path, root: &Path
     let mut maps = model3d::ModelMesh::default();
     // Maps made in memory are found by their names before any file is looked for.
     for (name, image) in made.maps {
-        maps.textures.push(model3d::TextureImage { width: image.size, height: image.size, rgba: image.rgba.clone(), raw: None });
+        maps.textures.push(model3d::TextureImage { width: image.width, height: image.height, rgba: image.rgba.clone(), raw: None });
         maps.texture_names.push(name.to_ascii_lowercase());
     }
     let mut shading_of: HashMap<String, Option<usize>> = HashMap::new();
@@ -227,7 +227,7 @@ impl ModelLoader {
                 let result = match &job.mesh {
                     Some(m) => {
                         for (name, image) in &job.textures {
-                            cache.put_texture(name, dayz_road_tool::paa::Texture { width: image.size, height: image.size, rgba: image.rgba.clone() });
+                            cache.put_texture(name, dayz_road_tool::paa::Texture { width: image.width, height: image.height, rgba: image.rgba.clone() });
                         }
                         generated_road(m, db.root(), &cache, job.key, limit, &Made { maps: &job.textures, materials: &job.materials })
                     }
@@ -256,7 +256,7 @@ impl ModelLoader {
         }
     }
     /// Asks for a model made in memory, such as a piece of a generated road.
-    pub fn request_mesh(&mut self, key: (u32, u8), mesh: Arc<dayz_road_tool::mesh3d::ModelMesh>, textures: Vec<(String, Arc<dz_core::road_net::bake::Image>)>, materials: Vec<(String, String)>) {
+    pub fn request_mesh(&mut self, key: (u32, u8), mesh: Arc<dayz_road_tool::mesh3d::ModelMesh>, textures: Vec<(String, Arc<dz_core::road_net::junction::Image>)>, materials: Vec<(String, String)>) {
         if self.state.insert(key) {
             self.pending += 1;
             self.queue.push(Job { key, path: String::new(), generation: self.generation.load(std::sync::atomic::Ordering::Relaxed), mesh: Some(mesh), textures, materials });
