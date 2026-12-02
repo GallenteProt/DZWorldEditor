@@ -8,6 +8,8 @@ pub enum Language {
     English,
     /// German where the catalog has it, English otherwise.
     German,
+    /// Russian where the catalog has it, English otherwise.
+    Russian,
 }
 
 #[derive(Deserialize)]
@@ -16,6 +18,25 @@ struct Translation {
     en: String,
     #[serde(default)]
     de: Option<String>,
+    #[serde(default)]
+    ru: Option<String>,
+}
+
+impl Translation {
+    fn in_language(&self, language: Language) -> &str {
+        match language {
+            Language::Polish => &self.pl,
+            Language::English => &self.en,
+            Language::German => self.de.as_ref().unwrap_or(&self.en),
+            Language::Russian => self.ru.as_ref().unwrap_or(&self.en),
+        }
+    }
+
+    /// Whether `text` is this message in any language, so a message already translated can
+    /// follow a change of language.
+    fn is(&self, text: &str) -> bool {
+        text == self.pl || text == self.en || self.de.as_deref() == Some(text) || self.ru.as_deref() == Some(text)
+    }
 }
 
 fn catalog() -> &'static [Translation] {
@@ -49,21 +70,12 @@ impl Language {
             return text.to_owned();
         }
         for entry in catalog() {
-            let target = match self {
-                Self::Polish => &entry.pl,
-                Self::English => &entry.en,
-                Self::German => entry.de.as_ref().unwrap_or(&entry.en),
-            };
-            if text == entry.pl || text == entry.en || entry.de.as_deref() == Some(text) {
-                return target.clone();
+            if entry.is(text) {
+                return entry.in_language(self).to_owned();
             }
         }
         for entry in catalog() {
-            let target = match self {
-                Self::Polish => &entry.pl,
-                Self::English => &entry.en,
-                Self::German => entry.de.as_ref().unwrap_or(&entry.en),
-            };
+            let target = entry.in_language(self);
             for source in [&entry.pl, &entry.en] {
                 if !source.contains('{') {
                     continue;
@@ -172,7 +184,15 @@ mod tests {
         let close = "Punkty są za blisko, aby zmieścić promień 25 m. Rozsuń punkty lub zmniejsz promień";
         assert_eq!(Language::English.tr(close), "Points are too close for radius 25 m. Move them apart or reduce the radius");
         assert_eq!(Language::German.tr(close), "Die Punkte liegen zu dicht für einen Radius von 25 m. Punkte auseinanderziehen oder den Radius verkleinern");
-        // Without a German text the English one stands in.
+        assert_eq!(Language::Russian.tr(close), "Точки слишком близки для радиуса 25 м. Раздвиньте их или уменьшите радиус");
+        // Without a German or Russian text the English one stands in.
         assert_eq!(Language::German.tr("Edytuj punkty"), "Edit points");
+        assert_eq!(Language::Russian.tr("Edytuj punkty"), "Edit points");
+    }
+
+    #[test]
+    fn every_message_in_german_is_also_in_russian() {
+        let missing: Vec<_> = catalog().iter().filter(|e| e.de.is_some() != e.ru.is_some()).map(|e| &e.en).collect();
+        assert!(missing.is_empty(), "{missing:#?}");
     }
 }
