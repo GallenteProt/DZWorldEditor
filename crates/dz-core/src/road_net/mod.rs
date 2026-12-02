@@ -1163,13 +1163,14 @@ pub fn pieces(net: &RoadNet, styles: &HashMap<String, RoadStyle>, textures: Opti
             start = end;
         }
     }
-    for j in &lay.junctions {
-        out.push(junction::model(j, &lay, styles, textures, map_id));
-    }
-    for (shape, edge) in lay.edges.iter().filter_map(|s| Some((s, net.edge(s.edge)?))) {
-        if let Some(p) = marks::model(edge, shape, style_of(&edge.family), textures, map_id) {
-            out.push(p);
-        }
+    // Junctions and markings each on their own core: their textures take the time.
+    use rayon::prelude::*;
+    let since = textures.map(|t| t.start());
+    out.par_extend(lay.junctions.par_iter().map(|j| junction::model(j, &lay, styles, textures, map_id)));
+    let marked: Vec<_> = lay.edges.iter().filter_map(|s| Some((s, net.edge(s.edge)?))).filter(|(_, e)| !e.marks.is_empty()).collect();
+    out.par_extend(marked.par_iter().filter_map(|(shape, edge)| marks::model(edge, shape, style_of(&edge.family), textures, map_id)));
+    if let (Some(t), Some(since)) = (textures, since) {
+        t.settled(since);
     }
     out
 }

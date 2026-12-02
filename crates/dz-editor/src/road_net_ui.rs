@@ -55,8 +55,11 @@ pub struct NetTool {
     edit_before: Option<RoadNet>,
     /// The same for the place of a line where a road enters.
     mark_before: Option<RoadNet>,
-    /// The network the layout and the pieces were made for.
+    /// The network the pieces were made for, and the one the layout was made for.
     made_for: Option<RoadNet>,
+    laid_for: Option<RoadNet>,
+    /// The models being made in the background.
+    job: Option<Job>,
     /// The road textures read for junctions, kept for the next changes.
     textures: Option<Arc<road_net::junction::Textures>>,
     pub layout: road_net::Layout,
@@ -93,67 +96,131 @@ fn family(app: &App) -> String {
     ["asf2", "asf1", "asf3"].iter().map(|s| s.to_string()).find(|f| known.is_empty() || known.contains(f)).or_else(|| known.first().cloned()).unwrap_or_else(|| "asf2".into())
 }
 
-/// Makes the layout and the models again when the network changed.
+/// A model made in the background, ready for the views.
+struct Made {
+    hash: u64,
+    origin: [f32; 2],
+    radius: f32,
+    over_roads: bool,
+    mesh: Arc<dayz_road_tool::mesh3d::ModelMesh>,
+    textures: Vec<(String, Arc<road_net::junction::Image>)>,
+    materials: Vec<(String, String)>,
+}
+
+/// Models being made in the background for a network.
+struct Job {
+    net: RoadNet,
+    done: std::sync::mpsc::Receiver<Vec<Made>>,
+}
+
+/// The models of network `net`, as the views draw them.
+fn make(net: &RoadNet, styles: &HashMap<String, RoadStyle>, textures: &road_net::junction::Textures, map_id: &str) -> Vec<Made> {
+    use rayon::prelude::*;
+    road_net::pieces(net, styles, Some(textures), map_id)
+        .into_par_iter()
+        .filter_map(|p| {
+            let bytes = p.model.write();
+            let mesh = dayz_road_tool::mesh3d::parse(&bytes).ok()?;
+            let hash = {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                bytes.hash(&mut h);
+                h.finish()
+            };
+            let radius = mesh.surfaces.iter().flat_map(|s| &s.positions).map(|q| q[0].hypot(q[2])).fold(0.0, f32::max);
+            Some(Made { hash, origin: p.origin, radius, over_roads: p.over_roads, mesh: Arc::new(mesh), textures: p.textures, materials: p.materials })
+        })
+        .collect()
+}
+
+/// Makes the layout again when the network changed, and its models in the background: their
+/// textures take a while, and the editor goes on meanwhile, showing the models made before.
 pub fn refresh(app: &mut App) {
     let Some(doc) = &app.doc else {
-        if !app.net.pieces.is_empty() {
+        app.net.job = None;
+        if !app.net.pieces.is_empty() || app.net.laid_for.is_some() {
             app.net.pieces.clear();
             app.net.ground.clear();
+            app.net.signs.clear();
             app.net.layout = Default::default();
             app.net.made_for = None;
+            app.net.laid_for = None;
             app.net.rev += 1;
         }
         return;
     };
     let net = &doc.world.road_net;
-    if app.net.made_for.as_ref() == Some(net) {
-        return;
-    }
     let tool = &mut app.net;
     let root = app.db.root();
-    let textures = tool.textures.get_or_insert_with(|| Arc::new(road_net::junction::Textures::new(root))).clone();
-    textures.set_pictures(&doc.world.pictures);
 
-    for e in &net.edges {
-        if !tool.styles.contains_key(&e.family) {
-            tool.styles.insert(e.family.clone(), RoadStyle::of(Some(root), &e.family));
-        }
-    }
-    tool.layout = road_net::layout(net, &tool.styles);
-    tool.ground = ground_triangles(&tool.layout);
-    tool.pieces.clear();
-    tool.over_roads.clear();
-    for p in road_net::pieces(net, &tool.styles, Some(&textures), &doc.world.meta.map_id) {
-        let bytes = p.model.write();
-        let Ok(mesh) = dayz_road_tool::mesh3d::parse(&bytes) else { continue };
-        let hash = {
-            use std::hash::{Hash, Hasher};
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            bytes.hash(&mut h);
-            h.finish()
-        };
-        let next = GEN_BASE + tool.keys.len() as u32;
-        let key = *tool.keys.entry(hash).or_insert(next);
-        let radius = mesh.surfaces.iter().flat_map(|s| &s.positions).map(|q| q[0].hypot(q[2])).fold(0.0, f32::max);
-        if p.over_roads {
-            tool.over_roads.insert(key);
-        }
-        tool.pieces.push(NetPiece { key, origin: p.origin, radius, mesh: Arc::new(mesh), textures: p.textures, materials: p.materials });
-    }
-    tool.signs.clear();
-    for s in road_net::signs::placed(net, &tool.layout) {
-        let k = match tool.sign_models.iter().position(|m| m.eq_ignore_ascii_case(&s.model)) {
-            Some(k) => k,
-            None => {
-                tool.sign_models.push(s.model.clone());
-                tool.sign_infos.push(app.db.get(&s.model));
-                tool.sign_models.len() - 1
+    // The layout, the ground and the signs at once: they are quick, and editing needs them.
+    if tool.laid_for.as_ref() != Some(net) {
+        for e in &net.edges {
+            if !tool.styles.contains_key(&e.family) {
+                tool.styles.insert(e.family.clone(), RoadStyle::of(Some(root), &e.family));
             }
-        };
-        tool.signs.push((k as u32, s));
+        }
+        tool.layout = road_net::layout(net, &tool.styles);
+        tool.ground = ground_triangles(&tool.layout);
+        tool.signs.clear();
+        for s in road_net::signs::placed(net, &tool.layout) {
+            let k = match tool.sign_models.iter().position(|m| m.eq_ignore_ascii_case(&s.model)) {
+                Some(k) => k,
+                None => {
+                    tool.sign_models.push(s.model.clone());
+                    tool.sign_infos.push(app.db.get(&s.model));
+                    tool.sign_models.len() - 1
+                }
+            };
+            tool.signs.push((k as u32, s));
+        }
+        tool.laid_for = Some(net.clone());
+        tool.rev += 1;
     }
-    tool.made_for = Some(net.clone());
-    tool.rev += 1;
+
+    // Models made: shown, whether or not the network changed again meanwhile.
+    if let Some(job) = &tool.job {
+        use std::sync::mpsc::TryRecvError;
+        // A script waits for them (unless it measures frame times, which the user sees without waiting).
+        let got = if app.autoscript.is_some() && app.perf.is_none() { job.done.recv().map_err(|_| TryRecvError::Disconnected) } else { job.done.try_recv() };
+        let gone = matches!(got, Err(TryRecvError::Disconnected));
+        if let Ok(made) = got {
+            let job = tool.job.take().unwrap();
+            tool.pieces.clear();
+            tool.over_roads.clear();
+            for m in made {
+                let next = GEN_BASE + tool.keys.len() as u32;
+                let key = *tool.keys.entry(m.hash).or_insert(next);
+                if m.over_roads {
+                    tool.over_roads.insert(key);
+                }
+                tool.pieces.push(NetPiece { key, origin: m.origin, radius: m.radius, mesh: m.mesh, textures: m.textures, materials: m.materials });
+            }
+            tool.made_for = Some(job.net);
+            tool.rev += 1;
+        } else if gone {
+            tool.job = None;
+            tool.made_for = Some(net.clone());
+        }
+    }
+    if tool.job.is_none() && tool.made_for.as_ref() != Some(net) {
+        let textures = tool.textures.get_or_insert_with(|| Arc::new(road_net::junction::Textures::new(root))).clone();
+        textures.set_pictures(&doc.world.pictures);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (net, styles, map_id, ctx) = (net.clone(), tool.styles.clone(), doc.world.meta.map_id.clone(), app.ctx.clone());
+        tool.job = Some(Job { net: net.clone(), done: rx });
+        std::thread::Builder::new()
+            .name("generated roads".into())
+            .spawn(move || {
+                let made = make(&net, &styles, &textures, &map_id);
+                let _ = tx.send(made);
+                ctx.request_repaint();
+            })
+            .ok();
+        if app.autoscript.is_some() && app.perf.is_none() {
+            refresh(app);
+        }
+    }
 }
 
 /// The roads and junctions of a layout as triangles on the map.

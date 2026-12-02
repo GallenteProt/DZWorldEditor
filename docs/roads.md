@@ -69,6 +69,9 @@ road follows any curve and roads meet at any angle.
 * A picture of one's own is taken into the project (the `pictures` folder beside `project.dzwe`),
   wherever the file was: it goes with the project, its backups and [team work](team-work.md), and
   Build packs it into the map. The same picture taken twice is kept once.
+* After a change the editor makes the models again in the background, so editing goes on
+  without waiting: the views show the new ones as soon as they are ready. Only what changed is
+  painted again; moving a line or a sign paints nothing.
 * **Build (F7)** writes the models and the textures made for their junctions and markings
   (corners, paving, fading road ends, paint and pictures, each with its normal and specular map and
   material, so the light falls on them as on the roads) into `P:\<map>\data\generated_roads` and

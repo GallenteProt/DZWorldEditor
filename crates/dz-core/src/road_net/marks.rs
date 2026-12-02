@@ -103,9 +103,8 @@ fn painted(w: f64, l: f64, polys: &[Vec<P>]) -> Image {
     let (pw, ph) = (((w / 0.01) as u32).next_power_of_two().clamp(32, 256), ((l / 0.01) as u32).next_power_of_two().clamp(32, 1024));
     let inside = |p: P| polys.iter().any(|poly| (0..poly.len()).all(|i| cross(sub(poly[(i + 1) % poly.len()], poly[i]), sub(p, poly[i])) <= 0.0) || (0..poly.len()).all(|i| cross(sub(poly[(i + 1) % poly.len()], poly[i]), sub(p, poly[i])) >= 0.0));
     let noise = Perlin::new(11);
-    let mut rgba = Vec::with_capacity((pw * ph * 4) as usize);
-    for y in 0..ph {
-        for x in 0..pw {
+    junction::paint(pw, ph, |x, y| {
+        {
             let mut hit = 0;
             for j in 0..4 {
                 for i in 0..4 {
@@ -116,10 +115,9 @@ fn painted(w: f64, l: f64, polys: &[Vec<P>]) -> Image {
             }
             let wear = 0.9 + 0.1 * noise.fbm(x as f32 / 9.0, y as f32 / 9.0, 3, 0.5, 2.0);
             let a = (hit as f32 / 16.0) * (235.0 + 20.0 * wear);
-            rgba.extend([(232.0 * wear) as u8, (232.0 * wear) as u8, (224.0 * wear) as u8, a as u8]);
+            [(232.0 * wear) as u8, (232.0 * wear) as u8, (224.0 * wear) as u8, a as u8]
         }
-    }
-    Image { width: pw, height: ph, rgba }
+    })
 }
 
 /// Faces of one texture and material.
@@ -184,6 +182,7 @@ pub fn model(edge: &NetEdge, shape: &EdgeShape, style: &RoadStyle, textures: Opt
                 &style.material,
                 &folder,
                 prefix,
+                &format!("{:016x}{}x{}", junction::fnv(&colour.rgba), colour.width, colour.height),
                 &|t, map| match map {
                     Map::Colour => Image { width: colour.width, height: colour.height, rgba: colour.rgba.clone() },
                     Map::Normal => junction::flat([128, 128, 255, 255]),

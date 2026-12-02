@@ -6682,6 +6682,15 @@ pub fn run_script(app: &mut App, ctx: &egui::Context) {
                 eprintln!("NET nodes={} edges={}", net.nodes.len(), net.edges.len());
             }
         }
+        // `netcorner x z r`: the corner radius of the junction at (x, z).
+        "netcorner" if nums.len() >= 3 => {
+            if let Some(doc) = &mut app.doc {
+                let net = &mut doc.world.road_net;
+                if let Some(n) = net.nearest_node([nums[0], nums[1]], 2.0).and_then(|id| net.node_mut(id)) {
+                    n.corner = nums[2];
+                }
+            }
+        }
         // `netselect x z [ox oz]`: selects the node at (x, z), and the road from it towards (ox, oz).
         "netselect" if nums.len() >= 2 => {
             if let Some(doc) = &app.doc {
