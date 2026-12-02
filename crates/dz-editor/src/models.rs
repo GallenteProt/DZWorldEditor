@@ -147,8 +147,11 @@ struct Made<'a> {
 fn generated_road(m: &dayz_road_tool::mesh3d::ModelMesh, root: &Path, cache: &dayz_road_tool::mesh3d::Cache, key: (u32, u8), texture_limit: u32, made: &Made) -> Option<MeshData> {
     // Its textures are the game's, found from the work drive.
     let mut mesh = from_surfaces(m, &root.join("dz").join("generated.p3d"), root, cache, key, texture_limit, made)?;
-    tessellate(&mut mesh, 2.0);
+    // Its faces are already a couple of metres at most, and the same where a road meets a
+    // junction, so no crack opens between them. Laid on the ground and blended over what is
+    // below, layer over layer in the model's order, as the game draws roads: their ends fade.
     mesh.conform = true;
+    mesh.decal = true;
     Some(mesh)
 }
 

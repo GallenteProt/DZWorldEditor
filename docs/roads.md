@@ -35,18 +35,24 @@ road follows any curve and roads meet at any angle.
 * The road type (asf1, asf2, grav...) gives the width, the texture, the sound and grip of the
   surface and how the in-game map shows the road, all taken from the game's own road parts.
 * A junction is made of the roads that meet there, laid over one another with the game's own
-  road textures, as sharp as the roads themselves. The widest road leads; when a road of its type
-  goes on straight across (turning up to 45 degrees), it runs through the junction as one road,
-  with its centre line. Every other road is carried in up to the main road's edge and fades out
-  over it; gravel or dirt fades out before the asphalt, on a short asphalt apron. The rounded
-  corners have the road's shoulder and edge along the arc.
+  road textures, as sharp as the roads themselves. Under them the whole junction is paved with
+  plain asphalt of the main road, so no gap can open anywhere. The widest road leads; when a road
+  of its type goes on straight across (turning up to 45 degrees), it runs through the junction as
+  one road, with its centre line, and its worn edge fades out where side roads come in. Every other
+  road comes in over the main road's edge and fades out on it. A road of another kind (gravel into
+  asphalt, or another asphalt) comes in whole with its shoulders and thins out onto the main
+  road's asphalt; gravel and dirt are gone before the asphalt's edge. With no road going straight
+  across (a Y), every road fades out before the middle. The rounded corners are paved like the
+  main road and have its shoulder and edge (and edge line) along the arc, going on from the roads
+  on both sides.
 * For each junction, choose the line painted where each road enters: none, a stop line (P-12),
   a give-way line of triangles (P-13) or of blocks (P-14). It covers the incoming lane (the right
   half, as traffic keeps right) and lies along the edge of the road it enters, also when the
   roads meet at an angle. **Distance from the edge** moves it back from that edge, **Angle** turns it.
-* **Build (F7)** writes the models and the few small textures made for them (the fading ends of
-  roads and the road paint) into `P:\<map>\data\generated_roads` and puts the models into the map,
-  like the game's road parts: they lie on the terrain.
+* **Build (F7)** writes the models and the textures made for their junctions (corners, paving,
+  fading road ends and paint, each with its normal and specular map and material, so the light
+  falls on them as on the roads) into `P:\<map>\data\generated_roads` and puts the models into the
+  map, like the game's road parts: they lie on the terrain.
 
 Not there yet: bridges, end pieces, Terrain Builder export of these roads, and terrain grading under
 them.

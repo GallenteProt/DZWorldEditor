@@ -32,15 +32,21 @@ impl ModelMesh {
         vertices: &[[f32; 3]],
         faces: impl Iterator<Item = MlodFace>,
     ) -> Result<Self> {
-        let mut by_texture: HashMap<(String, String), Surface> = HashMap::new();
+        // Surfaces in the order their textures first come in the model: models laying faces
+        // over one another (crossroads) are drawn in that order.
+        let mut index: HashMap<(String, String), usize> = HashMap::new();
+        let mut surfaces: Vec<Surface> = Vec::new();
         for (face, texture, material) in faces {
-            let s = by_texture
-                .entry((texture.to_lowercase(), material.to_lowercase()))
-                .or_insert_with(|| Surface {
+            let key = (texture.to_lowercase(), material.to_lowercase());
+            let k = *index.entry(key).or_insert_with(|| {
+                surfaces.push(Surface {
                     texture: texture.clone(),
                     material: material.clone(),
                     ..Default::default()
                 });
+                surfaces.len() - 1
+            });
+            let s = &mut surfaces[k];
             for i in 1..face.len().saturating_sub(1) {
                 for &(v, uv) in [&face[0], &face[i], &face[i + 1]] {
                     s.positions.push(
@@ -53,8 +59,6 @@ impl ModelMesh {
             }
         }
         let min_y = vertices.iter().map(|v| v[1]).fold(f32::INFINITY, f32::min);
-        let mut surfaces: Vec<_> = by_texture.into_values().collect();
-        surfaces.sort_by(|a, b| (&a.texture, &a.material).cmp(&(&b.texture, &b.material)));
         Ok(Self {
             surfaces,
             min_y: if min_y.is_finite() { min_y } else { 0. },

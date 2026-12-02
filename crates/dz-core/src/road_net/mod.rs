@@ -371,6 +371,20 @@ impl Curve {
     fn length(&self) -> f64 {
         *self.dist.last().unwrap_or(&0.0)
     }
+    /// How far `p` is from the line, and the way the line heads at its nearest point.
+    fn nearest(&self, p: P) -> (f64, P) {
+        let mut best = (f64::MAX, self.ends.0);
+        for w in self.pts.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let ab = sub(b, a);
+            let t = (dot(sub(p, a), ab) / dot(ab, ab).max(1e-12)).clamp(0.0, 1.0);
+            let d = len(sub(p, add(a, mul(ab, t))));
+            if d < best.0 {
+                best = (d, unit(ab));
+            }
+        }
+        best
+    }
     /// The point at distance `s` and the way the line heads there.
     fn at(&self, s: f64) -> (P, P) {
         let s = s.clamp(0.0, self.length());
@@ -496,6 +510,9 @@ pub struct Corner {
     pub point: [f64; 2],
     /// The ways the two roads' edges run out from that point.
     pub ways: ([f64; 2], [f64; 2]),
+    /// The radius of the arc (0 for a sharp corner): further in than this, lines square to it
+    /// cross one another.
+    pub radius: f64,
 }
 
 /// A road where it meets a junction: where its own model ends and how its texture lies there,
@@ -715,9 +732,30 @@ fn junction(node: &NetNode, list: &[Arm], edges: &[&NetEdge], shapes: &mut [Edge
     let limit: Vec<f64> = arms.iter().map(|a| limits[a.edge][if a.starts { 0 } else { 1 }]).collect();
     let widest = arms.iter().map(|a| shapes[a.edge].half).fold(0.0, f64::max);
     let mut dirs: Vec<P> = arms.iter().map(|a| a.out).collect();
+    // Room on each road for its end to fade out over the roads it meets: past where its edges
+    // cross theirs, and a few metres more for gravel and dirt meeting asphalt, which thin out
+    // onto a strip of that asphalt before it.
+    let room: Vec<f64> = (0..n)
+        .map(|i| {
+            let (di, hi) = (arms[i].out, shapes[arms[i].edge].half);
+            let unpaved = !junction::paved(&edges[arms[i].edge].family);
+            (0..n)
+                .filter(|&k| k != i)
+                .filter_map(|k| {
+                    let dk = arms[k].out;
+                    let sin = cross(dk, di).abs();
+                    let more = if unpaved && junction::paved(&edges[arms[k].edge].family) { 3.8 } else { 1.2 };
+                    (sin >= 0.3).then(|| (shapes[arms[k].edge].half + hi * dot(di, dk).abs()) / sin + more)
+                })
+                .fold(0.0, f64::max)
+        })
+        .collect();
     // For each gap between an arm and the next one anticlockwise: the corner of their edges,
     // how far along each it is, the length of the rounding along each, and its radius.
     let mut gaps: Vec<Option<(P, f64, f64, f64, f64)>> = vec![None; n];
+    // The road and the one it goes on as straight across: between them the side follows their
+    // edge as it bends, with no corner.
+    let paired = |k: usize| pair.is_some_and(|p| p.contains(&(arms[k].edge, arms[k].starts)));
     let mut reach = vec![0.0f64; n];
     for _ in 0..3 {
         let mut reach_left = vec![0.0f64; n];
@@ -731,7 +769,7 @@ fn junction(node: &NetNode, list: &[Arm], edges: &[&NetEdge], shapes: &mut [Edge
             if theta <= 0.0 {
                 theta += 2.0 * PI;
             }
-            if theta >= PI - 0.05 {
+            if theta >= PI - 0.05 || paired(i) && paired(j) {
                 continue;
             }
             // The left edge of arm i meets the right edge of arm j.
@@ -753,7 +791,7 @@ fn junction(node: &NetNode, list: &[Arm], edges: &[&NetEdge], shapes: &mut [Edge
         for i in 0..n {
             let shape = &shapes[arms[i].edge];
             let length = shape.curve.length();
-            reach[i] = (reach_left[i].max(reach_right[i]) + 1.0).max(widest).min(limit[i]);
+            reach[i] = (reach_left[i].max(reach_right[i]) + 1.0).max(widest).max(room[i]).min(limit[i]);
             // Along the straight line to where the road is cut.
             let (p, _) = shape.curve.at(if arms[i].starts { reach[i] } else { length - reach[i] });
             let to = sub(p, c);
@@ -791,7 +829,7 @@ fn junction(node: &NetNode, list: &[Arm], edges: &[&NetEdge], shapes: &mut [Edge
             }
         }
         pts.push(tj);
-        corner_list.push(Corner { arms: (i, j), arc: pts.clone(), point: corner, ways: (di, dj) });
+        corner_list.push(Corner { arms: (i, j), arc: pts.clone(), point: corner, ways: (di, dj), radius: if radius > 0.01 { radius } else { 0.0 } });
         corners[i] = pts;
     }
     let mut outline: Vec<P> = Vec::new();
@@ -800,15 +838,15 @@ fn junction(node: &NetNode, list: &[Arm], edges: &[&NetEdge], shapes: &mut [Edge
     for (i, arm) in arms.iter().enumerate() {
         let shape = &mut shapes[arm.edge];
         let length = shape.curve.length();
-        let reach = reach[i];
+        let cut_at = reach[i];
         // The cut across the road, on its own line.
-        let (p, d) = shape.curve.at(if arm.starts { reach } else { length - reach });
+        let (p, d) = shape.curve.at(if arm.starts { cut_at } else { length - cut_at });
         let out = if arm.starts { d } else { mul(d, -1.0) };
         let l = left(out);
         if arm.starts {
-            shape.from = reach;
+            shape.from = cut_at;
         } else {
-            shape.to = length - reach;
+            shape.to = length - cut_at;
         }
         cuts.push(outline.len());
         outline.push(sub(p, mul(l, shape.half)));
@@ -836,6 +874,24 @@ fn junction(node: &NetNode, list: &[Arm], edges: &[&NetEdge], shapes: &mut [Edge
         // Along the left edge back to the rounded corner, round it, then out along the right
         // edge of the next road up to its cut.
         outline.extend(corners[i].iter().copied());
+        // Between a road and the one it goes on as, the side follows their edge as they bend.
+        let next = (i + 1) % n;
+        if corners[i].is_empty() && paired(i) && paired(next) {
+            // The edge on a road's left (`true`) or right as it leaves the junction, `d` metres out.
+            let edge_at = |k: usize, d: f64, out_left: bool| {
+                let sh = &shapes[arms[k].edge];
+                let s = if arms[k].starts { d } else { sh.length() - d };
+                let (l, r) = sh.section_ext(s);
+                if out_left == arms[k].starts { l } else { r }
+            };
+            for d in stations_between(reach[i], 0.0).into_iter().skip(1) {
+                outline.push(edge_at(i, d, true));
+            }
+            let back: Vec<f64> = stations_between(0.0, reach[next]);
+            for d in back.iter().skip(1).take(back.len().saturating_sub(2)) {
+                outline.push(edge_at(next, *d, false));
+            }
+        }
     }
     // The widest road leads; with one of its own type straight across, it goes on through.
     // The road one of its own type goes on as straight across, if any.
@@ -885,6 +941,26 @@ fn junction(node: &NetNode, list: &[Arm], edges: &[&NetEdge], shapes: &mut [Edge
             out_arms[k].mark_at = add(c, mul(dk, t));
             out_arms[k].mark_along = along;
             out_arms[k].join = t;
+        }
+    }
+    // A road coming into one that goes on across enters that road's own edge as it bends: where
+    // it leaves that road's asphalt, not a straight line.
+    if let Some(t_arm) = through {
+        let inner = out_arms[main].width * (0.5 - junction::PAVED);
+        for k in (0..n).filter(|&k| !full(k)) {
+            let dk = out_arms[k].out;
+            let mut t = 0.0;
+            while t < reach[k] {
+                let p = add(c, mul(dk, t));
+                let (d, heading) = [main, t_arm].iter().map(|&m| shapes[arms[m].edge].curve.nearest(p)).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+                if d >= inner {
+                    out_arms[k].mark_at = p;
+                    out_arms[k].mark_along = heading;
+                    out_arms[k].join = t;
+                    break;
+                }
+                t += 0.05;
+            }
         }
     }
     let f = |p: P| [p[0] as f32, p[1] as f32];
@@ -959,23 +1035,21 @@ pub fn pieces(net: &RoadNet, styles: &HashMap<String, RoadStyle>, textures: Opti
         let mut start = 0;
         while start + 1 < stations.len() {
             let end = (start + SECTIONS_PER_MODEL).min(stations.len() - 1);
-            let mut points = Vec::new();
-            let mut uv = Vec::new();
             let (ul, ur) = shape.u_pair();
-            for &s in &stations[start..=end] {
-                let (l, r) = shape.section(s);
-                let v = shape.v_at(s) as f32;
-                points.extend([l, r]);
-                uv.extend([[ul, v], [ur, v]]);
-            }
-            let mut triangles = Vec::new();
-            for k in 0..(end - start) as u32 {
-                let (l0, r0, l1, r1) = (2 * k, 2 * k + 1, 2 * k + 2, 2 * k + 3);
-                triangles.push([l0, r0, r1]);
-                triangles.push([l0, r1, l1]);
-            }
-            let last = 2 * (end - start) as u32;
-            out.push(road_model(&points, &uv, &triangles, style, (&style.texture, &style.material), Some([0, 1, last, last + 1])));
+            // Cut across into the same columns as junctions, so where they meet the points match.
+            let rows: Vec<_> = stations[start..=end]
+                .iter()
+                .map(|&s| {
+                    let (l, r) = shape.section(s);
+                    let v = shape.v_at(s) as f32;
+                    (l, r, ul, ur, v, v)
+                })
+                .collect();
+            let cols = junction::columns(shape.half * 2.0);
+            let (points, uv, triangles) = junction::strip_mesh(&rows, &cols);
+            let across = cols.len() as u32;
+            let last = across * (end - start) as u32;
+            out.push(road_model(&points, &uv, &triangles, style, (&style.texture, &style.material), Some([0, across - 1, last, last + across - 1])));
             start = end;
         }
     }
@@ -1016,6 +1090,12 @@ fn triangulate(poly: &[P]) -> Vec<[u32; 3]> {
         out.extend((1..left.len().saturating_sub(1)).map(|k| [left[0] as u32, left[k] as u32, left[k + 1] as u32]));
     }
     out
+}
+
+/// Distances from `from` to `to` at most `STEP` apart, both included.
+fn stations_between(from: f64, to: f64) -> Vec<f64> {
+    let n = ((to - from).abs() / STEP).ceil().max(1.0) as usize;
+    (0..=n).map(|k| from + (to - from) * k as f64 / n as f64).collect()
 }
 
 /// FNV-1a: the same name for the same model in every run and version.
@@ -1267,17 +1347,30 @@ mod tests {
         let pieces = pieces(&n, &styles, Some(&textures), "Map");
         let junction = pieces.iter().find(|p| p.model.lod(LOD_MEMORY).is_none()).expect("a junction");
         let visual = junction.model.lod(0.0).unwrap();
-        // The game's road textures at their own scale, and textures made only for the road ends
-        // and the paint.
+        // The game's road textures at their own scale, and textures made only for the road ends,
+        // the corners, the paving under them and the paint.
         let names: BTreeSet<&str> = visual.faces.iter().map(|f| f.texture.as_str()).collect();
         assert!(names.contains(styles["asf2"].texture.as_str()) && names.contains(styles["asf3"].texture.as_str()), "{names:?}");
-        assert!(junction.textures.iter().any(|(p, _)| p.starts_with("map\\data\\generated_roads\\e_") && p.ends_with("_ca.paa")));
-        assert!(junction.textures.iter().any(|(p, _)| p.ends_with("paint_ca.paa")));
-        for (p, image) in &junction.textures {
-            assert!(names.contains(p.as_str()), "{p}");
-            assert_eq!(image.rgba.len(), (image.width * image.height * 4) as usize);
+        let folder = "map\\data\\generated_roads\\";
+        for kind in ["e_", "c_", "p_", "m_"] {
+            assert!(junction.textures.iter().any(|(p, _)| p.starts_with(&format!("{folder}{kind}")) && p.ends_with("_ca.paa")), "{kind}");
         }
-        // The game's own materials, so the normal and specular maps keep their scale too.
+        // Each made colour is on faces; its normal and specular maps are named by a material
+        // made with it, from the road's own, which the faces take.
+        let materials: BTreeSet<&str> = visual.faces.iter().map(|f| f.material.as_str()).collect();
+        for (p, image) in &junction.textures {
+            assert_eq!(image.rgba.len(), (image.width * image.height * 4) as usize);
+            if p.ends_with("_ca.paa") {
+                assert!(names.contains(p.as_str()), "{p}");
+            } else {
+                assert!(p.ends_with("_nohq.paa") || p.ends_with("_sm.paa"), "{p}");
+                assert!(junction.materials.iter().any(|(m, text)| materials.contains(m.as_str()) && text.contains(p.as_str())), "{p}");
+            }
+        }
+        for (m, text) in &junction.materials {
+            assert!(m.ends_with(".rvmat") && text.contains("NormalMapSpecularMap") && !text.contains("parts\\data\\asf"), "{m}: {text}");
+        }
+        // Materials as the game reads them, so the light falls on the junction as on the roads.
         assert!(visual.faces.iter().all(|f| f.material.ends_with(".rvmat")));
         // All faces face up, the later ones a little higher.
         for f in &visual.faces {
@@ -1285,7 +1378,7 @@ mod tests {
             assert!((q[1][0] - q[0][0]) * (q[2][2] - q[0][2]) - (q[2][0] - q[0][0]) * (q[1][2] - q[0][2]) > 0.0);
         }
         let lift = |name: &str| visual.faces.iter().find(|f| f.texture.contains(name)).map(|f| visual.points[f.vertices[0].point as usize].0[1]).unwrap();
-        assert!(lift("paint") > lift("asf3"));
+        assert!(lift("generated_roads\\m_") > lift("asf3"));
         // The same again: the same model and textures.
         let again = super::pieces(&n, &styles, Some(&textures), "Map");
         let j2 = again.iter().find(|p| p.model.lod(LOD_MEMORY).is_none()).unwrap();
