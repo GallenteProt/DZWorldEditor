@@ -4576,7 +4576,7 @@ fn map_config_window(app: &mut App, ctx: &egui::Context, open: &mut bool) {
                 ui.strong("world\\config.cpp");
                 if ui.button(icons::with(icons::COPY, &t("Copy"))).clicked() { copied = true; }
             });
-            let mut text = dz_core::export::world_config_text(&doc.world, false);
+            let mut text = dz_core::export::world_config_text(&doc.world, Some(app.db.root()), false);
             if copied { ui.ctx().copy_text(text.clone()); }
             let braces = text.matches('{').count() as i64 - text.matches('}').count() as i64;
             if braces != 0 {

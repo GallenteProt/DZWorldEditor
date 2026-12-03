@@ -12,7 +12,7 @@ use crate::i18n::{t, tf};
 use crate::panels::{about, hint};
 use crate::theme::{self, row, section};
 use dz_core::edit::Change;
-use dz_core::road_net::{self, RoadNet, RoadStyle};
+use dz_core::road_net::{self, structure, RoadNet, RoadStyle};
 use eframe::egui::{self, vec2, Color32, Pos2, Stroke};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -32,6 +32,9 @@ pub enum RoadSystem {
 pub struct NetPiece {
     pub key: u32,
     pub origin: [f32; 2],
+    /// Height of the origin of models that keep their shape (bridges, tunnels).
+    pub height: Option<f32>,
+    pub lies: crate::models::Lies,
     /// Farthest point from the origin, m.
     pub radius: f32,
     pub mesh: Arc<dayz_road_tool::mesh3d::ModelMesh>,
@@ -58,6 +61,10 @@ pub struct NetTool {
     /// The network the pieces were made for, and the one the layout was made for.
     made_for: Option<RoadNet>,
     laid_for: Option<RoadNet>,
+    /// The ground its bridges and tunnels were made on.
+    made_on: structure::Ground,
+    /// When the ground was last looked at for changes.
+    looked: Option<std::time::Instant>,
     /// The models being made in the background.
     job: Option<Job>,
     /// The road textures read for junctions, kept for the next changes.
@@ -66,6 +73,12 @@ pub struct NetTool {
     pub pieces: Vec<NetPiece>,
     /// The paved ground of the network as triangles on the map, to keep clutter off it.
     pub ground: Vec<[[f32; 2]; 3]>,
+    /// The terrain holes of its tunnels.
+    holes: dz_core::holes::Holes,
+    /// The same under the ends of bridges and tunnels, where no grass grows either.
+    pub under: Vec<[[f32; 2]; 3]>,
+    /// The middle of every road on a bridge or in a tunnel, with its height.
+    pub decks: Vec<(u64, Vec<[f32; 3]>)>,
     styles: HashMap<String, RoadStyle>,
     /// Renderer ids of the models made so far, by their contents.
     keys: HashMap<u64, u32>,
@@ -100,25 +113,53 @@ fn family(app: &App) -> String {
 struct Made {
     hash: u64,
     origin: [f32; 2],
+    height: Option<f32>,
     radius: f32,
+    lies: crate::models::Lies,
     over_roads: bool,
     mesh: Arc<dayz_road_tool::mesh3d::ModelMesh>,
     textures: Vec<(String, Arc<road_net::junction::Image>)>,
     materials: Vec<(String, String)>,
 }
 
+/// What is made for a network.
+struct Built {
+    models: Vec<Made>,
+    /// The terrain holes its tunnels need.
+    holes: dz_core::holes::Holes,
+    /// The ground close under bridges and tunnels.
+    under: Vec<[[f32; 2]; 3]>,
+    decks: Vec<(u64, Vec<[f32; 3]>)>,
+}
+
 /// Models being made in the background for a network.
 struct Job {
     net: RoadNet,
-    done: std::sync::mpsc::Receiver<Vec<Made>>,
+    ground: structure::Ground,
+    done: std::sync::mpsc::Receiver<Built>,
 }
 
 /// The models of network `net`, as the views draw them.
-fn make(net: &RoadNet, styles: &HashMap<String, RoadStyle>, textures: &road_net::junction::Textures, map_id: &str) -> Vec<Made> {
+fn make(net: &RoadNet, styles: &HashMap<String, RoadStyle>, textures: &road_net::junction::Textures, ground: &structure::Ground, map_id: &str) -> Vec<Made> {
     use rayon::prelude::*;
-    road_net::pieces(net, styles, Some(textures), map_id)
+    use crate::models::Lies;
+    let pieces = road_net::pieces(net, styles, Some(textures), ground, map_id);
+    let joints = road_net::joints(net, styles, ground, &pieces);
+    let mut pieces: Vec<_> = pieces
+        .into_iter()
+        .map(|p| {
+            let lies = match p.height {
+                None => Lies::OnGround,
+                Some(_) if p.over_roads => Lies::OnDeck,
+                Some(_) => Lies::Solid,
+            };
+            (p, lies)
+        })
+        .collect();
+    pieces.extend(joints.into_iter().map(|p| (p, Lies::OnDeck)));
+    pieces
         .into_par_iter()
-        .filter_map(|p| {
+        .filter_map(|(p, lies)| {
             let bytes = p.model.write();
             let mesh = dayz_road_tool::mesh3d::parse(&bytes).ok()?;
             let hash = {
@@ -128,19 +169,38 @@ fn make(net: &RoadNet, styles: &HashMap<String, RoadStyle>, textures: &road_net:
                 h.finish()
             };
             let radius = mesh.surfaces.iter().flat_map(|s| &s.positions).map(|q| q[0].hypot(q[2])).fold(0.0, f32::max);
-            Some(Made { hash, origin: p.origin, radius, over_roads: p.over_roads, mesh: Arc::new(mesh), textures: p.textures, materials: p.materials })
+            Some(Made { hash, origin: p.origin, height: p.height, radius, lies, over_roads: p.over_roads, mesh: Arc::new(mesh), textures: p.textures, materials: p.materials })
         })
         .collect()
+}
+
+/// Finds where the signs stand.
+fn place_signs(tool: &mut NetTool, net: &RoadNet, ground: &structure::Ground, db: &dz_core::model_info::ModelDb) {
+    tool.signs.clear();
+    for s in road_net::signs::placed(net, &tool.layout, ground) {
+        let k = match tool.sign_models.iter().position(|m| m.eq_ignore_ascii_case(&s.model)) {
+            Some(k) => k,
+            None => {
+                tool.sign_models.push(s.model.clone());
+                tool.sign_infos.push(db.get(&s.model));
+                tool.sign_models.len() - 1
+            }
+        };
+        tool.signs.push((k as u32, s));
+    }
 }
 
 /// Makes the layout again when the network changed, and its models in the background: their
 /// textures take a while, and the editor goes on meanwhile, showing the models made before.
 pub fn refresh(app: &mut App) {
-    let Some(doc) = &app.doc else {
+    let Some(doc) = &mut app.doc else {
         app.net.job = None;
         if !app.net.pieces.is_empty() || app.net.laid_for.is_some() {
             app.net.pieces.clear();
             app.net.ground.clear();
+            app.net.under.clear();
+            app.net.decks.clear();
+            app.net.holes.clear();
             app.net.signs.clear();
             app.net.layout = Default::default();
             app.net.made_for = None;
@@ -161,19 +221,8 @@ pub fn refresh(app: &mut App) {
             }
         }
         tool.layout = road_net::layout(net, &tool.styles);
-        tool.ground = ground_triangles(&tool.layout);
-        tool.signs.clear();
-        for s in road_net::signs::placed(net, &tool.layout) {
-            let k = match tool.sign_models.iter().position(|m| m.eq_ignore_ascii_case(&s.model)) {
-                Some(k) => k,
-                None => {
-                    tool.sign_models.push(s.model.clone());
-                    tool.sign_infos.push(app.db.get(&s.model));
-                    tool.sign_models.len() - 1
-                }
-            };
-            tool.signs.push((k as u32, s));
-        }
+        tool.ground = ground_triangles(net, &tool.layout);
+        place_signs(tool, net, &structure::Ground::around(net, &tool.layout, &doc.world.height), &app.db);
         tool.laid_for = Some(net.clone());
         tool.rev += 1;
     }
@@ -184,7 +233,7 @@ pub fn refresh(app: &mut App) {
         // A script waits for them (unless it measures frame times, which the user sees without waiting).
         let got = if app.autoscript.is_some() && app.perf.is_none() { job.done.recv().map_err(|_| TryRecvError::Disconnected) } else { job.done.try_recv() };
         let gone = matches!(got, Err(TryRecvError::Disconnected));
-        if let Ok(made) = got {
+        if let Ok(Built { models: made, holes, under, decks }) = got {
             let job = tool.job.take().unwrap();
             tool.pieces.clear();
             tool.over_roads.clear();
@@ -194,26 +243,54 @@ pub fn refresh(app: &mut App) {
                 if m.over_roads {
                     tool.over_roads.insert(key);
                 }
-                tool.pieces.push(NetPiece { key, origin: m.origin, radius: m.radius, mesh: m.mesh, textures: m.textures, materials: m.materials });
+                tool.pieces.push(NetPiece { key, origin: m.origin, height: m.height, lies: m.lies, radius: m.radius, mesh: m.mesh, textures: m.textures, materials: m.materials });
             }
             tool.made_for = Some(job.net);
+            tool.made_on = job.ground;
+            tool.under = under;
+            tool.decks = decks;
+            tool.holes = holes;
             tool.rev += 1;
         } else if gone {
             tool.job = None;
             tool.made_for = Some(net.clone());
         }
     }
-    if tool.job.is_none() && tool.made_for.as_ref() != Some(net) {
+    // Those that go with the models shown, also when a project is opened again and nothing has to
+    // be made for it.
+    if doc.world.tunnel_holes != tool.holes {
+        doc.world.tunnel_holes = tool.holes.clone();
+        doc.world.holes_rev += 1;
+    }
+    // Bridges and tunnels follow the ground they stand in.
+    let net = &doc.world.road_net;
+    let changed = tool.made_for.as_ref() != Some(net);
+    let built = net.edges.iter().any(|e| e.bridge.is_some() || e.tunnel.is_some());
+    let due = built && tool.looked.is_none_or(|t| t.elapsed().as_millis() > 250) || app.autoscript.is_some() && app.perf.is_none();
+    if tool.job.is_some() || !changed && !due {
+        return;
+    }
+    tool.looked = Some(std::time::Instant::now());
+    let ground = structure::Ground::of(&doc.world, &tool.layout);
+    if changed || tool.made_on != ground {
+        place_signs(tool, net, &ground, &app.db);
         let textures = tool.textures.get_or_insert_with(|| Arc::new(road_net::junction::Textures::new(root))).clone();
         textures.set_pictures(&doc.world.pictures);
         let (tx, rx) = std::sync::mpsc::channel();
         let (net, styles, map_id, ctx) = (net.clone(), tool.styles.clone(), doc.world.meta.map_id.clone(), app.ctx.clone());
-        tool.job = Some(Job { net: net.clone(), done: rx });
+        tool.job = Some(Job { net: net.clone(), ground: ground.clone(), done: rx });
         std::thread::Builder::new()
             .name("generated roads".into())
             .spawn(move || {
-                let made = make(&net, &styles, &textures, &map_id);
-                let _ = tx.send(made);
+                let made = make(&net, &styles, &textures, &ground, &map_id);
+                let lay = road_net::layout(&net, &styles);
+                let holes = road_net::tunnel::holes(&net, &lay, &ground);
+                let mut under = Vec::new();
+                for (road, stations) in road_net::built_on_ground(&net, &lay, &ground) {
+                    band(&road.outline_at(&stations), &mut under);
+                }
+                let decks = structure::Decks::of(&net, &lay, &ground).lines();
+                let _ = tx.send(Built { models: made, holes, under, decks });
                 ctx.request_repaint();
             })
             .ok();
@@ -223,18 +300,25 @@ pub fn refresh(app: &mut App) {
     }
 }
 
-/// The roads and junctions of a layout as triangles on the map.
-fn ground_triangles(lay: &road_net::Layout) -> Vec<[[f32; 2]; 3]> {
+/// The triangles of an outline that runs up the left side and back down the right.
+fn band(o: &[[f32; 2]], out: &mut Vec<[[f32; 2]; 3]>) {
+    let n = o.len() / 2;
+    for i in 0..n.saturating_sub(1) {
+        let (l0, l1, r0, r1) = (o[i], o[i + 1], o[2 * n - 1 - i], o[2 * n - 2 - i]);
+        out.push([l0, r0, r1]);
+        out.push([l0, r1, l1]);
+    }
+}
+
+/// The roads and junctions of a layout lying on the ground, as triangles on the map.
+fn ground_triangles(net: &RoadNet, lay: &road_net::Layout) -> Vec<[[f32; 2]; 3]> {
     let mut out = Vec::new();
     for e in &lay.edges {
-        // The outline runs up the left side and back down the right.
-        let o = e.outline();
-        let n = o.len() / 2;
-        for i in 0..n.saturating_sub(1) {
-            let (l0, l1, r0, r1) = (o[i], o[i + 1], o[2 * n - 1 - i], o[2 * n - 2 - i]);
-            out.push([l0, r0, r1]);
-            out.push([l0, r1, l1]);
+        // Grass grows under bridges and over tunnels.
+        if net.edge(e.edge).is_some_and(|e| e.bridge.is_some() || e.tunnel.is_some()) {
+            continue;
         }
+        band(&e.outline(), &mut out);
     }
     for j in &lay.junctions {
         for k in 0..j.outline.len() {
@@ -244,12 +328,21 @@ fn ground_triangles(lay: &road_net::Layout) -> Vec<[[f32; 2]; 3]> {
     out
 }
 
+/// Height of road `edge` at `p` (of any road there without one): of its bridge or tunnel, or else
+/// of the ground.
+fn level(tool: &NetTool, world: &dz_core::world::World, edge: Option<u64>, p: [f32; 2]) -> f32 {
+    let far = |q: &[f32; 3]| (q[0] - p[0]).hypot(q[2] - p[1]);
+    let near = tool.decks.iter().filter(|d| edge.is_none_or(|e| e == d.0)).flat_map(|d| &d.1).min_by(|a, b| far(a).total_cmp(&far(b)));
+    let reach = if edge.is_some() { 30.0 } else { 1.0 };
+    near.filter(|q| far(q) < reach).map_or_else(|| world.height.sample(p[0], p[1]), |q| q[1])
+}
+
 /// The node under the mouse, within a few points of it.
-fn node_at(net: &RoadNet, world: &dz_core::world::World, v: &View, mouse: Pos2) -> Option<u64> {
-    net.nodes
+fn node_at(tool: &NetTool, world: &dz_core::world::World, v: &View, mouse: Pos2) -> Option<u64> {
+    world.road_net.nodes
         .iter()
         .filter_map(|n| {
-            let s = v.project([n.pos[0], world.height.sample(n.pos[0], n.pos[1]) + 0.2, n.pos[1]])?;
+            let s = screen(tool, world, v, None, n.pos)?;
             let d = s.distance(mouse);
             (d < 10.0).then_some((n.id, d))
         })
@@ -262,7 +355,7 @@ fn edge_at(tool: &NetTool, world: &dz_core::world::World, v: &View, mouse: Pos2,
     let mut best: Option<(u64, [f32; 2], f32)> = None;
     for e in &tool.layout.edges {
         let line = e.centre();
-        let screen: Vec<Option<Pos2>> = line.iter().map(|p| v.project([p[0], world.height.sample(p[0], p[1]) + 0.2, p[1]])).collect();
+        let screen: Vec<Option<Pos2>> = line.iter().map(|p| screen(tool, world, v, Some(e.edge), *p)).collect();
         for k in 1..line.len() {
             let (Some(a), Some(b)) = (screen[k - 1], screen[k]) else { continue };
             let ab = b - a;
@@ -305,7 +398,7 @@ fn road_point(tool: &NetTool, p: [f32; 2], max: f32) -> Option<(u64, [f32; 2])> 
 pub fn snap(app: &App, v: &View, mouse: Pos2, p: [f32; 2]) -> [f32; 2] {
     let Some(doc) = &app.doc else { return p };
     let world = &doc.world;
-    if let Some(n) = node_at(&world.road_net, world, v, mouse).and_then(|id| world.road_net.node(id)) {
+    if let Some(n) = node_at(&app.net, world, v, mouse).and_then(|id| world.road_net.node(id)) {
         return n.pos;
     }
     edge_at(&app.net, world, v, mouse, p).map_or(p, |(_, q)| q)
@@ -350,8 +443,9 @@ fn plus_of(tool: &NetTool, edge: u64) -> Option<[f32; 2]> {
     line.get(line.len() / 2).copied()
 }
 
-fn screen(world: &dz_core::world::World, v: &View, p: [f32; 2]) -> Option<Pos2> {
-    v.project([p[0], world.height.sample(p[0], p[1]) + 0.2, p[1]])
+/// Where a point of the network (of road `edge`) is on the screen.
+fn screen(tool: &NetTool, world: &dz_core::world::World, v: &View, edge: Option<u64>, p: [f32; 2]) -> Option<Pos2> {
+    v.project([p[0], level(tool, world, edge, p) + 0.2, p[1]])
 }
 
 /// Editing generated roads, as classic routes are edited: click a road to select it, drag its
@@ -397,15 +491,15 @@ pub fn edit_input(app: &mut App, ctx: &egui::Context, resp: &egui::Response, v: 
     }
     let world = &doc.world;
     if resp.drag_started_by(egui::PointerButton::Primary) {
-        if let Some(id) = press.and_then(|p| node_at(&world.road_net, world, v, p)) {
+        if let Some(id) = press.and_then(|p| node_at(tool, world, v, p)) {
             tool.selected = Some(id);
             tool.drag = Some((id, world.road_net.clone()));
         }
         return;
     }
     if resp.clicked() {
-        let on_node = node_at(&world.road_net, world, v, mouse);
-        let on_plus = tool.selected_edge.and_then(|e| Some((e, plus_of(tool, e)?))).filter(|(_, p)| screen(world, v, *p).is_some_and(|s| s.distance(mouse) < 9.0));
+        let on_node = node_at(tool, world, v, mouse);
+        let on_plus = tool.selected_edge.and_then(|e| Some((e, plus_of(tool, e)?))).filter(|(e, p)| screen(tool, world, v, Some(*e), *p).is_some_and(|s| s.distance(mouse) < 9.0));
         let before = world.road_net.clone();
         let net = &mut doc.world.road_net;
         if let Some(id) = on_node {
@@ -467,6 +561,15 @@ pub fn draw(app: &App, painter: &egui::Painter, v: &View, world: &dz_core::world
             outline.push(first);
         }
         let stroke = if selected { Stroke::new(2.0_f32, Color32::from_rgb(255, 170, 40)) } else { Stroke::new(1.0_f32, edge_colour) };
+        if tool.decks.iter().any(|d| d.0 == e.edge) {
+            let line: Vec<Option<Pos2>> = outline.iter().map(|p| screen(tool, world, v, Some(e.edge), *p)).collect();
+            for w in line.windows(2) {
+                if let [Some(a), Some(b)] = w {
+                    painter.line_segment([*a, *b], stroke);
+                }
+            }
+            continue;
+        }
         crate::viewport::draw_polyline(painter, v, world, &outline, stroke);
     }
     for j in &tool.layout.junctions {
@@ -500,7 +603,7 @@ pub fn draw(app: &App, painter: &egui::Painter, v: &View, world: &dz_core::world
     }
     let ends: Vec<u64> = tool.selected_edge.filter(|_| editing).and_then(|e| net.edge(e)).map_or(Vec::new(), |e| vec![e.a, e.b]);
     for n in &net.nodes {
-        let Some(s) = screen(world, v, n.pos) else { continue };
+        let Some(s) = screen(tool, world, v, None, n.pos) else { continue };
         if !v.rect.expand(20.0).contains(s) {
             continue;
         }
@@ -511,7 +614,7 @@ pub fn draw(app: &App, painter: &egui::Painter, v: &View, world: &dz_core::world
         painter.circle_filled(s, if marked { 7.0 } else if handle { 5.0 } else { 3.5 }, colour);
     }
     // The + adding a point in the middle of the selected road, as on a classic route.
-    if let Some(c) = tool.selected_edge.filter(|_| editing).and_then(|e| plus_of(tool, e)).and_then(|p| screen(world, v, p)) {
+    if let Some(c) = tool.selected_edge.filter(|_| editing).and_then(|e| screen(tool, world, v, Some(e), plus_of(tool, e)?)) {
         let col = Color32::from_rgb(255, 170, 40);
         painter.circle_stroke(c, 6.0, Stroke::new(1.0_f32, col));
         painter.text(c, egui::Align2::CENTER_CENTER, "+", egui::FontId::proportional(12.0), col);
@@ -526,7 +629,7 @@ pub fn instances(tool: &NetTool, v: &View, world: &dz_core::world::World, mut fo
         let (dx, dz) = (p.origin[0] - v.eye[0], p.origin[1] - v.eye[2]);
         let far = if v.ortho { dx.abs() - p.radius > half || dz.abs() - p.radius > half } else { dx.hypot(dz) - p.radius > 3000.0 };
         if !far {
-            found(p, [p.origin[0], world.height.sample(p.origin[0], p.origin[1]), p.origin[1]]);
+            found(p, [p.origin[0], p.height.unwrap_or_else(|| world.height.sample(p.origin[0], p.origin[1])), p.origin[1]]);
         }
     }
 }
@@ -592,6 +695,7 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
                     }
                     doc.history.push(t("Road type"), Change::RoadNet(before));
                 }
+                built_rows(ui, &mut doc.world.road_net, &mut doc.history, &mut app.net.mark_before, edge);
                 let length = app.net.layout.edges.iter().find(|s| s.edge == edge).map_or(50.0, |s| s.length() as f32);
                 let half = app.net.styles.get(&e.family).map_or(4.5, |s| s.width * 0.5);
                 mark_rows(ui, &mut doc.world.road_net, &mut doc.history, &mut app.net.mark_before, edge, length, half, &mut doc.world.pictures, &mut app.status);
@@ -791,6 +895,82 @@ fn sign_rows(ui: &mut egui::Ui, net: &mut RoadNet, history: &mut dz_core::edit::
         }
     }
     settle(net, history, before, settled, "Road signs");
+}
+
+/// A choice of one of `list` (id and name), kept by its id; `usual` is offered for none of them.
+fn choice(ui: &mut egui::Ui, salt: &str, label: &str, value: &mut String, usual: bool, list: &[(&str, &str)]) {
+    row(ui, label, |ui| {
+        let w = ui.available_width();
+        let name = |id: &str| list.iter().find(|x| x.0 == id).map_or_else(|| t("As usual"), |x| t(x.1));
+        egui::ComboBox::from_id_salt(salt).selected_text(name(value)).width(w).truncate().show_ui(ui, |ui| {
+            if usual {
+                ui.selectable_value(value, String::new(), t("As usual"));
+            }
+            for (id, n) in list {
+                ui.selectable_value(value, id.to_string(), t(n));
+            }
+        });
+    });
+}
+
+/// Whether road `edge` lies on the ground, on a bridge or in a tunnel, and how those are built.
+fn built_rows(ui: &mut egui::Ui, net: &mut RoadNet, history: &mut dz_core::edit::History, before: &mut Option<RoadNet>, edge: u64) {
+    use road_net::{bridge, tunnel};
+    let Some((mut b, mut u)) = net.edge(edge).map(|e| (e.bridge.clone(), e.tunnel.clone())) else { return };
+    let materials: Vec<(&str, &str)> = structure::MATERIALS.iter().map(|m| (m.id, m.name)).collect();
+    let mut settled = true;
+    let mut number = |ui: &mut egui::Ui, label: String, tip: String, value: &mut f32, range: std::ops::RangeInclusive<f32>| {
+        row(ui, &label, |ui| {
+            let r = ui.add(crate::theme::ValueField::new(value, range)).on_hover_text(tip);
+            settled &= !r.dragged() && !r.has_focus();
+        });
+    };
+    let mut way = if b.is_some() { "bridge" } else if u.is_some() { "tunnel" } else { "ground" }.to_string();
+    choice(ui, "net_built", &t("The road runs"), &mut way, false, &[("ground", "On the ground"), ("bridge", "On a bridge"), ("tunnel", "Through a tunnel")]);
+    match way.as_str() {
+        "bridge" => (b, u) = (b.or_else(|| Some(bridge::Bridge::default())), None),
+        "tunnel" => (b, u) = (None, u.or_else(|| Some(tunnel::Tunnel::default()))),
+        _ => (b, u) = (None, None),
+    }
+    if let Some(b) = &mut b {
+        let mut kind = bridge::kind(&b.kind).id.to_string();
+        choice(ui, "net_bridge_kind", &t("Kind"), &mut kind, false, &bridge::KINDS.iter().map(|k| (k.id, k.name)).collect::<Vec<_>>());
+        if kind != bridge::kind(&b.kind).id {
+            *b = bridge::Bridge { rise: b.rise, walk: b.walk, ..bridge::Bridge::new(&kind) };
+        }
+        choice(ui, "net_bridge_material", &t("Material"), &mut b.material, true, &materials);
+        choice(ui, "net_bridge_rail", &t("Railing"), &mut b.rail, true, bridge::RAILS);
+        number(ui, t("Between piers"), t("Metres from pier to pier."), &mut b.span, 4.0..=80.0);
+        number(ui, t("Rise"), t("How much higher than its ends the middle of the bridge is, in metres: for a road over another road."), &mut b.rise, 0.0..=30.0);
+        number(ui, t("Walkways"), t("Metres added on each side of the road."), &mut b.walk, 0.0..=8.0);
+        number(ui, t("Solid below"), t("Where there is less room than this under the bridge, in metres, it is filled with a wall."), &mut b.solid, 0.2..=12.0);
+        row(ui, &t("Surface of its own"), |ui| {
+            ui.checkbox(&mut b.bare, "").on_hover_text(t("Planks, stone or concrete instead of the road's own surface."));
+        });
+    }
+    if let Some(u) = &mut u {
+        let mut kind = tunnel::kind(&u.kind).id.to_string();
+        choice(ui, "net_tunnel_kind", &t("Kind"), &mut kind, false, &tunnel::KINDS.iter().map(|k| (k.id, k.name)).collect::<Vec<_>>());
+        u.kind = kind;
+        choice(ui, "net_tunnel_material", &t("Walls"), &mut u.material, true, &materials);
+        choice(ui, "net_tunnel_portal", &t("Entrance"), &mut u.portal, false, tunnel::PORTALS);
+        choice(ui, "net_tunnel_portal_material", &t("Entrance material"), &mut u.portal_material, true, &materials);
+        number(ui, t("Height"), t("Metres over the road."), &mut u.height, 2.2..=20.0);
+        number(ui, t("Walkways"), t("Metres added on each side of the road."), &mut u.walk, 0.0..=8.0);
+        number(ui, t("Dip"), t("How much lower than its ends the middle of the tunnel is, in metres."), &mut u.dip, 0.0..=40.0);
+        number(ui, t("Lamps every"), t("Metres between lamps; 0 for none."), &mut u.lamps, 0.0..=100.0);
+        row(ui, &t("Dug into the slope"), |ui| {
+            ui.checkbox(&mut u.cutting, "").on_hover_text(t("The road goes into the hill between walls, and the tunnel begins where there is enough earth over it. Without it the tunnel is as long as the road."));
+        });
+        hint(ui, &t("Put the ends of the road at the foot of the hill, on both sides. The terrain holes it needs are made by themselves."));
+    }
+    if net.edge(edge).is_some_and(|e| (&e.bridge, &e.tunnel) != (&b, &u)) {
+        if before.is_none() {
+            *before = Some(net.clone());
+        }
+        net.set_built(edge, b, u);
+    }
+    settle(net, history, before, settled, "Bridge or tunnel");
 }
 
 /// The markings painted along road `edge` (`length` m long, `half` its half width): where each

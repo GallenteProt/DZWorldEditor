@@ -282,7 +282,7 @@ pub fn model(edge: &NetEdge, shape: &EdgeShape, style: &RoadStyle, textures: Opt
     // Lifted above the road: binarising must not move it to the middle of its faces.
     geometry.set_property("autocenter", "0");
     geometry.add_uv_set();
-    Some(Piece { origin: [origin[0] as f32, origin[1] as f32], model: Model { lods: vec![visual, geometry] }, textures: made, materials, over_roads: true })
+    Some(Piece { origin: [origin[0] as f32, origin[1] as f32], height: None, underground: false, model: Model { lods: vec![visual, geometry] }, textures: made, materials, over_roads: true })
 }
 
 #[cfg(test)]

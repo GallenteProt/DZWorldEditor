@@ -1829,7 +1829,7 @@ impl App {
             let mut r = self.renderer.lock().unwrap();
             r.reset_terrain(&world.height);
             r.set_mask(&world.mask);
-            r.set_holes(&world.holes, world.height.cols, world.height.rows);
+            r.set_holes(&world);
             r.set_satellite(world.satellite.as_ref());
         }
         // The surfaces as the game shows them go over the painted mask once the world is open.
@@ -1931,7 +1931,7 @@ impl App {
                 {
                     let mut r = app.renderer.lock().unwrap();
                     r.reset_terrain(&doc.world.height);
-                    r.set_holes(&doc.world.holes, doc.world.height.cols, doc.world.height.rows);
+                    r.set_holes(&doc.world);
                 }
                 let cell = format!("{:.2}", doc.world.meta.terrain_cell);
                 let n = doc.world.meta.terrain_size.to_string();

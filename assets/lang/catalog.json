@@ -15608,5 +15608,265 @@
   "de": "Unterbrochene Linie (P-1)",
   "pl": "Linia przerywana (P-1)",
   "ru": "Прерывистая линия (P-1)"
+ },
+ "As usual": {
+  "de": "Wie üblich",
+  "pl": "Jak zwykle",
+  "ru": "Как обычно"
+ },
+ "The road runs": {
+  "de": "Die Straße verläuft",
+  "pl": "Droga biegnie",
+  "ru": "Дорога идёт"
+ },
+ "Material": {
+  "de": "Material",
+  "pl": "Materiał",
+  "ru": "Материал"
+ },
+ "Railing": {
+  "de": "Geländer",
+  "pl": "Barierka",
+  "ru": "Ограждение"
+ },
+ "Between piers": {
+  "de": "Zwischen den Pfeilern",
+  "pl": "Między filarami",
+  "ru": "Между опорами"
+ },
+ "Metres from pier to pier.": {
+  "de": "Meter von Pfeiler zu Pfeiler.",
+  "pl": "Metry od filaru do filaru.",
+  "ru": "Метры от опоры до опоры."
+ },
+ "Rise": {
+  "de": "Überhöhung",
+  "pl": "Wzniesienie",
+  "ru": "Подъём"
+ },
+ "How much higher than its ends the middle of the bridge is, in metres: for a road over another road.": {
+  "de": "Um wie viele Meter die Mitte der Brücke höher liegt als ihre Enden: für eine Straße über einer anderen.",
+  "pl": "O ile metrów środek mostu jest wyżej niż jego końce: przydatne, gdy droga biegnie nad inną drogą.",
+  "ru": "На сколько метров середина моста выше его концов: для дороги над другой дорогой."
+ },
+ "Walkways": {
+  "de": "Gehwege",
+  "pl": "Chodniki",
+  "ru": "Тротуары"
+ },
+ "Metres added on each side of the road.": {
+  "de": "Meter, die auf jeder Seite der Straße dazukommen.",
+  "pl": "Metry dodane po każdej stronie drogi.",
+  "ru": "Метры, добавленные с каждой стороны дороги."
+ },
+ "Solid below": {
+  "de": "Gefüllt unter",
+  "pl": "Zabudowa poniżej",
+  "ru": "Заполнение ниже"
+ },
+ "Where there is less room than this under the bridge, in metres, it is filled with a wall.": {
+  "de": "Wo unter der Brücke weniger Platz ist als so viele Meter, füllt ihn eine Mauer.",
+  "pl": "Tam, gdzie pod mostem jest mniej miejsca niż tyle metrów, wypełnia je mur.",
+  "ru": "Там, где под мостом меньше места, чем столько метров, его заполняет стена."
+ },
+ "Surface of its own": {
+  "de": "Eigener Belag",
+  "pl": "Własna nawierzchnia",
+  "ru": "Своё покрытие"
+ },
+ "Planks, stone or concrete instead of the road's own surface.": {
+  "de": "Bohlen, Stein oder Beton statt des Straßenbelags.",
+  "pl": "Deski, kamień lub beton zamiast nawierzchni drogi.",
+  "ru": "Доски, камень или бетон вместо покрытия дороги."
+ },
+ "Walls": {
+  "de": "Wände",
+  "pl": "Ściany",
+  "ru": "Стены"
+ },
+ "Entrance": {
+  "de": "Portal",
+  "pl": "Wjazd",
+  "ru": "Въезд"
+ },
+ "Entrance material": {
+  "de": "Material des Portals",
+  "pl": "Materiał wjazdu",
+  "ru": "Материал въезда"
+ },
+ "Metres over the road.": {
+  "de": "Meter über der Straße.",
+  "pl": "Metry nad drogą.",
+  "ru": "Метры над дорогой."
+ },
+ "Dip": {
+  "de": "Absenkung",
+  "pl": "Obniżenie",
+  "ru": "Понижение"
+ },
+ "How much lower than its ends the middle of the tunnel is, in metres.": {
+  "de": "Um wie viele Meter die Mitte des Tunnels tiefer liegt als seine Enden.",
+  "pl": "O ile metrów środek tunelu jest niżej niż jego końce.",
+  "ru": "На сколько метров середина туннеля ниже его концов."
+ },
+ "Lamps every": {
+  "de": "Lampen alle",
+  "pl": "Lampy co",
+  "ru": "Лампы через"
+ },
+ "Metres between lamps; 0 for none.": {
+  "de": "Meter zwischen den Lampen; 0 für keine.",
+  "pl": "Metry między lampami; 0 oznacza brak lamp.",
+  "ru": "Метры между лампами; 0 — без ламп."
+ },
+ "Dug into the slope": {
+  "de": "In den Hang gegraben",
+  "pl": "Wcięty w zbocze",
+  "ru": "Врезан в склон"
+ },
+ "The road goes into the hill between walls, and the tunnel begins where there is enough earth over it. Without it the tunnel is as long as the road.": {
+  "de": "Die Straße führt zwischen Mauern in den Hang, und der Tunnel beginnt, wo genug Erde über ihm liegt. Sonst ist der Tunnel so lang wie die Straße.",
+  "pl": "Droga wchodzi w zbocze między murami, a tunel zaczyna się tam, gdzie jest nad nim dość ziemi. Bez tego tunel jest tak długi jak droga.",
+  "ru": "Дорога входит в склон между стенами, а туннель начинается там, где над ним достаточно земли. Без этого туннель такой же длины, как дорога."
+ },
+ "Put the ends of the road at the foot of the hill, on both sides. The terrain holes it needs are made by themselves.": {
+  "de": "Setze die Enden der Straße an den Fuß des Hügels, auf beiden Seiten. Die nötigen Geländelöcher entstehen von selbst.",
+  "pl": "Ustaw końce drogi u podnóża wzgórza, po obu stronach. Potrzebne dziury w terenie robią się same.",
+  "ru": "Поставьте концы дороги у подножия холма с обеих сторон. Нужные дыры в рельефе появятся сами."
+ },
+ "On a bridge": {
+  "de": "Auf einer Brücke",
+  "pl": "Mostem",
+  "ru": "По мосту"
+ },
+ "Through a tunnel": {
+  "de": "Durch einen Tunnel",
+  "pl": "Tunelem",
+  "ru": "Через туннель"
+ },
+ "Bridge or tunnel": {
+  "de": "Brücke oder Tunnel",
+  "pl": "Most lub tunel",
+  "ru": "Мост или туннель"
+ },
+ "Concrete": {
+  "de": "Beton",
+  "pl": "Beton",
+  "ru": "Бетон"
+ },
+ "Old concrete": {
+  "de": "Alter Beton",
+  "pl": "Stary beton",
+  "ru": "Старый бетон"
+ },
+ "Concrete panels": {
+  "de": "Betonplatten",
+  "pl": "Płyty betonowe",
+  "ru": "Бетонные плиты"
+ },
+ "Pale stone": {
+  "de": "Heller Stein",
+  "pl": "Jasny kamień",
+  "ru": "Светлый камень"
+ },
+ "Stone blocks": {
+  "de": "Steinquader",
+  "pl": "Bloki kamienne",
+  "ru": "Каменные блоки"
+ },
+ "Rough stone": {
+  "de": "Grober Stein",
+  "pl": "Surowy kamień",
+  "ru": "Грубый камень"
+ },
+ "Brick": {
+  "de": "Ziegel",
+  "pl": "Cegła",
+  "ru": "Кирпич"
+ },
+ "Green steel": {
+  "de": "Grüner Stahl",
+  "pl": "Zielona stal",
+  "ru": "Зелёная сталь"
+ },
+ "Red steel": {
+  "de": "Roter Stahl",
+  "pl": "Czerwona stal",
+  "ru": "Красная сталь"
+ },
+ "Rusty steel": {
+  "de": "Rostiger Stahl",
+  "pl": "Zardzewiała stal",
+  "ru": "Ржавая сталь"
+ },
+ "Planks": {
+  "de": "Bohlen",
+  "pl": "Deski",
+  "ru": "Доски"
+ },
+ "Timber": {
+  "de": "Holz",
+  "pl": "Drewno",
+  "ru": "Дерево"
+ },
+ "Beams": {
+  "de": "Balken",
+  "pl": "Belkowy",
+  "ru": "Балочный"
+ },
+ "Arches": {
+  "de": "Bögen",
+  "pl": "Łukowy",
+  "ru": "Арочный"
+ },
+ "Steel girders": {
+  "de": "Stahlträger",
+  "pl": "Dźwigary stalowe",
+  "ru": "Стальные балки"
+ },
+ "Steel truss": {
+  "de": "Stahlfachwerk",
+  "pl": "Kratownica stalowa",
+  "ru": "Стальная ферма"
+ },
+ "Wooden": {
+  "de": "Aus Holz",
+  "pl": "Drewniany",
+  "ru": "Деревянный"
+ },
+ "Wall": {
+  "de": "Mauer",
+  "pl": "Mur",
+  "ru": "Стена"
+ },
+ "Bars": {
+  "de": "Stangen",
+  "pl": "Pręty",
+  "ru": "Прутья"
+ },
+ "No railing": {
+  "de": "Kein Geländer",
+  "pl": "Bez barierki",
+  "ru": "Без ограждения"
+ },
+ "Vaulted": {
+  "de": "Gewölbt",
+  "pl": "Sklepiony",
+  "ru": "Сводчатый"
+ },
+ "Rectangular": {
+  "de": "Rechteckig",
+  "pl": "Prostokątny",
+  "ru": "Прямоугольный"
+ },
+ "Stepped wall": {
+  "de": "Stufenmauer",
+  "pl": "Mur schodkowy",
+  "ru": "Ступенчатая стена"
+ },
+ "Frame": {
+  "de": "Rahmen",
+  "pl": "Rama",
+  "ru": "Рама"
  }
 }

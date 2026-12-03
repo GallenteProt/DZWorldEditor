@@ -95,6 +95,8 @@ pub fn visual_proxies(b: &[u8]) -> Result<Vec<(String, [f32; 12])>, String> {
 pub const LOD_GEOMETRY: f32 = 1e13;
 pub const LOD_MEMORY: f32 = 1e15;
 pub const LOD_ROADWAY: f32 = 3e15;
+pub const LOD_VIEW: f32 = 6e15;
+pub const LOD_FIRE: f32 = 7e15;
 
 /// Point flag: the game lays the point on the terrain.
 pub const POINT_ON_SURFACE: u32 = 1;
@@ -294,6 +296,43 @@ impl Lod {
             }
         }
         self.tags.push((name.into(), data));
+    }
+
+    /// A selection `ComponentNN` for each closed part of a geometry LOD: faces that share
+    /// points belong to one part.
+    pub fn add_components(&mut self) {
+        // Each point's part, by the lowest point it is joined to.
+        let mut part: Vec<u32> = (0..self.points.len() as u32).collect();
+        fn root(part: &mut [u32], mut i: u32) -> u32 {
+            while part[i as usize] != i {
+                part[i as usize] = part[part[i as usize] as usize];
+                i = part[i as usize];
+            }
+            i
+        }
+        for f in &self.faces {
+            let a = root(&mut part, f.vertices[0].point);
+            for v in &f.vertices[1..f.count.min(4) as usize] {
+                let b = root(&mut part, v.point);
+                let (lo, hi) = (a.min(b), a.max(b));
+                part[hi as usize] = root(&mut part, lo);
+            }
+        }
+        let of: Vec<u32> = (0..self.points.len() as u32).map(|i| root(&mut part, i)).collect();
+        let mut names: Vec<u32> = of.clone();
+        names.sort_unstable();
+        names.dedup();
+        for (k, name) in names.iter().enumerate() {
+            let mut data: Vec<u8> = of.iter().map(|p| (p == name) as u8).collect();
+            data.extend(self.faces.iter().map(|f| (of[f.vertices[0].point as usize] == *name) as u8));
+            self.tags.push((format!("Component{:02}", k + 1), data));
+        }
+    }
+
+    /// The `#Mass#` tag: `total` kilograms spread over the points.
+    pub fn add_mass(&mut self, total: f32) {
+        let each = total / self.points.len().max(1) as f32;
+        self.tags.push(("#Mass#".into(), self.points.iter().flat_map(|_| each.to_le_bytes()).collect()));
     }
 
     /// A tag with no data, such as `#Mass#` on an empty geometry LOD.

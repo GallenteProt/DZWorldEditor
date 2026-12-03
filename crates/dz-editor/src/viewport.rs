@@ -1042,12 +1042,18 @@ fn prepare_objects_for(app: &mut App, v: &View, top: bool, which: u8) -> ObjectD
     ghost_requests.sort_unstable();
     ghost_requests.dedup();
     // The generated roads, unturned on the ground: their points follow the terrain.
-    let mut net_requests: Vec<(u32, Arc<dayz_road_tool::mesh3d::ModelMesh>, Vec<(String, Arc<dz_core::road_net::junction::Image>)>, Vec<(String, String)>)> = Vec::new();
+    let mut net_requests: Vec<(u32, Arc<dayz_road_tool::mesh3d::ModelMesh>, Vec<(String, Arc<dz_core::road_net::junction::Image>)>, Vec<(String, String)>, crate::models::Lies)> = Vec::new();
     if !v.ortho || (app.settings.top_models && v.mpp < 1.5) {
         let unturned = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
         crate::road_net_ui::instances(&app.net, v, world, |p, at| match renderer.best_lod(p.key, 0) {
-            Some((lod, _)) => write_instance(instances.entry((p.key, lod)).or_default(), &unturned, at, [1.0, 1.0, 1.0, 0.0]),
-            None => net_requests.push((p.key, p.mesh.clone(), p.textures.clone(), p.materials.clone())),
+            Some((lod, _)) => {
+                write_instance(instances.entry((p.key, lod)).or_default(), &unturned, at, [1.0, 1.0, 1.0, 0.0]);
+                // Bridges throw shadows; roads lie flat.
+                if p.lies == crate::models::Lies::Solid && (at[0] - v.eye[0]).hypot(at[2] - v.eye[2]) < shadow_range + p.radius {
+                    write_instance(shadow.entry((p.key, lod)).or_default(), &unturned, at, [1.0, 1.0, 1.0, 0.0]);
+                }
+            }
+            None => net_requests.push((p.key, p.mesh.clone(), p.textures.clone(), p.materials.clone(), p.lies)),
         });
     }
     // The signs beside them, standing on the ground as placed objects do.
@@ -1059,7 +1065,7 @@ fn prepare_objects_for(app: &mut App, v: &View, top: bool, which: u8) -> ObjectD
             let d = (s.x - v.eye[0]).hypot(s.z - v.eye[2]);
             let far = if v.ortho { !close_top || (s.x - v.eye[0]).abs() > half || (s.z - v.eye[2]).abs() > half } else { d > 1500.0 };
             let Some(info) = app.net.sign_infos.get(*k as usize).filter(|_| !far) else { continue };
-            let o = Obj { x: s.x, z: s.z, elevation: 0.0, yaw: s.yaw, pitch: 0.0, roll: 0.0, scale: 1.0, model: 0, flags: 0 };
+            let o = Obj { x: s.x, z: s.z, elevation: s.elevation, yaw: s.yaw, pitch: 0.0, roll: 0.0, scale: 1.0, model: 0, flags: 0 };
             let y0 = ObjectStore::origin_y(&o, &world.height);
             let (m, y) = placed_matrix(&o, info, &world.height, y0);
             let id = crate::road_net_ui::SIGN_BASE + k;
@@ -1165,7 +1171,7 @@ fn prepare_objects_for(app: &mut App, v: &View, top: bool, which: u8) -> ObjectD
                 }
             });
             // Nor does it grow on generated roads.
-            for tri in &app.net.ground {
+            for tri in app.net.ground.iter().chain(&app.net.under) {
                 let (lo_x, hi_x) = (tri[0][0].min(tri[1][0]).min(tri[2][0]), tri[0][0].max(tri[1][0]).max(tri[2][0]));
                 let (lo_z, hi_z) = (tri[0][1].min(tri[1][1]).min(tri[2][1]), tri[0][1].max(tri[1][1]).max(tri[2][1]));
                 let (x0, x1) = ((lo_x.floor() as i32 - ox).max(0), (hi_x.ceil() as i32 - ox).min(side as i32 - 1));
@@ -1276,8 +1282,8 @@ fn prepare_objects_for(app: &mut App, v: &View, top: bool, which: u8) -> ObjectD
     for (m, l, path) in to_load {
         app.loader.request((m, l), &path);
     }
-    for (key, mesh, textures, materials) in net_requests {
-        app.loader.request_mesh((key, 0), mesh, textures, materials);
+    for (key, mesh, textures, materials, lies) in net_requests {
+        app.loader.request_mesh((key, 0), mesh, textures, materials, lies);
     }
     for (k, l) in sign_requests {
         if let Some(path) = app.net.sign_models.get(k as usize).cloned() {
@@ -5396,7 +5402,7 @@ fn shortcuts(app: &mut App, ctx: &egui::Context) {
     if let Some(d) = &app.doc {
         if app.holes_seen != d.world.holes_rev {
             app.holes_seen = d.world.holes_rev;
-            app.renderer.lock().unwrap().set_holes(&d.world.holes, d.world.height.cols, d.world.height.rows);
+            app.renderer.lock().unwrap().set_holes(&d.world);
         }
     }
     let keys = app.settings.keys.clone();
@@ -6701,6 +6707,24 @@ pub fn run_script(app: &mut App, ctx: &egui::Context) {
                         let pos = |id: u64| net.node(id).map_or([f32::MAX; 2], |n| n.pos);
                         let toward = |e: &dz_core::road_net::NetEdge| { let o = pos(if e.a == node { e.b } else { e.a }); (o[0] - nums[2]).hypot(o[1] - nums[3]) };
                         app.net.selected_edge = net.edges.iter().filter(|e| e.a == node || e.b == node).min_by(|a, b| toward(a).total_cmp(&toward(b))).map(|e| e.id);
+                    }
+                }
+            }
+        }
+        // `netbridge x z {json}`: the road nearest (x, z) runs on a bridge with those settings;
+        // `nettunnel` the same through a tunnel. Without settings it lies on the ground again.
+        "netbridge" | "nettunnel" if nums.len() >= 2 => {
+            if let Some(doc) = &mut app.doc {
+                let near = |e: &dz_core::road_net::EdgeShape| e.centre().iter().map(|p| (p[0] - nums[0]).hypot(p[1] - nums[1])).fold(f32::MAX, f32::min);
+                let id = app.net.layout.edges.iter().min_by(|a, b| near(a).total_cmp(&near(b))).map(|e| e.edge);
+                let json = arg.find('{').map(|k| &arg[k..]);
+                let net = &mut doc.world.road_net;
+                if let Some(e) = net.edges.iter_mut().find(|e| Some(e.id) == id) {
+                    (e.bridge, e.tunnel) = (None, None);
+                    match json {
+                        Some(j) if cmd == "netbridge" => e.bridge = serde_json::from_str(j).map_err(|e| eprintln!("{e}")).ok(),
+                        Some(j) => e.tunnel = serde_json::from_str(j).map_err(|e| eprintln!("{e}")).ok(),
+                        _ => {}
                     }
                 }
             }

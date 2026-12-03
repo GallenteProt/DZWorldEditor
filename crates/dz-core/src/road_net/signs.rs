@@ -9,6 +9,7 @@
 //! pole stands at the model's middle, so a sign turned by yaw (clockwise, as Terrain Builder
 //! turns objects) faces along (-sin yaw, -cos yaw).
 
+use super::structure::{Decks, Ground, KERB};
 use super::{add, cross, left, mul, sub, Layout, RoadNet, P};
 
 /// Folder of the game's traffic signs.
@@ -40,12 +41,14 @@ pub fn preset_name(model: &str) -> Option<&'static str> {
     PRESETS.iter().find(|(_, f)| preset_model(f).eq_ignore_ascii_case(model.trim())).map(|(n, _)| *n)
 }
 
-/// A sign where it stands: its model, its place on the map and its yaw (degrees, clockwise).
+/// A sign where it stands: its model, its place on the map, its height over the ground (on
+/// bridges and in tunnels) and its yaw (degrees, clockwise).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlacedSign {
     pub model: String,
     pub x: f32,
     pub z: f32,
+    pub elevation: f32,
     pub yaw: f32,
 }
 
@@ -68,9 +71,11 @@ fn exit(poly: &[P], from: P, dir: P) -> Option<f64> {
     best
 }
 
-/// Every sign of the network where it stands, by the layout made for it.
-pub fn placed(net: &RoadNet, lay: &Layout) -> Vec<PlacedSign> {
+/// Every sign of the network where it stands, by the layout made for it and the ground round its
+/// bridges and tunnels.
+pub fn placed(net: &RoadNet, lay: &Layout, ground: &Ground) -> Vec<PlacedSign> {
     let mut out = Vec::new();
+    let decks = Decks::of(net, lay, ground);
     for (i, shape) in lay.edges.iter().enumerate() {
         let Some(edge) = net.edge(shape.edge) else { continue };
         let length = shape.curve.length();
@@ -92,9 +97,14 @@ pub fn placed(net: &RoadNet, lay: &Layout) -> Vec<PlacedSign> {
                 let out_dir = if starts { h } else { mul(h, -1.0) };
                 let side = if sign.left { mul(left(out_dir), -1.0) } else { left(out_dir) };
                 let beside = exit(&outline, p, side).filter(|_| !outline.is_empty()).unwrap_or(0.0).max(shape.half);
-                let at = add(p, mul(side, beside + sign.out as f64));
+                let s = if starts { d } else { length - d };
+                // On a bridge or in a tunnel it stands on the kerb, inside the railing.
+                let walk = edge.bridge.as_ref().map(|b| b.walk).or(edge.tunnel.as_ref().map(|t| t.walk)).filter(|_| s >= shape.from && s <= shape.to);
+                let away = walk.map_or(beside + sign.out as f64, |w| (beside + sign.out as f64).min(shape.half + w.max(0.0) as f64 - 0.45));
+                let at = add(p, mul(side, away));
+                let elevation = walk.and_then(|_| decks.height(i, at)).map_or(0.0, |h| h + KERB - ground.height(at));
                 let yaw = (-out_dir[0]).atan2(-out_dir[1]).to_degrees() + sign.turn as f64;
-                out.push(PlacedSign { model: sign.model.clone(), x: at[0] as f32, z: at[1] as f32, yaw: yaw.rem_euclid(360.0) as f32 });
+                out.push(PlacedSign { model: sign.model.clone(), x: at[0] as f32, z: at[1] as f32, elevation: elevation as f32, yaw: yaw.rem_euclid(360.0) as f32 });
             }
         }
     }
@@ -122,7 +132,7 @@ mod tests {
         n.set_signs(north, c, vec![RoadSign::new(&preset_model("sign_stop_new"))]);
         let styles: HashMap<String, RoadStyle> = [("asf2".to_string(), RoadStyle::builtin("asf2"))].into();
         let lay = layout(&n, &styles);
-        let signs = placed(&n, &lay);
+        let signs = placed(&n, &lay, &Ground::default());
         assert_eq!(signs.len(), 1);
         let sign = &signs[0];
         // The driver comes south down the north road and keeps right: the sign is west of the
@@ -146,7 +156,7 @@ mod tests {
         assert!(facing[1] > 0.99, "{facing:?}");
         // On the left, further back: east of the road, further north.
         n.set_signs(north, c, vec![RoadSign { left: true, back: 10.0, ..RoadSign::new(&preset_model("sign_stop_new")) }]);
-        let moved = &placed(&n, &lay)[0];
+        let moved = &placed(&n, &lay, &Ground::default())[0];
         assert!(moved.x > 104.5 && moved.z > sign.z + 8.0, "{moved:?}");
         assert_eq!(preset_name(&preset_model("sign_main_new")), Some("Priority road (D-1)"));
     }

@@ -1012,8 +1012,11 @@ pub struct World {
     pub mission: Option<Box<crate::mission::Mission>>,
     /// Terrain cells the game does not draw.
     pub holes: crate::holes::Holes,
-    /// Goes up whenever `holes` changes, so the view can follow.
+    /// Goes up whenever `holes` or `tunnel_holes` change, so the view can follow.
     pub holes_rev: u32,
+    /// Cells taken out for the tunnels of the road network, as last worked out for the views.
+    /// Not saved: they follow from the network and the ground.
+    pub tunnel_holes: crate::holes::Holes,
     /// Who made each terrain modifier, road and generator, by id, in team work. `None` until
     /// team work starts; what was there then has an empty author.
     pub authors: Option<std::collections::BTreeMap<u64, String>>,
@@ -1052,7 +1055,7 @@ impl World {
         Self {
             sat: Default::default(), mask_mods: Default::default(),
             holes: Default::default(),
-            holes_rev: 0, keypoints: Vec::new(), mission: None,
+            holes_rev: 0, tunnel_holes: Default::default(), keypoints: Vec::new(), mission: None,
             height: base.clone(),
             base,
             mask: MaskMap::new(mask_px, mask_px, 0),
@@ -1077,7 +1080,7 @@ impl World {
     }
     pub fn from_parts(meta: WorldMeta, base: Heightmap, mask: MaskMap, layers: Vec<SurfaceLayer>, satellite: Option<RgbImage>, objects: ObjectStore, modifiers: Vec<TerrainModifier>) -> Self {
         let next_modifier = modifiers.iter().map(|m| m.id).max().unwrap_or(0) + 1;
-        let mut w = Self { height: base.clone(), base, meta, mask, layers, satellite, sat: Default::default(), mask_mods: Default::default(), objects, modifiers, holes: Default::default(), holes_rev: 0, keypoints: Vec::new(), mission: None, object_layers: default_object_layers(), active_layer: 0, shape_layers: Vec::new(), active_shape_layer: 0, generators: Vec::new(), road_removed: Default::default(), road_added: Vec::new(), road_project: None, template_libraries: Vec::new(), routes: Vec::new(), road_net: Default::default(), pictures: Default::default(), authors: None, team_me: String::new(), team_unlocked: Default::default(), next_modifier };
+        let mut w = Self { tunnel_holes: Default::default(), height: base.clone(), base, meta, mask, layers, satellite, sat: Default::default(), mask_mods: Default::default(), objects, modifiers, holes: Default::default(), holes_rev: 0, keypoints: Vec::new(), mission: None, object_layers: default_object_layers(), active_layer: 0, shape_layers: Vec::new(), active_shape_layer: 0, generators: Vec::new(), road_removed: Default::default(), road_added: Vec::new(), road_project: None, template_libraries: Vec::new(), routes: Vec::new(), road_net: Default::default(), pictures: Default::default(), authors: None, team_me: String::new(), team_unlocked: Default::default(), next_modifier };
         w.recompose(None);
         w
     }
@@ -1089,6 +1092,7 @@ impl World {
             objects.intern(&m.path);
         }
         World {
+            tunnel_holes: Default::default(),
             meta: self.meta.clone(), base: self.ground().into_owned(), height: self.height.clone(), mask: self.mask.clone(),
             layers: self.layers.clone(), satellite: None, sat: Default::default(), mask_mods: Default::default(), objects, modifiers: Vec::new(), holes: Default::default(), holes_rev: 0, keypoints: Vec::new(), mission: None, object_layers: self.object_layers.clone(), active_layer: self.active_layer, shape_layers: Vec::new(), active_shape_layer: 0, generators: Vec::new(), road_removed: Default::default(), road_added: Vec::new(), road_project: None, template_libraries: Vec::new(), routes: Vec::new(), road_net: Default::default(), pictures: Default::default(), authors: None, team_me: self.team_me.clone(), team_unlocked: self.team_unlocked.clone(), next_modifier: self.next_modifier,
         }
@@ -1320,7 +1324,11 @@ impl World {
     }
     /// The terrain is not drawn here.
     pub fn is_hole(&self, x: f32, z: f32) -> bool {
-        !self.holes.is_empty() && x >= 0.0 && z >= 0.0 && self.holes.contains(&[(x / self.height.cell) as u32, (z / self.height.cell) as u32])
+        if x < 0.0 || z < 0.0 || self.holes.is_empty() && self.tunnel_holes.is_empty() {
+            return false;
+        }
+        let cell = [(x / self.height.cell) as u32, (z / self.height.cell) as u32];
+        self.holes.contains(&cell) || self.tunnel_holes.contains(&cell)
     }
     pub fn layer_index(&self, name: &str) -> Option<usize> {
         self.layers.iter().position(|l| l.name.eq_ignore_ascii_case(name))

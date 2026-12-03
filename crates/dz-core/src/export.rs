@@ -552,22 +552,24 @@ fn object_matrix(o: &crate::objects::Obj, c: [f32; 3], y: f32) -> [f32; 12] {
 /// ground as placed objects do, with the models of them `db` does not know.
 pub fn generated_road_objects(w: &World, db: &ModelDb, root: &Path, first: u32) -> Result<(Vec<WrpObject>, Vec<String>)> {
     let styles = crate::road_net::styles(Some(root), &w.road_net);
-    let placed = crate::road_net::write_models(&w.road_net, &styles, root, &w.meta.map_id, &w.pictures)?;
+    let lay = crate::road_net::layout(&w.road_net, &styles);
+    let ground = crate::road_net::structure::Ground::of(w, &lay);
+    let placed = crate::road_net::write_models(&w.road_net, &styles, root, &w.meta.map_id, &w.pictures, &ground)?;
     let mut out: Vec<WrpObject> = placed
         .into_iter()
-        .map(|(model, [x, z])| {
-            let y = w.height.sample(x, z) - w.meta.sea_level;
-            WrpObject { matrix: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, x, y, z], id: 0, model, underground: false }
+        .map(|p| {
+            let [x, z] = p.origin;
+            let y = p.height.unwrap_or_else(|| w.height.sample(x, z)) - w.meta.sea_level;
+            WrpObject { matrix: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, x, y, z], id: 0, model: p.model, underground: p.underground }
         })
         .collect();
     let mut missing = BTreeSet::new();
-    let lay = crate::road_net::layout(&w.road_net, &styles);
-    for s in crate::road_net::signs::placed(&w.road_net, &lay) {
+    for s in crate::road_net::signs::placed(&w.road_net, &lay, &ground) {
         let info = db.get(&s.model);
         if !info.known {
             missing.insert(s.model.clone());
         }
-        let o = crate::objects::Obj { x: s.x, z: s.z, elevation: 0.0, yaw: s.yaw, pitch: 0.0, roll: 0.0, scale: 1.0, model: 0, flags: 0 };
+        let o = crate::objects::Obj { x: s.x, z: s.z, elevation: s.elevation, yaw: s.yaw, pitch: 0.0, roll: 0.0, scale: 1.0, model: 0, flags: 0 };
         let y = ObjectStore::origin_y(&o, &w.height) - w.meta.sea_level;
         out.push(WrpObject { matrix: object_matrix(&o, info.center, y), id: 0, model: s.model, underground: false });
     }
@@ -700,8 +702,8 @@ fn indented(text: &str, indent: &str) -> String {
 }
 
 /// The world config (config.cpp of the world folder) of a map, from the project and the
-/// settings of its config.
-pub fn world_config_text(w: &World, has_navmesh: bool) -> String {
+/// settings of its config. `root` is the work drive.
+pub fn world_config_text(w: &World, root: Option<&Path>, has_navmesh: bool) -> String {
     let id = &w.meta.map_id;
     let cfg = &w.meta.config;
     let size = w.meta.size_m();
@@ -749,7 +751,8 @@ pub fn world_config_text(w: &World, has_navmesh: bool) -> String {
         nm += "\t\t};\n";
         nm
     };
-    let holes = if w.holes.is_empty() { String::new() } else { crate::holes::class_text(&w.holes, "\t\t") };
+    let holes = crate::road_net::tunnel::all_holes(w, root);
+    let holes = if holes.is_empty() { String::new() } else { crate::holes::class_text(&holes, "\t\t") };
     let names = crate::keypoints::names_text(&w.keypoints, "\t\t\t");
     let base = cfg.base.class();
     let mut addons = vec!["DZ_Data".to_string(), cfg.base.addon().to_string()];
@@ -880,7 +883,7 @@ pub fn write_ce(w: &World, target: &Path) -> Result<bool> {
 
 pub fn write_configs(w: &World, target: &Path, has_navmesh: bool) -> Result<()> {
     let id = &w.meta.map_id;
-    let world = world_config_text(w, has_navmesh);
+    let world = world_config_text(w, target.parent(), has_navmesh);
     atomic_write(&target.join("world").join("config.cpp"), world.as_bytes())?;
     let data = format!(
         "class CfgPatches\n{{\n\tclass {id}_data\n\t{{\n\t\tunits[]={{}};\n\t\tweapons[]={{}};\n\t\trequiredVersion=0.1;\n\t\trequiredAddons[]={{}};\n\t}};\n}};\n"
@@ -1027,8 +1030,9 @@ pub fn write_source(w: &World, db: &ModelDb, dir: &Path) -> Result<()> {
         s.save_png(&dir.join("satellite.png"))?;
     }
     atomic_write(&dir.join("layers.cfg"), crate::layers_cfg::write(&w.layers, "mapLegend.png").as_bytes())?;
-    if !w.holes.is_empty() {
-        atomic_write(&dir.join("holes.cfg"), crate::holes::class_text(&w.holes, "").as_bytes())?;
+    let holes = crate::road_net::tunnel::all_holes(w, Some(db.root()));
+    if !holes.is_empty() {
+        atomic_write(&dir.join("holes.cfg"), crate::holes::class_text(&holes, "").as_bytes())?;
     }
     use std::fmt::Write;
     let mut text = String::with_capacity(w.objects.len() * 80);
@@ -1263,7 +1267,7 @@ mod tests {
     #[test]
     fn the_world_config_takes_its_settings() {
         let mut w = World::new(WorldMeta::new("Isle", 64, 8.0), 10.0);
-        let plain = world_config_text(&w, false);
+        let plain = world_config_text(&w, None, false);
         assert!(plain.contains("class Isle: Enoch") && plain.contains("\"DZ_Data\",\"DZ_Worlds_Enoch\"") && plain.contains("description=\"Isle\"") && plain.contains("hasOcean=1"), "{plain}");
         assert!(plain.contains("centerPosition[]={256.0,256.0,"), "{plain}");
         w.meta.config.base = crate::world::BaseWorld::ChernarusPlus;
@@ -1274,7 +1278,7 @@ mod tests {
         w.meta.config.required_addons = vec!["MyMod_Data".into(), "DZ_Data".into()];
         w.meta.config.extra_world = "minTreesInForestSquare=10;\n\nclass Ambient {};".into();
         w.meta.config.extra_file = "class CfgMods {};".into();
-        let cfg = world_config_text(&w, false);
+        let cfg = world_config_text(&w, None, false);
         assert!(cfg.contains("class ChernarusPlus: CAWorld") && cfg.contains("class Isle: ChernarusPlus"), "{cfg}");
         assert!(cfg.contains("requiredAddons[]={\"DZ_Data\",\"DZ_Worlds_Chernarusplus\",\"MyMod_Data\"};"), "{cfg}");
         assert!(cfg.contains("description=\"The isle\"") && cfg.contains("hasOcean=0") && cfg.contains("centerPosition[]={100.0,200.0,"), "{cfg}");
@@ -1297,11 +1301,11 @@ mod tests {
         w.meta.config.stars_intensity = Some(0.3);
         w.meta.config.sound_map = Some(crate::world::SoundMapConfig { forest: 1.2, ..Default::default() });
         w.meta.config.navmesh_max_slope = Some(55.0);
-        let cfg = world_config_text(&w, false);
+        let cfg = world_config_text(&w, None, false);
         assert!(cfg.contains("MaxTide=2;") && cfg.contains("starsIntensity=0.3;"), "{cfg}");
         assert!(cfg.contains("class SoundMapValues: SoundMapValues") && cfg.contains("forest=1.2;"), "{cfg}");
         assert!(cfg.contains("maxSlope=55;"), "{cfg}");
-        let cfg = world_config_text(&w, false);
+        let cfg = world_config_text(&w, None, false);
         assert!(cfg.contains("class cfgCharacterScenes\n{\n\tclass Isle\n\t{\n\t\tclass harbour") && cfg.contains("position[]={100.0,200.0,1.5};") && cfg.contains("date[]={1984,10,28,9,0};"), "{cfg}");
         assert!(cfg.contains("cutscenes[]={\"IsleIntro\"};") && cfg.contains("startTime=\"6:30\";") && cfg.contains("ceFiles=\"Isle\\ce\";"), "{cfg}");
         assert!(cfg.contains("mapTextureClosed=\"Isle\\data\\map_co.paa\";") && cfg.contains("clutterDist=150;") && cfg.contains("minTreesInForestSquare=8;"), "{cfg}");
@@ -1317,10 +1321,10 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let mut w = World::new(WorldMeta::new("Ab", 64, 8.0), 10.0);
         // Without a mission the base world's economy stays.
-        assert!(!world_config_text(&w, false).contains("ceFiles"));
+        assert!(!world_config_text(&w, None, false).contains("ceFiles"));
         assert!(!write_ce(&w, d.path()).unwrap());
         w.mission = Some(Box::new(crate::mission::templates::new_mission(&w.meta)));
-        assert!(world_config_text(&w, false).contains("ceFiles=\"Ab\\ce\";"));
+        assert!(world_config_text(&w, None, false).contains("ceFiles=\"Ab\\ce\";"));
         assert!(write_ce(&w, d.path()).unwrap());
         let ce = d.path().join("ce");
         assert!(ce.join("db/types.xml").is_file() && ce.join("cfgeconomycore.xml").is_file() && ce.join("areaflags.map").is_file());
@@ -1328,7 +1332,7 @@ mod tests {
         assert!(std::fs::read_to_string(ce.join("config.cpp")).unwrap().contains("class Ab_CE"));
         // A folder named elsewhere wins.
         w.meta.config.ce_files = "Other\\ce".into();
-        assert!(world_config_text(&w, false).contains("ceFiles=\"Other\\ce\";"));
+        assert!(world_config_text(&w, None, false).contains("ceFiles=\"Other\\ce\";"));
         // Without the mission again, the folder goes; one the user made stays.
         w.mission = None;
         write_ce(&w, d.path()).unwrap();
@@ -1349,6 +1353,24 @@ mod tests {
         write_configs(&w, d.path(), false).unwrap();
         let cfg = std::fs::read_to_string(d.path().join("world/config.cpp")).unwrap();
         assert!(cfg.contains("class Holes") && cfg.contains("tiles[]={{3,4}};"), "{cfg}");
+    }
+
+    #[test]
+    fn the_holes_of_tunnels_go_into_the_world_config_too() {
+        let mut w = World::new(WorldMeta::new("Isle", 64, 8.0), 10.0);
+        // A ridge with a road through it.
+        for j in 0..64 {
+            for i in 28..36 {
+                w.height.set(i, j, 40.0);
+            }
+        }
+        assert!(!world_config_text(&w, None, false).contains("class Holes"));
+        let (a, b) = (w.road_net.add_node([190.0, 256.0]), w.road_net.add_node([320.0, 256.0]));
+        let e = w.road_net.connect(a, b, "asf2").unwrap();
+        w.road_net.set_built(e, None, Some(Default::default()));
+        assert!(world_config_text(&w, None, false).contains("class Holes"));
+        // They are worked out, not kept.
+        assert!(w.holes.is_empty());
     }
 
     #[test]

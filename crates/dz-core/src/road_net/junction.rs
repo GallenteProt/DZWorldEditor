@@ -90,6 +90,17 @@ impl Tex {
         }
         sum.map(|v| v / n.max(1.0))
     }
+    /// The colour at (u, v), repeating both ways, from 0 to 1.
+    pub(super) fn texel(&self, u: f64, v: f64) -> [f64; 3] {
+        let at = |t: f64, n: usize| {
+            let x = t.rem_euclid(1.0) * n as f64 - 0.5;
+            let i = x.floor();
+            ((i as isize).rem_euclid(n as isize) as usize, (i as isize + 1).rem_euclid(n as isize) as usize, x - i)
+        };
+        let ((x0, x1, a), (y0, y1, b)) = (at(u, self.w), at(v, self.h));
+        let px = |x: usize, y: usize, k: usize| self.rgba[(y * self.w + x) * 4 + k] as f64;
+        std::array::from_fn(|k| ((px(x0, y0, k) * (1.0 - a) + px(x1, y0, k) * a) * (1.0 - b) + (px(x0, y1, k) * (1.0 - a) + px(x1, y1, k) * a) * b) / 255.0)
+    }
     /// The pixel of column `x` at v (repeating), blended between the two nearest rows.
     fn pixel(&self, x: usize, v: f64) -> [f32; 4] {
         let y = v.rem_euclid(1.0) * self.h as f64 - 0.5;
@@ -309,6 +320,41 @@ impl Textures {
         });
         self.images.lock().unwrap().insert(key, image.clone());
         image
+    }
+
+    /// The ground of a tunnel's end as `tunnel::paint` paints it, from `lo` on; kept while it is
+    /// in use, as the other layers.
+    pub(super) fn ground(&self, look: &super::structure::Look, folder: &str, lo: P, size: P) -> (String, Arc<Image>) {
+        let key = format!("ground|{folder}|{lo:?}|{size:?}|{:016x}", fnv(format!("{look:?}").as_bytes()));
+        let found = self.layers.lock().unwrap().get(&key);
+        let l = found.unwrap_or_else(|| {
+            let image = Arc::new(super::tunnel::paint(self, look, lo, size));
+            let texture = format!("{folder}\\g_{:016x}_co.paa", fnv(&image.rgba));
+            let l = Arc::new(Layered { texture: texture.clone(), material: String::new(), made: vec![(texture, image)], materials: Vec::new() });
+            self.layers.lock().unwrap().put(key, l.clone());
+            l
+        });
+        l.made[0].clone()
+    }
+
+    /// The texture of a surface of the ground, as small as still shows it `pixels` across, and
+    /// its mean colour (0 to 1).
+    pub(super) fn surface(&self, name: &str, pixels: f64) -> Option<(Arc<Tex>, [f64; 3])> {
+        let mut t = self.get(name)?;
+        self.used.lock().unwrap().insert(Path::new(name.trim().trim_start_matches(['\\', '/'])).with_extension("paa").to_string_lossy().to_ascii_lowercase());
+        while t.w as f64 * 0.5 >= pixels && t.w >= 16 && t.h >= 16 && t.w % 2 == 0 && t.h % 2 == 0 {
+            let (w, h) = (t.w / 2, t.h / 2);
+            let px = |x: usize, y: usize, k: usize| t.rgba[(y * t.w + x) * 4 + k] as u16;
+            let rgba = (0..w * h * 4)
+                .map(|i| {
+                    let (x, y, k) = (i / 4 % w * 2, i / 4 / w * 2, i % 4);
+                    ((px(x, y, k) + px(x + 1, y, k) + px(x, y + 1, k) + px(x + 1, y + 1, k) + 2) / 4) as u8
+                })
+                .collect();
+            t = Arc::new(Tex { w, h, rgba });
+        }
+        let mean = t.mean(0.0, 1.0).map(|v| v / 255.0);
+        Some((t, mean))
     }
 
     fn get(&self, name: &str) -> Option<Arc<Tex>> {
@@ -1496,7 +1542,7 @@ fn assemble(groups: &[Group], outline: &[P], roadway: &[[u32; 3]], cuts: &[(P, P
     let uv: Vec<[f32; 2]> = outline.iter().map(|p| [((p[0] - lo[0]) / 10.0) as f32, ((p[1] - lo[1]) / 10.0) as f32]).collect();
     road.add_triangles(&pts, &uv, roadway, POINT_ON_SURFACE, surface, "");
     road.add_uv_set();
-    Piece { origin: [origin[0] as f32, origin[1] as f32], model: Model { lods: vec![visual, geometry, road] }, textures: Vec::new(), materials: Vec::new(), over_roads: false }
+    Piece { origin: [origin[0] as f32, origin[1] as f32], height: None, underground: false, model: Model { lods: vec![visual, geometry, road] }, textures: Vec::new(), materials: Vec::new(), over_roads: false }
 }
 
 #[cfg(test)]
@@ -1562,7 +1608,7 @@ mod tests {
         for (name, n) in &cases {
             let styles = styles(Some(root), n);
             let lay = super::super::layout(n, &styles);
-            let all = pieces(n, &styles, Some(&textures), "test");
+            let all = pieces(n, &styles, Some(&textures), &Default::default(), "test");
             let piece = all.iter().find(|p| !p.textures.is_empty()).expect("a junction");
             let made: HashMap<String, Arc<Image>> = piece.textures.iter().map(|(k, i)| (k.to_ascii_lowercase(), i.clone())).collect();
             let visual = piece.model.lod(0.0).unwrap();
@@ -1769,13 +1815,13 @@ mod tests {
         let textures = Textures::new(root);
         let edge = layout(&n, &st).junctions[0].arms[0].edge;
         n.set_marking(edge, c, Marking::GiveWayTriangles);
-        let first = pieces(&n, &st, Some(&textures), "test");
+        let first = pieces(&n, &st, Some(&textures), &Default::default(), "test");
         let painted = textures.layers.lock().unwrap().kept.len();
         assert!(painted > 3);
         let mut place = n.mark_place(edge, c);
         place.thick = 1.6;
         n.set_mark_place(edge, c, place);
-        let second = pieces(&n, &st, Some(&textures), "test");
+        let second = pieces(&n, &st, Some(&textures), &Default::default(), "test");
         assert_eq!(textures.layers.lock().unwrap().kept.len(), painted);
         // The very same images, not painted again.
         let names = |p: &[Piece]| p.iter().flat_map(|p| p.textures.iter().map(|t| t.0.clone())).collect::<Vec<_>>();
@@ -1784,7 +1830,7 @@ mod tests {
         assert!(shared);
         // A wider corner paints the corners again, and the old ones are kept for a while.
         n.node_mut(c).unwrap().corner = 9.0;
-        pieces(&n, &st, Some(&textures), "test");
+        pieces(&n, &st, Some(&textures), &Default::default(), "test");
         assert!(textures.layers.lock().unwrap().kept.len() > painted);
     }
 }

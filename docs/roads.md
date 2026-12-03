@@ -70,6 +70,25 @@ road follows any curve and roads meet at any angle.
 * A picture of one's own is taken into the project (the `pictures` folder beside `project.dzwe`),
   wherever the file was: it goes with the project, its backups and [team work](team-work.md), and
   Build packs it into the map. The same picture taken twice is kept once.
+* **Bridges**: select a road and set **The road runs** to **On a bridge**. The deck runs level or in
+  an even slope from one end to the other while the ground falls away under it, so put the road's
+  points on the banks. Kinds: beams, arches, steel girders, steel truss and wooden, all made with
+  the game's own textures. Set the **Material**, the **Railing** (or none), the distance **Between
+  piers**, the **Rise** of its middle (for a road over another road), **Walkways** on both sides,
+  how low it must be to be **Solid below**, and whether it has a **Surface of its own** (planks,
+  stone or concrete) instead of the road's.
+* **Tunnels**: set **The road runs** to **Through a tunnel** and put the ends of the road at the
+  foot of the hill, on both sides. Kinds: vaulted, rectangular and round. Set the **Walls**, the
+  **Entrance** (wall, stepped wall or frame) and its material, the **Height**, **Walkways**, the
+  **Dip** of its middle and **Lamps every** so many metres. With **Dug into the slope** the road
+  goes into the hill between walls, and the tunnel begins where there is enough earth over it. The
+  terrain holes are made by themselves, and the ground round the entrance is put back and painted
+  like the surfaces there. No grass grows on that part. They follow the road and the terrain, and
+  holes painted by hand stay as they are.
+* Roads joined end to end make one bridge or tunnel and are set together. Markings, signs and
+  walkways work on them too.
+* Lamps glow but do not light the road. To make a tunnel dark inside in the game, put an
+  *Underground trigger* round it in the [mission editor](mission-editor.md); it is not added by itself.
 * After a change the editor makes the models again in the background, so editing goes on
   without waiting: the views show the new ones as soon as they are ready. Only what changed is
   painted again; moving a line or a sign paints nothing.
@@ -77,18 +96,19 @@ road follows any curve and roads meet at any angle.
   (corners, paving, fading road ends, paint and pictures, each with its normal and specular map and
   material, so the light falls on them as on the roads) into `P:\<map>\data\generated_roads` and
   puts the models into the map, like the game's road parts: they lie on the terrain.
-* **Where the textures come from.** Roads between junctions and signs use the game's own files,
-  named by their path; nothing is copied. The textures of junctions and markings are made from the
-  game's road textures and materials (Bohemia Interactive's, under the DayZ Public License): they
-  are changed (cut, scaled, mirrored, evened out, given edges that fade out) and packed into your
-  map. Build writes `NOTICE.txt` beside them, with the textures they come from, what was changed
-  and the licence, and packs it into the map too. The licence allows this for DayZ only and not for
-  commercial purposes, and asks that the changed textures stay under it: when you publish the map,
-  say so in its description too (for example, "Road junction textures are made from DayZ textures
-  by Bohemia Interactive, changed, under the DayZ Public License"), do not sell the map or access
-  to it, and do not put terms on these textures that the licence does not allow.
+* **Where the textures come from.** Roads between junctions, signs, bridges and the walls of tunnels
+  use the game's own files, named by their path; nothing is copied. The textures of junctions and
+  markings, and of the ground round tunnels, are made from the game's textures and materials
+  (Bohemia Interactive's, under the DayZ Public License): they are changed (cut, scaled, mirrored,
+  evened out, given edges that fade out) and packed into your map. Build writes `NOTICE.txt` beside
+  them, with the textures they come from, what was changed and the licence, and packs it into the
+  map too. The licence allows this for DayZ only and not for commercial purposes, and asks that the
+  changed textures stay under it: when you publish the map, say so in its description too (for
+  example, "Road junction textures are made from DayZ textures by Bohemia Interactive, changed,
+  under the DayZ Public License"), do not sell the map or access to it, and do not put terms on
+  these textures that the licence does not allow.
 
-Not there yet: bridges, end pieces, Terrain Builder export of these roads, and terrain grading under
+Not there yet: end pieces, Terrain Builder export of these roads, and terrain grading under
 them.
 
 [Back to the guide](guide.md)

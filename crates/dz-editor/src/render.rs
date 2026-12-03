@@ -1301,7 +1301,7 @@ pub struct MeshData {
     /// Vertices follow the terrain, as road parts do in the game.
     pub conform: bool,
     pub water: bool,
-    /// Lies flat on the ground and is blended over it.
+    /// Lies flat on the ground (or, when it does not `conform`, on another model) and is blended over it.
     pub decal: bool,
 }
 
@@ -1788,11 +1788,12 @@ impl Renderer {
     pub fn set_density(&mut self, width: usize, height: usize, data: Vec<u8>) {
         self.uploads.push(Upload::Density { width: width as i32, height: height as i32, data });
     }
-    pub fn set_holes(&mut self, holes: &dz_core::holes::Holes, cols: usize, rows: usize) {
+    pub fn set_holes(&mut self, w: &dz_core::world::World) {
+        let (cols, rows) = (w.height.cols, w.height.rows);
         let mut data = Vec::new();
-        if !holes.is_empty() {
+        if !w.holes.is_empty() || !w.tunnel_holes.is_empty() {
             data = vec![0u8; cols * rows];
-            for [x, y] in holes {
+            for [x, y] in w.holes.iter().chain(&w.tunnel_holes) {
                 if let Some(cell) = data.get_mut(*y as usize * cols + *x as usize) { *cell = 1; }
             }
         }
@@ -2778,7 +2779,7 @@ impl Renderer {
         for (key, first, count) in f.objects.shadow_groups.iter() {
             // Road parts and decals are laid on the ground when drawn; as they stand in the model
             // they would throw shadows from above it.
-            let Some(m) = self.models.get(key).filter(|m| !m.water && !m.conform && m.passes & (PASS_OPAQUE | PASS_DECAL) != 0) else { continue };
+            let Some(m) = self.models.get(key).filter(|m| !m.water && !m.conform && !m.decal && m.passes & (PASS_OPAQUE | PASS_DECAL) != 0) else { continue };
             gl.bind_vertex_array(Some(m.vao));
             Self::bind_mesh_instances(gl, buffer, *first);
             for ((start, n, tex, _), pass) in m.batches.iter().zip(&m.batch_pass) {
@@ -3139,7 +3140,7 @@ impl Renderer {
                     }
                     gl.bind_vertex_array(Some(m.vao));
                     Self::bind_mesh_instances(gl, buffer, *first);
-                    gl.uniform_1_i32(conform_u.as_ref(), if m.decal { 2 } else { m.conform as i32 });
+                    gl.uniform_1_i32(conform_u.as_ref(), if m.decal && m.conform { 2 } else { m.conform as i32 });
                     gl.uniform_1_f32(decal_lift_u.as_ref(), m.decal_lift);
                     for (((start, n, tex, mat), batch_pass), flip) in m.batches.iter().zip(&m.batch_pass).zip(&m.batch_inv) {
                         if *batch_pass != pass {
