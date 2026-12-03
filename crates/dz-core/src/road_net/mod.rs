@@ -57,6 +57,61 @@ pub struct NetNode {
     /// Radius of the rounded corners where roads meet here, m.
     #[serde(default = "default_corner")]
     pub corner: f32,
+    /// Corners with a radius of their own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub corners: Vec<OwnCorner>,
+    /// How gently the road bends through here: 1 as usual, more for a wider bend.
+    #[serde(default = "default_bend", skip_serializing_if = "is_default_bend")]
+    pub bend: f32,
+    /// Metres the road, and the terrain under it, is raised here; it comes down to the next nodes.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub raise: f32,
+}
+
+/// The radius of one corner of a junction: the one between roads `a` and `b`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OwnCorner {
+    pub a: u64,
+    pub b: u64,
+    pub radius: f32,
+}
+
+fn default_bend() -> f32 {
+    1.0
+}
+
+fn is_default_bend(v: &f32) -> bool {
+    *v == 1.0
+}
+
+fn is_zero(v: &f32) -> bool {
+    *v == 0.0
+}
+
+impl NetNode {
+    /// The radius of the corner between roads `a` and `b`.
+    pub fn corner_of(&self, a: u64, b: u64) -> f32 {
+        self.corners.iter().find(|c| (c.a, c.b) == (a, b) || (c.b, c.a) == (a, b)).map_or(self.corner, |c| c.radius)
+    }
+
+    /// Gives that corner a radius of its own, or none again.
+    pub fn set_corner(&mut self, a: u64, b: u64, radius: Option<f32>) {
+        self.corners.retain(|c| (c.a, c.b) != (a, b) && (c.b, c.a) != (a, b));
+        self.corners.extend(radius.map(|radius| OwnCorner { a, b, radius }));
+    }
+}
+
+/// A road from one junction (or end) to the next, through the nodes between.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WholeRoad {
+    /// The lowest id of its parts: it stays while that part does.
+    pub id: u64,
+    pub edges: Vec<u64>,
+    pub nodes: Vec<u64>,
+    pub family: String,
+    pub line: Vec<[f32; 2]>,
+    /// The parts of the line that lie on the ground, not on a bridge or in a tunnel.
+    pub on_ground: Vec<Vec<[f32; 2]>>,
 }
 
 /// A road between two nodes.
@@ -229,6 +284,8 @@ pub const MODEL_FOLDER: &str = "generated_roads";
 
 /// Most a road may turn, in degrees, and still go on through a junction as the same road.
 const THROUGH_TURN: f64 = 45.0;
+/// The same where all roads come from one side: the outer two go on as each other.
+const OUTER_TURN: f64 = 100.0;
 
 /// Distance between the cross-sections of a road, m.
 const STEP: f64 = 2.0;
@@ -248,7 +305,7 @@ impl RoadNet {
 
     pub fn add_node(&mut self, pos: [f32; 2]) -> u64 {
         let id = self.new_id();
-        self.nodes.push(NetNode { id, pos, corner: DEFAULT_CORNER });
+        self.nodes.push(NetNode { id, pos, corner: DEFAULT_CORNER, corners: Vec::new(), bend: 1.0, raise: 0.0 });
         id
     }
 
@@ -287,6 +344,75 @@ impl RoadNet {
         self.nodes.retain(|n| used.contains(&n.id));
     }
 
+    /// The roads of the network, each from junction to junction.
+    pub fn whole_roads(&self) -> Vec<WholeRoad> {
+        let styles: HashMap<String, RoadStyle> = self.edges.iter().map(|e| (e.family.clone(), RoadStyle::builtin(&e.family))).collect();
+        let lines = lines(self, &styles);
+        let mut at: HashMap<u64, Vec<usize>> = HashMap::new();
+        for (i, e) in lines.edges.iter().enumerate() {
+            at.entry(e.a).or_default().push(i);
+            at.entry(e.b).or_default().push(i);
+        }
+        let mut done = vec![false; lines.edges.len()];
+        let mut out = Vec::new();
+        // Roads with an end first, then those that run round.
+        for rings in [false, true] {
+            for first in 0..lines.edges.len() {
+                let e = lines.edges[first];
+                let Some(start) = [e.a, e.b].into_iter().find(|n| rings || at[n].len() != 2).filter(|_| !done[first]) else { continue };
+                let mut road = WholeRoad { id: e.id, edges: Vec::new(), nodes: vec![start], family: e.family.clone(), line: Vec::new(), on_ground: Vec::new() };
+                let mut lay = false;
+                let (mut node, mut next) = (start, Some(first));
+                while let Some(i) = next {
+                    let (e, s) = (lines.edges[i], &lines.shapes[i]);
+                    done[i] = true;
+                    let forward = e.a == node;
+                    let n = (s.length() / 4.0).ceil().max(1.0) as usize;
+                    let begun = !road.line.is_empty();
+                    for k in usize::from(begun)..=n {
+                        let d = s.length() * k as f64 / n as f64;
+                        let p = s.curve.at(if forward { d } else { s.length() - d }).0;
+                        road.line.push([p[0] as f32, p[1] as f32]);
+                    }
+                    let lies = e.bridge.is_none() && e.tunnel.is_none();
+                    let part = &road.line[road.line.len() - n - 1..];
+                    match road.on_ground.last_mut().filter(|_| lay) {
+                        Some(l) if lies => l.extend_from_slice(&part[1..]),
+                        _ if lies => road.on_ground.push(part.to_vec()),
+                        _ => {}
+                    }
+                    lay = lies;
+                    road.id = road.id.min(e.id);
+                    road.edges.push(e.id);
+                    node = if forward { e.b } else { e.a };
+                    road.nodes.push(node);
+                    next = (at[&node].len() == 2).then(|| at[&node].iter().copied().find(|k| !done[*k])).flatten();
+                }
+                out.push(road);
+            }
+        }
+        out
+    }
+
+    /// Raises nodes by `by` metres with the terrain under their roads, which is shaped from now
+    /// on (as `grade` says) where it was not.
+    pub fn raise_nodes(&mut self, nodes: &[u64], by: f32, grade: bed::RoadGrade) {
+        for n in self.nodes.iter_mut().filter(|n| nodes.contains(&n.id)) {
+            n.raise = ((n.raise + by) * 100.0).round() / 100.0;
+        }
+        let bare: Vec<u64> = self.edges.iter().filter(|e| e.grade.is_none() && (nodes.contains(&e.a) || nodes.contains(&e.b))).map(|e| e.id).collect();
+        for e in &mut self.edges {
+            if let Some(g) = e.grade.as_mut().filter(|_| nodes.contains(&e.a) || nodes.contains(&e.b)) {
+                g.off = false;
+            }
+        }
+        for e in bare {
+            if self.edge(e).is_some_and(|e| e.grade.is_none()) {
+                self.set_grade(e, Some(grade));
+            }
+        }
+    }
+
     /// Puts a new node into a road at `pos`; the road becomes two of the same type. Its
     /// markings go with the part they lie on (by how far along the road `pos` is, as the
     /// crow flies), and its signs with their ends.
@@ -302,9 +428,16 @@ impl RoadNet {
         let marks_2 = marks_2.into_iter().map(|m| RoadMark { along: m.along - at, ..m }).collect();
         let n = self.add_node(pos);
         self.edges.retain(|x| x.id != id);
-        let first = self.new_id();
-        self.edges.push(NetEdge { id: first, a: e.a, b: n, family: e.family.clone(), mark_a: e.mark_a, mark_b: Marking::None, place_a: e.place_a, place_b: MarkPlace::default(), marks: marks_1, signs_a: e.signs_a.clone(), signs_b: Vec::new(), bridge: e.bridge.clone(), tunnel: e.tunnel.clone(), grade: e.grade });
+        // The first part stays the road it was, for what follows it.
+        self.edges.push(NetEdge { id, a: e.a, b: n, family: e.family.clone(), mark_a: e.mark_a, mark_b: Marking::None, place_a: e.place_a, place_b: MarkPlace::default(), marks: marks_1, signs_a: e.signs_a.clone(), signs_b: Vec::new(), bridge: e.bridge.clone(), tunnel: e.tunnel.clone(), grade: e.grade });
         let second = self.new_id();
+        for c in self.nodes.iter_mut().filter(|n| n.id == e.b).flat_map(|n| &mut n.corners) {
+            for k in [&mut c.a, &mut c.b] {
+                if *k == id {
+                    *k = second;
+                }
+            }
+        }
         self.edges.push(NetEdge { id: second, a: n, b: e.b, family: e.family, mark_a: Marking::None, mark_b: e.mark_b, place_a: MarkPlace::default(), place_b: e.place_b, marks: marks_2, signs_a: Vec::new(), signs_b: e.signs_b, bridge: e.bridge, tunnel: e.tunnel, grade: e.grade });
         Some(n)
     }
@@ -841,7 +974,21 @@ fn lines<'a>(net: &'a RoadNet, styles: &HashMap<String, RoadStyle>) -> Lines<'a>
             let (ka, kb) = (key(a), key(b));
             ka.0.total_cmp(&kb.0).then(ka.1.cmp(&kb.1)).then_with(|| (list[b].edge, list[b].starts).cmp(&(list[a].edge, list[a].starts)))
         });
-        if let Some((m, t)) = main.and_then(|m| Some((m, partner(m)?))) {
+        // All from one side: the two on the outside make one road round the others.
+        let outer = || {
+            let mut order: Vec<usize> = (0..list.len()).collect();
+            order.sort_by(|&a, &b| list[a].out[1].atan2(list[a].out[0]).total_cmp(&list[b].out[1].atan2(list[b].out[0])));
+            let widest = main.map(|m| half(edges[list[m].edge]))?;
+            (0..order.len()).map(|k| (order[k], order[(k + 1) % order.len()])).find(|&(a, b)| {
+                let (p, q) = (list[a].out, list[b].out);
+                let turn = cross(p, q).atan2(dot(p, q)).rem_euclid(2.0 * PI) - PI;
+                turn > 0.0
+                    && turn < OUTER_TURN.to_radians()
+                    && edges[list[a].edge].family == edges[list[b].edge].family
+                    && half(edges[list[a].edge]) > widest - 0.01
+            })
+        };
+        if let Some((m, t)) = main.and_then(|m| Some((m, partner(m)?))).or_else(outer) {
             through_pairs.insert(*node, [(list[m].edge, list[m].starts), (list[t].edge, list[t].starts)]);
         }
     }
@@ -859,10 +1006,11 @@ fn lines<'a>(net: &'a RoadNet, styles: &HashMap<String, RoadStyle>) -> Lines<'a>
                     list.iter().find(|a| (a.edge, a.starts) == o).map(|a| a.out)
                 })
             };
+            let bend = net.node(*node).map_or(1.0, |n| n.bend as f64);
             let t = if let Some(other) = other {
                 let t = sub(arm.out, other);
                 let straight = -dot(arm.out, other);
-                (if len(t) < 1e-3 { arm.out } else { unit(t) }, (0.5 * (1.0 + straight)).clamp(0.1, 1.0))
+                (if len(t) < 1e-3 { arm.out } else { unit(t) }, (0.5 * (1.0 + straight)).clamp(0.1, 1.0) * bend)
             } else {
                 (arm.out, 1.0)
             };
@@ -899,19 +1047,20 @@ fn lines<'a>(net: &'a RoadNet, styles: &HashMap<String, RoadStyle>) -> Lines<'a>
 /// with the node's radius between neighbouring roads, straight across where they part by
 /// half a turn or more. `limits` says how far each road may be cut back from each end.
 ///
-/// The corners are worked out along straight lines from the node to where the roads are cut,
+/// The corners are worked out along straight lines that run as the roads do where they are cut,
 /// so a road bending near the junction still meets its corners; the cut and the corners are
 /// found again along those lines a few times. Where a road is too short for the whole radius,
 /// its corners are made smaller.
 fn junction(node: &NetNode, list: &[Arm], edges: &[&NetEdge], shapes: &mut [EdgeShape], limits: &[[f64; 2]], pair: Option<&[(usize, bool); 2]>) -> Option<JunctionShape> {
     let c = [node.pos[0] as f64, node.pos[1] as f64];
-    let r = node.corner.max(0.0) as f64;
     let mut arms = list.to_vec();
     arms.sort_by(|a, b| a.out[1].atan2(a.out[0]).total_cmp(&b.out[1].atan2(b.out[0])));
     let n = arms.len();
     let limit: Vec<f64> = arms.iter().map(|a| limits[a.edge][if a.starts { 0 } else { 1 }]).collect();
     let widest = arms.iter().map(|a| shapes[a.edge].half).fold(0.0, f64::max);
     let mut dirs: Vec<P> = arms.iter().map(|a| a.out).collect();
+    // Where those lines begin: the node, or beside it when the road bends on its way out.
+    let mut origins: Vec<P> = vec![c; n];
     // Room on each road for its end to fade out over the roads it meets: past where its edges
     // cross theirs, and a few metres more for gravel and dirt meeting asphalt, which thin out
     // onto a strip of that asphalt before it.
@@ -937,7 +1086,7 @@ fn junction(node: &NetNode, list: &[Arm], edges: &[&NetEdge], shapes: &mut [Edge
     // edge as it bends, with no corner.
     let paired = |k: usize| pair.is_some_and(|p| p.contains(&(arms[k].edge, arms[k].starts)));
     let mut reach = vec![0.0f64; n];
-    for _ in 0..3 {
+    for _ in 0..8 {
         let mut reach_left = vec![0.0f64; n];
         let mut reach_right = vec![0.0f64; n];
         for i in 0..n {
@@ -953,7 +1102,7 @@ fn junction(node: &NetNode, list: &[Arm], edges: &[&NetEdge], shapes: &mut [Edge
                 continue;
             }
             // The left edge of arm i meets the right edge of arm j.
-            let rhs = sub(mul(left(dj), -hj), mul(left(di), hi));
+            let rhs = add(sub(origins[j], origins[i]), sub(mul(left(dj), -hj), mul(left(di), hi)));
             let det = -cross(di, dj);
             let s = cross(rhs, mul(dj, -1.0)) / det;
             let u = cross(di, rhs) / det;
@@ -961,9 +1110,10 @@ fn junction(node: &NetNode, list: &[Arm], edges: &[&NetEdge], shapes: &mut [Edge
             if s > limit[i] - 0.5 || u > limit[j] - 0.5 {
                 continue;
             }
+            let r = node.corner_of(edges[arms[i].edge].id, edges[arms[j].edge].id).max(0.0) as f64;
             let half_turn = (theta * 0.5).tan();
             let tan_len = (r / half_turn).min(limit[i] - 1.0 - s).min(limit[j] - 1.0 - u).max(0.0);
-            let corner = add(c, add(mul(left(di), hi), mul(di, s)));
+            let corner = add(origins[i], add(mul(left(di), hi), mul(di, s)));
             gaps[i] = Some((corner, s, u, tan_len, tan_len * half_turn));
             reach_left[i] = s + tan_len;
             reach_right[j] = u + tan_len;
@@ -972,12 +1122,10 @@ fn junction(node: &NetNode, list: &[Arm], edges: &[&NetEdge], shapes: &mut [Edge
             let shape = &shapes[arms[i].edge];
             let length = shape.curve.length();
             reach[i] = (reach_left[i].max(reach_right[i]) + 1.0).max(widest).max(room[i]).min(limit[i]);
-            // Along the straight line to where the road is cut.
-            let (p, _) = shape.curve.at(if arms[i].starts { reach[i] } else { length - reach[i] });
-            let to = sub(p, c);
-            if len(to) > 0.5 {
-                dirs[i] = unit(to);
-            }
+            // Along the way the road runs where it is cut.
+            let (p, d) = shape.curve.at(if arms[i].starts { reach[i] } else { length - reach[i] });
+            dirs[i] = if arms[i].starts { d } else { mul(d, -1.0) };
+            origins[i] = sub(p, mul(dirs[i], reach[i]));
         }
     }
     let mut corners: Vec<Vec<P>> = vec![Vec::new(); n];
@@ -1054,9 +1202,17 @@ fn junction(node: &NetNode, list: &[Arm], edges: &[&NetEdge], shapes: &mut [Edge
         // Along the left edge back to the rounded corner, round it, then out along the right
         // edge of the next road up to its cut.
         outline.extend(corners[i].iter().copied());
-        // Between a road and the one it goes on as, the side follows their edge as they bend.
+        // Between a road and the one it goes on as, the side follows their edge as they bend. So
+        // it does where all roads come from one side: round the node, not straight past it.
         let next = (i + 1) % n;
-        if corners[i].is_empty() && paired(i) && paired(next) {
+        let leaves = |k: usize| {
+            let sh = &shapes[arms[k].edge];
+            if arms[k].starts { sh.heading(0.0) } else { mul(sh.heading(sh.length()), -1.0) }
+        };
+        let (li, lj) = (leaves(i), leaves(next));
+        let turn = cross(li, lj).atan2(dot(li, lj)).rem_euclid(2.0 * PI) - PI;
+        let round = !(paired(i) && paired(next)) && turn > 0.1;
+        if corners[i].is_empty() && (round || paired(i) && paired(next)) {
             // The edge on a road's left (`true`) or right as it leaves the junction, `d` metres out.
             let edge_at = |k: usize, d: f64, out_left: bool| {
                 let sh = &shapes[arms[k].edge];
@@ -1066,6 +1222,16 @@ fn junction(node: &NetNode, list: &[Arm], edges: &[&NetEdge], shapes: &mut [Edge
             };
             for d in stations_between(reach[i], 0.0).into_iter().skip(1) {
                 outline.push(edge_at(i, d, true));
+            }
+            if round {
+                let (hi, hj) = (shapes[arms[i].edge].half, shapes[arms[next].edge].half);
+                let from = left(li)[1].atan2(left(li)[0]);
+                let steps = (turn / 0.15).ceil() as usize;
+                for k in 1..=steps {
+                    let t = k as f64 / steps as f64;
+                    let a = from + turn * t;
+                    outline.push(add(c, mul([a.cos(), a.sin()], hi + (hj - hi) * t)));
+                }
             }
             let back: Vec<f64> = stations_between(0.0, reach[next]);
             for d in back.iter().skip(1).take(back.len().saturating_sub(2)) {
@@ -1144,7 +1310,7 @@ fn junction(node: &NetNode, list: &[Arm], edges: &[&NetEdge], shapes: &mut [Edge
         }
     }
     let f = |p: P| [p[0] as f32, p[1] as f32];
-    Some(JunctionShape { node: node.id, center: f(c), outline: outline.into_iter().map(f).collect(), cuts, family, arms: out_arms, main, through, corner: r, corners: corner_list })
+    Some(JunctionShape { node: node.id, center: f(c), outline: outline.into_iter().map(f).collect(), cuts, family, arms: out_arms, main, through, corner: node.corner.max(0.0) as f64, corners: corner_list })
 }
 
 /// A generated model and where it stands: its origin on the map.
@@ -1765,6 +1931,36 @@ mod tests {
             let tris: f64 = triangulate(&o).iter().map(|t| cross(sub(o[t[1] as usize], o[t[0] as usize]), sub(o[t[2] as usize], o[t[0] as usize])) * 0.5).sum();
             assert!((tris - area).abs() < 1e-6 * area, "case {k}: {tris} {area}");
         }
+    }
+
+    #[test]
+    fn whole_roads_run_from_junction_to_junction() {
+        let mut n = RoadNet::default();
+        let p: Vec<u64> = (0..5).map(|k| n.add_node([k as f32 * 30.0, 0.0])).collect();
+        let e: Vec<u64> = p.windows(2).map(|w| n.connect(w[0], w[1], "asf2").unwrap()).collect();
+        let side = n.add_node([90.0, 40.0]);
+        n.connect(p[3], side, "asf2").unwrap();
+        n.set_built(e[1], Some(bridge::Bridge::default()), None);
+        let roads = n.whole_roads();
+        assert_eq!(roads.len(), 3);
+        let long = roads.iter().find(|r| r.edges.len() == 3).unwrap();
+        assert_eq!((long.id, &long.nodes), (e[0], &p[..4].to_vec()));
+        // Nothing that follows the road goes onto the bridge.
+        assert_eq!(long.on_ground.len(), 2);
+        assert!(long.on_ground.iter().flatten().all(|q| q[0] < 30.1 || q[0] > 59.9), "{:?}", long.on_ground);
+    }
+
+    /// Older versions read what they know: the new settings of a node are written only when set.
+    #[test]
+    fn nodes_of_older_projects_open_and_stay_as_they_were() {
+        let old = r#"{"id":1,"pos":[1.0,2.0],"corner":6.0}"#;
+        let mut n: NetNode = serde_json::from_str(old).unwrap();
+        assert_eq!((n.bend, n.raise, n.corners.len()), (1.0, 0.0, 0));
+        assert_eq!(serde_json::to_string(&n).unwrap(), old);
+        n.set_corner(3, 4, Some(12.0));
+        n.raise = 2.0;
+        assert_eq!(serde_json::from_str::<NetNode>(&serde_json::to_string(&n).unwrap()).unwrap(), n);
+        assert_eq!((n.corner_of(4, 3), n.corner_of(3, 5)), (12.0, 6.0));
     }
 
     #[test]

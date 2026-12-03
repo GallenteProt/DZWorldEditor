@@ -398,13 +398,15 @@ pub fn bake(app: &mut App) {
             add(o);
         }
     }
-    if objects.is_empty() {
+    // Generated roads are no objects; they go with the road parts when the whole map is baked.
+    let generated = (roads && !selected).then(|| dz_core::satmod::Roads::of(w, app.db.root())).flatten();
+    if objects.is_empty() && generated.is_none() {
         app.warn(t("No objects to bake"));
         return;
     }
-    let (db, size, count) = (app.db.clone(), w.meta.size_m(), objects.len());
+    let (db, size, count) = (app.db.clone(), w.meta.size_m(), objects.len() + if generated.is_some() { w.road_net.whole_roads().len() } else { 0 });
     let opacity = ((1.0 - app.sat.bake_blend.clamp(0.0, 1.0)) * 255.0).round() as u8;
-    let opts = dz_core::satmod::BakeOptions { water, decals, ground: app.sat.bake_above_ground.then(|| Arc::new(w.height.clone())) };
+    let opts = dz_core::satmod::BakeOptions { water, decals, roads: generated, ground: app.sat.bake_above_ground.then(|| Arc::new(w.height.clone())) };
     app.spawn(t("Baking objects into the satellite"), move |job| {
         job.stage("Baking objects into the satellite");
         let tiles = dz_core::satmod::bake_objects_with(&objects, &db, width, height, size, crate::viewport::is_plant, &opts, job);

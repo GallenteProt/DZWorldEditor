@@ -25,7 +25,7 @@ pub struct Landmarks {
 
 impl Landmarks {
     pub fn of(w: &World) -> Self {
-        let mut out = Landmarks { roads: w.routes.iter().map(|r| r.centerline.clone()).filter(|l| l.len() > 1).collect(), ..Default::default() };
+        let mut out = Landmarks { roads: w.road_lines().into_iter().map(|r| r.line).collect(), ..Default::default() };
         for (_, o) in w.objects.iter() {
             let path = w.objects.model_path(o);
             if crate::objects::is_water_model(path) {

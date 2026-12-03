@@ -21,11 +21,14 @@ pub struct RoadGrade {
     pub width: f32,
     pub falloff: f32,
     pub grading: RoadGrading,
+    /// Switched off in the Outliner, as any terrain modifier can be: the settings stay.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub off: bool,
 }
 
 impl Default for RoadGrade {
     fn default() -> Self {
-        RoadGrade { width: 9.0, falloff: 12.0, grading: RoadGrading::default() }
+        RoadGrade { width: 9.0, falloff: 12.0, grading: RoadGrading::default(), off: false }
     }
 }
 
@@ -71,7 +74,7 @@ impl Bed {
 
 /// The beds of the graded roads of `net` on `ground`.
 pub fn beds(net: &RoadNet, ground: &Heightmap) -> Vec<Bed> {
-    let graded = |e: &super::NetEdge| e.grade.filter(|_| e.bridge.is_none() && e.tunnel.is_none());
+    let graded = |e: &super::NetEdge| e.grade.filter(|g| !g.off && e.bridge.is_none() && e.tunnel.is_none());
     if !net.edges.iter().any(|e| graded(e).is_some()) {
         return Vec::new();
     }
@@ -124,6 +127,18 @@ pub fn beds(net: &RoadNet, ground: &Heightmap) -> Vec<Bed> {
         .flat_map(|(_, g, s, c)| c.windows(2).map(move |w| (w[0], w[1], s.length() / (c.len() - 1) as f64 * g.grading.max_grade as f64 / 100.0)))
         .collect();
     limit_climb(&mut h, &kept, &links);
+    // What nodes are raised by, coming down (or up) to the next ones.
+    let raise = |id: u64| net.node(id).map_or(0.0, |n| n.raise as f64);
+    for (id, i) in &nodes {
+        h[*i] += raise(*id);
+    }
+    for (e, _, _, chain) in &roads {
+        let (a, b, n) = (raise(e.a), raise(e.b), chain.len() - 1);
+        for (k, i) in chain.iter().enumerate().take(n).skip(1) {
+            let t = k as f64 / n as f64;
+            h[*i] += a + (b - a) * t * t * (3.0 - 2.0 * t);
+        }
+    }
 
     roads
         .into_iter()
@@ -134,7 +149,7 @@ pub fn beds(net: &RoadNet, ground: &Heightmap) -> Vec<Bed> {
             let least = s.half as f32 + ground.cell * 0.75 - if grading.embankment { LineBank::of(grading).shoulder } else { 0.0 };
             let half = (g.width * 0.5 + if grading.embankment { 0.0 } else { grading.shoulder }).max(least);
             let ditch = if grading.ditch_depth > 0.0 { grading.ditch_width } else { 0.0 };
-            let corner = |node: u64| if net.degree(node) >= 3 { net.node(node).map_or(0.0, |n| n.corner) } else { 0.0 };
+            let corner = |node: u64| if net.degree(node) >= 3 { net.node(node).map_or(0.0, |n| n.corners.iter().map(|c| c.radius).fold(n.corner, f32::max)) } else { 0.0 };
             let (ca, cb) = (corner(e.a), corner(e.b));
             let n = chain.len() - 1;
             // Rounded corners reach out about a third of their radius beside both roads.
@@ -291,6 +306,16 @@ pub fn apply(height: &mut Heightmap, beds: &[Bed], area: Rect) {
                 if let Some((_, _, a, b)) = ends.into_iter().find(|(e, here, ..)| *e == End::Stop && *here) {
                     let over = past(bed.points[a], bed.points[b], i, j);
                     if over > cell * 1.5 {
+                        // Ground lower than the end of the road is filled up beside the tunnel's
+                        // walls; the hill is left alone.
+                        let v = height.at(i, j);
+                        let beside = (d * d - over * over).max(0.0).sqrt();
+                        let left = ((half + bed.falloff - over) / (bed.falloff * 0.5).max(1.0)).clamp(0.0, 1.0);
+                        let new = v + (strip_height(v, level, beside, half, bed.falloff, &bed.bank) - v) * left;
+                        let c = &mut cells[(j - all.y0) * width + i - all.x0];
+                        if new > v && c.fill.is_none_or(|f| new > f.0) {
+                            c.fill = Some((new, d));
+                        }
                         continue;
                     }
                     level += (bed.heights[a] - bed.heights[b]) / spacing.max(1e-3) * over.max(0.0);
@@ -397,6 +422,46 @@ mod tests {
         let s = lay.edges.iter().find(|s| s.edge == edge).unwrap();
         let o = s.outline();
         (0..o.len() / 2).map(|k| (o[k], o[o.len() - 1 - k])).map(|(l, r)| (w.height.sample(l[0], l[1]) - w.height.sample(r[0], r[1])).abs()).fold(0.0, f32::max)
+    }
+
+    /// Beside a tunnel whose entrance is raised, low ground is filled up and the hill stays.
+    #[test]
+    fn the_ground_goes_on_beside_a_raised_tunnel_entrance() {
+        let mut w = World::new(WorldMeta::new("Beds", 128, 4.0), 20.0);
+        for j in 0..128 {
+            for i in 66..128 {
+                w.base.set(i, j, 40.0);
+            }
+        }
+        let n = &mut w.road_net;
+        let p = [100.0, 240.0, 400.0].map(|x| n.add_node([x, 256.0]));
+        n.connect(p[0], p[1], "asf2").unwrap();
+        let t = n.connect(p[1], p[2], "asf2").unwrap();
+        n.set_built(t, None, Some(Default::default()));
+        n.raise_nodes(&[p[1]], 3.0, RoadGrade::default());
+        w.lay_road_beds();
+        assert!((w.height.sample(249.0, 256.0) - 23.0).abs() < 0.6, "{}", w.height.sample(249.0, 256.0));
+        assert_eq!(w.height.sample(272.0, 256.0), 40.0);
+    }
+
+    #[test]
+    fn raised_nodes_lift_the_ground_and_come_down_to_the_next() {
+        let (mut w, e) = hills();
+        let net = &mut w.road_net;
+        let node = net.edge(e[0]).unwrap().b;
+        net.set_grade(e[0], Some(Default::default()));
+        w.lay_road_beds();
+        let before = w.height.clone();
+        w.road_net.raise_nodes(&[node], 2.0, Default::default());
+        w.lay_road_beds();
+        let up = |x: f32| w.height.sample(x, 250.0) - before.sample(x, 250.0);
+        assert!((up(160.0) - 2.0).abs() < 0.1 && up(60.0).abs() < 0.05 && up(110.0) > 0.5, "{} {} {}", up(160.0), up(60.0), up(110.0));
+        // Switched off, the ground is as without it; the sculpted terrain never changes.
+        for e in &mut w.road_net.edges {
+            e.grade = e.grade.map(|g| RoadGrade { off: true, ..g });
+        }
+        w.lay_road_beds();
+        assert_eq!(w.height.data, w.base.data);
     }
 
     #[test]

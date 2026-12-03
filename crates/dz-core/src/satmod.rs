@@ -14,6 +14,9 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::Arc;
 
+mod roads;
+pub use roads::Roads;
+
 /// Side of a tile in pixels.
 pub const TILE: usize = 128;
 /// Column and row of a tile.
@@ -1078,6 +1081,8 @@ pub struct BakeOptions {
     /// Draws decals ([`crate::objects::is_decal_model`]) with the see-through parts of their
     /// pictures, over everything else that is baked and under anything standing above them.
     pub decals: bool,
+    /// Draws these generated roads too.
+    pub roads: Option<Roads>,
 }
 
 /// Water seen from above, from the colour of the game's river material lifted by the sky.
@@ -1172,32 +1177,43 @@ fn load_bake_mesh(db: &ModelDb, model: &str, plant: bool) -> Option<BakeMesh> {
             Some(BakeMesh { mesh, center: db.get(model).center })
         }
         Err(_) => {
-            // Source models: plain textured triangles.
             let source = dayz_road_tool::mesh3d::read(&file).ok()?;
-            let mut mesh = ModelMesh::default();
-            for s in &source.surfaces {
-                let first_index = mesh.indices.len() as u32;
-                for (tri, uv) in s.positions.chunks_exact(3).zip(s.uvs.chunks_exact(3)) {
-                    let (a, b): ([f32; 3], [f32; 3]) = (std::array::from_fn(|k| tri[1][k] - tri[0][k]), std::array::from_fn(|k| tri[2][k] - tri[0][k]));
-                    let n = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-                    let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-9);
-                    for k in 0..3 {
-                        mesh.indices.push(mesh.vertices.len() as u32);
-                        mesh.vertices.push(model3d::Vertex { pos: tri[k], normal: [n[0] / len, n[1] / len, n[2] / len], uv: uv[k], uv2: uv[k] });
-                    }
-                }
-                let mut path = root.join(s.texture.trim_start_matches(['\\', '/']).replace('\\', "/"));
-                path.set_extension("paa");
-                let texture = std::fs::read(path).ok().and_then(|b| forest_core::paa::decode(&b, 256).ok()).map(|t| {
-                    mesh.textures.push(model3d::TextureImage { width: t.width, height: t.height, rgba: t.rgba, raw: None });
-                    mesh.texture_names.push(s.texture.to_ascii_lowercase());
-                    mesh.textures.len() - 1
-                });
-                mesh.batches.push(model3d::Batch { first_index, index_count: mesh.indices.len() as u32 - first_index, texture, shading: None });
-            }
+            let mesh = source_mesh(source.surfaces.iter(), |s| source_texture(root, &s.texture));
             (!mesh.indices.is_empty()).then_some(BakeMesh { mesh, center: [0.0; 3] })
         }
     }
+}
+
+/// A texture of a source model, from the work drive.
+fn source_texture(root: &Path, name: &str) -> Option<model3d::TextureImage> {
+    let mut path = root.join(name.trim_start_matches(['\\', '/']).replace('\\', "/"));
+    path.set_extension("paa");
+    let t = std::fs::read(path).ok().and_then(|b| forest_core::paa::decode(&b, 256).ok())?;
+    Some(model3d::TextureImage { width: t.width, height: t.height, rgba: t.rgba, raw: None })
+}
+
+/// Source models: plain textured triangles.
+fn source_mesh<'a>(surfaces: impl Iterator<Item = &'a dayz_road_tool::mesh3d::Surface>, mut texture: impl FnMut(&dayz_road_tool::mesh3d::Surface) -> Option<model3d::TextureImage>) -> ModelMesh {
+    let mut mesh = ModelMesh::default();
+    for s in surfaces {
+        let first_index = mesh.indices.len() as u32;
+        for (tri, uv) in s.positions.chunks_exact(3).zip(s.uvs.chunks_exact(3)) {
+            let (a, b): ([f32; 3], [f32; 3]) = (std::array::from_fn(|k| tri[1][k] - tri[0][k]), std::array::from_fn(|k| tri[2][k] - tri[0][k]));
+            let n = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-9);
+            for k in 0..3 {
+                mesh.indices.push(mesh.vertices.len() as u32);
+                mesh.vertices.push(model3d::Vertex { pos: tri[k], normal: [n[0] / len, n[1] / len, n[2] / len], uv: uv[k], uv2: uv[k] });
+            }
+        }
+        let texture = texture(s).map(|t| {
+            mesh.textures.push(t);
+            mesh.texture_names.push(s.texture.to_ascii_lowercase());
+            mesh.textures.len() - 1
+        });
+        mesh.batches.push(model3d::Batch { first_index, index_count: mesh.indices.len() as u32 - first_index, texture, shading: None });
+    }
+    mesh
 }
 
 /// A model seen from straight above: for the cells round it, how far the nearest part of the
@@ -1377,22 +1393,34 @@ pub fn bake_objects(objects: &[BakeObject], db: &ModelDb, width: usize, height: 
 /// [`bake_objects`] with the choices of `opts`.
 #[allow(clippy::too_many_arguments)]
 pub fn bake_objects_with(objects: &[BakeObject], db: &ModelDb, width: usize, height: usize, size: f32, is_plant: impl Fn(&str) -> bool, opts: &BakeOptions, job: &Job) -> HashMap<Key, Tile> {
-    let mut tiles: HashMap<Key, Vec<u8>> = HashMap::new();
-    let mut depth: HashMap<Key, Vec<f32>> = HashMap::new();
+    let mut canvas = Canvas { tiles: HashMap::new(), depth: HashMap::new(), width, height, sx: width as f32 / size, sy: height as f32 / size, water: opts.water };
     let mut meshes: HashMap<&str, Option<BakeMesh>> = HashMap::new();
-    let (sx, sy) = (width as f32 / size, height as f32 / size);
-    // Light from high in the south-west, as satellite pictures are usually taken.
-    let light = {
-        let l = [-0.35f32, 0.85, -0.4];
-        let n = (l[0] * l[0] + l[1] * l[1] + l[2] * l[2]).sqrt();
-        [l[0] / n, l[1] / n, l[2] / n]
+    let roads = opts.roads.as_ref().map_or_else(Vec::new, |r| r.models(size / width.max(1) as f32));
+    let over = roads.partition_point(|m| m.way != roads::Way::Over);
+    let draw_roads = |canvas: &mut Canvas, list: &[roads::RoadModel]| {
+        for m in list {
+            let o = Obj { x: m.origin[0], z: m.origin[2], elevation: 0.0, yaw: 0.0, pitch: 0.0, roll: 0.0, scale: 1.0, model: 0, flags: 0 };
+            let hidden = |x: f32, y: f32, z: f32| !m.on_ground && m.way != roads::Way::Cover && opts.roads.as_ref().is_some_and(|r| r.hides(x, y, z));
+            let look = match m.way {
+                roads::Way::Cover => Look::Unseen,
+                roads::Way::Solid => Look::Solid,
+                roads::Way::Over => Look::Over,
+            };
+            canvas.draw(&m.mesh, &o, m.origin[1], look, &hidden);
+        }
     };
+    draw_roads(&mut canvas, &roads[..over]);
+    // A part in the ground cannot be seen from above.
+    let hidden = |x: f32, y: f32, z: f32| opts.ground.as_ref().is_some_and(|g| y < g.sample(x, z) - 0.05);
     // Decals go last, laid over what is already drawn under them.
     let decal: Vec<bool> = objects.iter().map(|b| opts.decals && crate::objects::is_decal_model(&b.model, &db.get(&b.model))).collect();
     let order: Vec<usize> = (0..objects.len()).filter(|i| !decal[*i]).chain((0..objects.len()).filter(|i| decal[*i])).collect();
+    let solid = decal.iter().filter(|d| !**d).count();
     for (n, &index) in order.iter().enumerate() {
         let b = &objects[index];
-        let overlay = decal[index];
+        if n == solid {
+            draw_roads(&mut canvas, &roads[over..]);
+        }
         if n % 256 == 0 {
             if job.cancelled() {
                 break;
@@ -1401,11 +1429,57 @@ pub fn bake_objects_with(objects: &[BakeObject], db: &ModelDb, width: usize, hei
         }
         let plant = is_plant(&b.model);
         let Some(bm) = meshes.entry(b.model.as_str()).or_insert_with(|| load_bake_mesh(db, &b.model, plant)) else { continue };
-        let o = &b.object;
+        let look = if decal[index] { Look::Over } else if plant { Look::Leaves } else { Look::Solid };
+        canvas.draw(bm, &b.object, b.origin_y, look, &hidden);
+    }
+    if solid == objects.len() {
+        draw_roads(&mut canvas, &roads[over..]);
+    }
+    job.set_progress(1.0);
+    canvas.tiles.into_iter().map(|(k, t)| (k, Arc::new(t))).collect()
+}
+
+/// How a model is drawn in a bake.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Look {
+    Solid,
+    /// Leaves catch the light from both sides.
+    Leaves,
+    /// Laid over what is there with its see-through parts.
+    Over,
+    /// Only hides what is under it.
+    Unseen,
+}
+
+/// The picture of a bake while it is drawn.
+struct Canvas {
+    tiles: HashMap<Key, Vec<u8>>,
+    /// Height of what is drawn.
+    depth: HashMap<Key, Vec<f32>>,
+    width: usize,
+    height: usize,
+    /// Pixels per metre.
+    sx: f32,
+    sy: f32,
+    water: bool,
+}
+
+impl Canvas {
+    /// Draws a model as it stands, without the points (x, height, z) that are `hidden`.
+    fn draw(&mut self, bm: &BakeMesh, o: &Obj, origin_y: f32, look: Look, hidden: &dyn Fn(f32, f32, f32) -> bool) {
+        let Canvas { tiles, depth, width, height, sx, sy, water } = self;
+        let (width, height, sx, sy, water) = (*width, *height, *sx, *sy, *water);
+        let overlay = look == Look::Over;
+        // Light from high in the south-west, as satellite pictures are usually taken.
+        let light = {
+            let l = [-0.35f32, 0.85, -0.4];
+            let n = (l[0] * l[0] + l[1] * l[1] + l[2] * l[2]).sqrt();
+            [l[0] / n, l[1] / n, l[2] / n]
+        };
         let m = crate::objects::rotation(o.yaw, o.pitch, o.roll, o.scale);
         let world = |p: [f32; 3]| -> [f32; 3] {
             let p = [p[0] + bm.center[0], p[1] + bm.center[1], p[2] + bm.center[2]];
-            [o.x + m[0][0] * p[0] + m[1][0] * p[1] + m[2][0] * p[2], b.origin_y + m[0][1] * p[0] + m[1][1] * p[1] + m[2][1] * p[2], o.z + m[0][2] * p[0] + m[1][2] * p[1] + m[2][2] * p[2]]
+            [o.x + m[0][0] * p[0] + m[1][0] * p[1] + m[2][0] * p[2], origin_y + m[0][1] * p[0] + m[1][1] * p[1] + m[2][1] * p[2], o.z + m[0][2] * p[0] + m[1][2] * p[1] + m[2][2] * p[2]]
         };
         let turned = |n: [f32; 3]| -> [f32; 3] {
             let v = [m[0][0] * n[0] + m[1][0] * n[1] + m[2][0] * n[2], m[0][1] * n[0] + m[1][1] * n[1] + m[2][1] * n[2], m[0][2] * n[0] + m[1][2] * n[1] + m[2][2] * n[2]];
@@ -1441,8 +1515,7 @@ pub fn bake_objects_with(objects: &[BakeObject], db: &ModelDb, width: usize, hei
                             continue;
                         }
                         let top = b0 * w[0][1] + b1 * w[1][1] + b2 * w[2][1];
-                        // A part in the ground cannot be seen from above.
-                        if opts.ground.as_ref().is_some_and(|g| top < g.sample(px / sx, (height as f32 - py) / sy) - 0.05) {
+                        if hidden(px / sx, top, (height as f32 - py) / sy) {
                             continue;
                         }
                         let key = ((x / TILE) as u16, (y / TILE) as u16);
@@ -1453,12 +1526,15 @@ pub fn bake_objects_with(objects: &[BakeObject], db: &ModelDb, width: usize, hei
                         if if overlay { top + 0.5 < z[at] } else { top <= z[at] } {
                             continue;
                         }
+                        if look == Look::Unseen {
+                            z[at] = top;
+                            continue;
+                        }
                         let mix2 = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| [b0 * a[0] + b1 * b[0] + b2 * c[0], b0 * a[1] + b1 * b[1] + b2 * c[1]];
-                        let Some(c) = surface_color(&bm.mesh, batch, mix2(v[0].uv, v[1].uv, v[2].uv), mix2(v[0].uv2, v[1].uv2, v[2].uv2), opts.water, overlay) else { continue };
+                        let Some(c) = surface_color(&bm.mesh, batch, mix2(v[0].uv, v[1].uv, v[2].uv), mix2(v[0].uv2, v[1].uv2, v[2].uv2), water, overlay) else { continue };
                         let n = turned(std::array::from_fn(|k| b0 * v[0].normal[k] + b1 * v[1].normal[k] + b2 * v[2].normal[k]));
-                        // Leaves catch the light from both sides.
                         let facing = n[0] * light[0] + n[1] * light[1] + n[2] * light[2];
-                        let lit = 0.55 + 0.55 * if plant { facing.abs() } else { facing.max(0.0) };
+                        let lit = 0.55 + 0.55 * if look == Look::Leaves { facing.abs() } else { facing.max(0.0) };
                         let t = tiles.entry(key).or_insert_with(|| vec![0u8; TILE * TILE * 4]);
                         if overlay {
                             // Over what is drawn here already (its cover in the alpha); the
@@ -1485,8 +1561,6 @@ pub fn bake_objects_with(objects: &[BakeObject], db: &ModelDb, width: usize, hei
             }
         }
     }
-    job.set_progress(1.0);
-    tiles.into_iter().map(|(k, t)| (k, Arc::new(t))).collect()
 }
 
 /// Visual palette for realistic satellite water painting.

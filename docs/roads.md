@@ -37,7 +37,14 @@ road follows any curve and roads meet at any angle.
 * **Edit routes** works as for classic routes: click a road to select it, drag its points, the +
   in its middle adds a point, Ctrl+click beyond an end goes on from it, Delete or Backspace removes
   the marked point (or the road when no point is marked). The selected road's type can be changed.
-  Click a junction's point to set its **Corner radius** and the lines where its roads enter.
+  Click a junction's point to set its **Corner radius** (for all its corners, or for each one on its
+  own) and the lines where its roads enter. At any other point, **Bend** sets how wide the road bends.
+* **Several points at once**: Shift+click marks more points, and so does a box drawn from an empty
+  place. A double click on a road (or **Select the whole road**) selects it from junction to
+  junction. Moving, raising and deleting then work on all of it.
+* **Raising a road**: drag the green arrows over a marked point up or down in the 3D view, or set
+  **Raised by**. The terrain under the road goes with it and comes down to the next points. Use it
+  for a gentler way onto a bridge or into a tunnel.
 * The road type (asf1, asf2, grav...) gives the width, the texture, the sound and grip of the
   surface and how the in-game map shows the road, all taken from the game's own road parts.
 * A junction is made of the roads that meet there, laid over one another with the game's own
@@ -80,7 +87,14 @@ road follows any curve and roads meet at any angle.
   selected road up to the junctions at its ends, and set the width, the embankments and cuttings,
   the ditches, the height smoothing, the steepest climb and how much the road is raised. Roads meet
   at one height at their junctions. The ground follows the roads and your sculpting by itself. The
-  ground under bridges and over tunnels stays as it is.
+  ground under bridges and over tunnels stays as it is. Nothing is burned into your sculpted terrain:
+  each road is listed among the **Terrain modifiers** in the Outliner, where it can be switched off
+  or taken away.
+* **Generators** (fences, roadsides, tree alleys, wrecks...) work on these roads as on classic ones:
+  drop one on a road, or choose the road in the generator's **Works on**. They leave out bridges
+  and tunnels.
+* Baking objects into the satellite takes these roads too with **Road parts too** ticked, and painting
+  the surface under objects with **Under road parts** ticked.
 * **Bridges**: select a road and set **The road runs** to **On a bridge**. The deck runs level or in
   an even slope from one end to the other while the ground falls away under it, so put the road's
   points on the banks. Kinds: beams, arches, steel girders, steel truss and wooden, all made with

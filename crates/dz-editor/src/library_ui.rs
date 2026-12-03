@@ -1739,8 +1739,8 @@ fn instance_details(app: &mut App, ui: &mut egui::Ui, id: u64) {
     cx.can_pick = true;
     let shape_layers: Vec<String> = doc.world.shape_layers.iter().map(|l| l.name.clone()).collect();
     let selected_shape = app.shape.selection.iter().next().copied().and_then(|(l, s)| Some((doc.world.shape_layers.get(l)?.name.clone(), s)));
-    let routes: Vec<(u64, String)> = doc.world.routes.iter().map(|r| (r.id, r.name.clone())).collect();
-    let selected_route = app.line.selected_route.and_then(|i| doc.world.routes.get(i)).map(|r| r.id);
+    let routes: Vec<(u64, String)> = doc.world.routes.iter().map(|r| (r.id, r.name.clone())).chain(app.net.roads.iter().map(|r| (r.id, r.name.clone()))).collect();
+    let selected_route = crate::road_net_ui::selected_road(app);
     let doc = app.doc.as_mut().unwrap();
     let g = &mut doc.world.generators[index];
     row(ui, &t("Name"), |ui| { ui.add(egui::TextEdit::singleline(&mut g.name).desired_width(f32::INFINITY)); });
@@ -1760,7 +1760,7 @@ fn instance_details(app: &mut App, ui: &mut egui::Ui, id: u64) {
         TargetKind::Map => {}
         kind => {
             let shown = match &g.target {
-                GenTarget::Route(id) => routes.iter().find(|r| r.0 == *id).map(|r| r.1.clone()).unwrap_or_default(),
+                GenTarget::Route(id) => routes.iter().find(|r| r.0 == *id).map(|r| r.1.clone()).or_else(|| app.net.road_of(*id).map(|r| r.name.clone())).unwrap_or_default(),
                 GenTarget::Map => t("Whole map"),
                 GenTarget::Layer(l) => l.clone(),
                 GenTarget::Shape { layer, index } => format!("{layer} #{}", index + 1),
@@ -2050,7 +2050,7 @@ fn kind_of(app: &App, preset: u64) -> Option<GeneratorKind> {
 /// An error says why it cannot be added.
 pub(crate) fn resolve_target(app: &App, kind: &GeneratorKind, drop: Option<Dropped>) -> Result<GenTarget, String> {
     let Some(doc) = &app.doc else { return Err(String::new()) };
-    let selected_route = app.line.selected_route.and_then(|i| doc.world.routes.get(i)).map(|r| r.id);
+    let selected_route = crate::road_net_ui::selected_road(app);
     let shape_at = drop.and_then(|d| d.shape).or_else(|| app.shape.selection.iter().next().copied());
     let wants = kind.target_kind();
     let usable = shape_at.and_then(|(l, s)| {
@@ -2092,7 +2092,7 @@ pub(crate) fn drop_hint(app: &App, drag: &LibDrag, drop: Dropped) -> Option<(Res
         Err(e) => return Some((Err(e), Vec::new())),
     };
     let text = match &target {
-        GenTarget::Route(id) => tf("On the road {0}", &[&w.routes.iter().find(|r| r.id == *id).map(|r| r.name.clone()).unwrap_or_default()]),
+        GenTarget::Route(id) => tf("On the road {0}", &[&w.road_line(*id).map(|r| r.name).unwrap_or_default()]),
         GenTarget::Shape { layer, index } => {
             let picked = drop.shape.and_then(|(l, s)| Some((w.shape_layers.get(l)?.name.clone(), s))) == Some((layer.clone(), *index));
             let what = tf("On the shape {0}", &[&format!("{layer} #{}", index + 1)]);
@@ -2174,7 +2174,7 @@ pub fn place_opening(app: &mut App, at: [f32; 2]) {
 
 fn target_lines(w: &World, target: &GenTarget) -> Vec<Vec<[f32; 2]>> {
     if let GenTarget::Route(id) = target {
-        return w.routes.iter().find(|r| r.id == *id).map(|r| vec![r.centerline.clone()]).unwrap_or_default();
+        return w.road_line(*id).map(|r| r.on_ground).unwrap_or_default();
     }
     let mut out: Vec<Vec<[f32; 2]>> = target_shapes(w, target, ShapeKind::Polyline).into_iter().map(|s| s.points).collect();
     for s in target_shapes(w, target, ShapeKind::Polygon) {
@@ -2237,7 +2237,7 @@ pub fn run_generator(app: &mut App, id: u64) {
                     let (hx, hz) = if info.known { info.footprint() } else { (4.0, 4.0) };
                     Some([o.x, o.z, o.yaw, hx * o.scale, hz * o.scale])
                 }).collect()).unwrap_or_default();
-                gen::KeepOut { roads: if forest.avoid_roads.is_some() { world.routes.iter().map(|r| r.centerline.clone()).collect() } else { Vec::new() }, road_margin: forest.avoid_roads.unwrap_or(0.0), buildings, building_margin: forest.avoid_buildings.unwrap_or(0.0) }
+                gen::KeepOut { roads: if forest.avoid_roads.is_some() { world.road_lines().into_iter().map(|r| r.line).collect() } else { Vec::new() }, road_margin: forest.avoid_roads.unwrap_or(0.0), buildings, building_margin: forest.avoid_buildings.unwrap_or(0.0) }
             });
             let ground = forest.ground.clone();
             let species_layers = forest.project.species_layers.clone();
@@ -2306,7 +2306,7 @@ pub fn run_generator(app: &mut App, id: u64) {
         GeneratorKind::Fence(mut f) => {
             f.resolved = f.preset.and_then(|id| presets.iter().find(|p| p.id == id)).map(|p| p.items.clone()).unwrap_or_default();
             if f.road_gate.is_some() {
-                f.roads = app.doc.as_ref().map(|d| d.world.routes.iter().map(|r| r.centerline.clone()).collect()).unwrap_or_default();
+                f.roads = app.doc.as_ref().map(|d| d.world.road_lines().into_iter().flat_map(|r| r.on_ground).collect()).unwrap_or_default();
             }
             if f.resolved.is_empty() && f.model.is_empty() {
                 app.warn(t("Choose at least one model"));
@@ -2488,7 +2488,7 @@ pub fn run_generator(app: &mut App, id: u64) {
                 app.warn(t("There are no roads to follow"));
                 return;
             }
-            let roads: Vec<Vec<[f32; 2]>> = world.routes.iter().map(|r| r.centerline.clone()).collect();
+            let roads: Vec<Vec<[f32; 2]>> = world.road_lines().into_iter().map(|r| r.line).collect();
             app.spawn(label.clone(), move |_| {
                 let data = dz_core::landscape::roadside_mask(&lite, &g, &lines);
                 let objects = dz_core::landscape::roadside_objects(&mut lite, &db, &g, &lines, &roads)?;
@@ -2525,7 +2525,7 @@ pub fn run_generator(app: &mut App, id: u64) {
                 app.warn(t("There are no roads to follow"));
                 return;
             }
-            let roads: Vec<Vec<[f32; 2]>> = world.routes.iter().map(|r| r.centerline.clone()).collect();
+            let roads: Vec<Vec<[f32; 2]>> = world.road_lines().into_iter().map(|r| r.line).collect();
             app.spawn(label.clone(), move |_| {
                 let objects = dz_core::landscape::tree_alley_objects(&mut lite, &g, &lines, &roads)?;
                 let models = model_list(&lite);
@@ -2649,7 +2649,7 @@ pub fn run_generator(app: &mut App, id: u64) {
 
 /// The centre lines of the roads of `follow`'s kind.
 fn roads_of(world: &World, follow: dz_core::landscape::Follow) -> Vec<Vec<[f32; 2]>> {
-    world.routes.iter().filter(|r| follow.takes(&r.family)).map(|r| r.centerline.clone()).filter(|l| l.len() > 1).collect()
+    world.road_lines().into_iter().filter(|r| follow.takes(&r.family)).flat_map(|r| r.on_ground).filter(|l| l.len() > 1).collect()
 }
 
 fn g_target_is_map(t: &GenTarget) -> bool {
@@ -2669,8 +2669,13 @@ fn run_dressing(app: &mut App, id: u64, label: String, kind: GeneratorKind, targ
             g.decals = g.decals.resolved(&presets);
             // Which of the lines are paved roads: those of a route by its kind, drawn lines are.
             let (lines, paved): (Vec<Vec<[f32; 2]>>, Vec<bool>) = match target {
-                GenTarget::Map => world.routes.iter().filter(|r| g.follow.takes(&r.family) && r.centerline.len() > 1).map(|r| (r.centerline.clone(), dz_core::dressing::is_paved(&r.family))).unzip(),
-                GenTarget::Route(id) => world.routes.iter().filter(|r| r.id == *id).map(|r| (r.centerline.clone(), dz_core::dressing::is_paved(&r.family))).unzip(),
+                GenTarget::Map | GenTarget::Route(_) => {
+                    let roads: Vec<_> = match target {
+                        GenTarget::Route(id) => world.road_line(*id).into_iter().collect(),
+                        _ => world.road_lines().into_iter().filter(|r| g.follow.takes(&r.family)).collect(),
+                    };
+                    roads.into_iter().flat_map(|r| { let paved = dz_core::dressing::is_paved(&r.family); r.on_ground.into_iter().filter(|l| l.len() > 1).map(move |l| (l, paved)) }).unzip()
+                }
                 _ => { let n = lines.len(); (lines, vec![true; n]) }
             };
             if lines.is_empty() {

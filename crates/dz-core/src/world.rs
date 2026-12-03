@@ -823,6 +823,29 @@ pub struct RoadRoute {
     pub method: RouteMethod,
 }
 
+/// The centre line of a road, classic or generated.
+#[derive(Clone, Debug)]
+pub struct RoadLine {
+    pub id: u64,
+    pub name: String,
+    pub family: String,
+    pub line: Vec<[f32; 2]>,
+    /// The parts of it on the ground, where things can stand beside it.
+    pub on_ground: Vec<Vec<[f32; 2]>>,
+}
+
+impl From<&RoadRoute> for RoadLine {
+    fn from(r: &RoadRoute) -> RoadLine {
+        RoadLine { id: r.id, name: r.name.clone(), family: r.family.clone(), line: r.centerline.clone(), on_ground: vec![r.centerline.clone()] }
+    }
+}
+
+impl From<crate::road_net::WholeRoad> for RoadLine {
+    fn from(r: crate::road_net::WholeRoad) -> RoadLine {
+        RoadLine { id: r.id, name: format!("{} {}", r.family, r.id), family: r.family, line: r.line, on_ground: r.on_ground }
+    }
+}
+
 /// How a road is laid: models fitted to clicked points when they are all there, fitted while
 /// the mouse moves, or chosen piece by piece.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
@@ -1095,6 +1118,22 @@ impl World {
         w.recompose(None);
         w
     }
+    /// Every road and track of the map, whichever way it was made.
+    pub fn road_lines(&self) -> Vec<RoadLine> {
+        let classic = self.routes.iter().map(RoadLine::from);
+        let made = self.road_net.whole_roads().into_iter().map(RoadLine::from);
+        classic.chain(made).filter(|r| r.line.len() > 1).collect()
+    }
+
+    /// The road a generator follows: a route by its id, or the generated road that part is in.
+    pub fn road_line(&self, id: u64) -> Option<RoadLine> {
+        if let Some(r) = self.routes.iter().find(|r| r.id == id) {
+            return Some(r.into());
+        }
+        self.road_net.edge(id)?;
+        self.road_net.whole_roads().into_iter().find(|r| r.edges.contains(&id)).map(RoadLine::from)
+    }
+
     /// Copy for generators on another thread: no satellite and no placed objects. Its base is
     /// the ground with the terrain stamps, which is what generators lay things on.
     pub fn lite(&self) -> World {

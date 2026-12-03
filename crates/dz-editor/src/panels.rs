@@ -2674,10 +2674,13 @@ fn outliner(app: &mut App, ui: &mut egui::Ui) {
     let keypoints: Vec<(usize, String)> = doc.world.keypoints.iter().enumerate().map(|(i, k)| (i, k.name.clone())).collect();
     let total_mods = doc.world.modifiers.len();
     let total_shapes = doc.world.shape_layers.len();
+    let graded = crate::road_net_ui::graded_roads(app);
     egui::ScrollArea::vertical().id_salt("outl").auto_shrink([false, false]).show(ui, |ui| {
         // Rows start close to their section's arrow, so names get the width of the panel.
         ui.spacing_mut().indent = 8.0;
-        outliner_section(fold, "Terrain modifiers", icons::with(icons::MOUNTAINS, &tf("Terrain modifiers ({0})", &[&mods.len().to_string()])), mods.len() == 0).show(ui, |ui| {
+        outliner_section(fold, "Terrain modifiers", icons::with(icons::MOUNTAINS, &tf("Terrain modifiers ({0})", &[&(mods.len() + graded).to_string()])), mods.len() + graded == 0).show(ui, |ui| {
+            // Generated roads lie on top of every modifier.
+            if let Some(s) = crate::road_net_ui::outliner(app, ui, &filter, true) { fly = Some(s); }
             // Top of the list is the top of the stack (applied last, on top of modifiers below).
             for (id, name, enabled) in mods.iter().rev().filter(|(_, n, _)| n.to_ascii_lowercase().contains(&filter)) {
                 let vec_idx = app.doc.as_ref().and_then(|d| d.world.modifiers.iter().position(|m| m.id == *id)).unwrap_or(0);
@@ -2743,7 +2746,7 @@ fn outliner(app: &mut App, ui: &mut egui::Ui) {
         outliner_section(fold, "Generators", icons::with(icons::MAGIC_WAND, &tf("Generators ({0})", &[&generators.len().to_string()])), generators.len() == 0).show(ui, |ui| {
             crate::library_ui::outliner_rows(app, ui, &generators, &filter);
         });
-        outliner_section(fold, "Routes", icons::with(icons::ROAD_HORIZON, &tf("Routes ({0})", &[&routes.len().to_string()])), routes.len() == 0).show(ui, |ui| {
+        outliner_section(fold, "Routes", icons::with(icons::ROAD_HORIZON, &tf("Routes ({0})", &[&(routes.len() + app.net.roads.len()).to_string()])), routes.len() + app.net.roads.len() == 0).show(ui, |ui| {
             for (i, name, family) in routes.iter().filter(|(_, n, _)| n.to_ascii_lowercase().contains(&filter)) {
                 if let Some((_, text)) = app.outliner_rename.as_mut().filter(|(t, _)| *t == crate::app::OutlinerRenameTarget::Route(*i)) {
                     let edit = ui.add(egui::TextEdit::singleline(text).desired_width(f32::INFINITY));
@@ -2769,6 +2772,7 @@ fn outliner(app: &mut App, ui: &mut egui::Ui) {
                     crate::team_ui::author_menu(app, ui, route_ids[*i]);
                 });
             }
+            if let Some(s) = crate::road_net_ui::outliner(app, ui, &filter, false) { fly = Some(s); }
         });
         outliner_section(fold, "Key points", icons::with(icons::MAP_PIN, &tf("Key points ({0})", &[&keypoints.len().to_string()])), keypoints.is_empty()).show(ui, |ui| {
             for (i, name) in keypoints.iter().filter(|(_, n)| n.to_ascii_lowercase().contains(&filter)) {

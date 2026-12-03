@@ -15893,5 +15893,80 @@
   "de": "Der Boden unter Brücken und über Tunneln bleibt, wie er ist; der Rest der Straße wird bis an sie heran eingeebnet.",
   "pl": "Teren pod mostami i nad tunelami zostaje bez zmian; reszta drogi jest do nich wyrównana.",
   "ru": "Земля под мостами и над туннелями остаётся как есть; остальная дорога выравнивается до них."
+ },
+ "Raise the road": {
+  "de": "Straße anheben",
+  "pl": "Podniesienie drogi",
+  "ru": "Подъём дороги"
+ },
+ "Shift+click or a box marks more points; a double click on a road selects it from junction to junction. The green arrows over a marked point raise it with its terrain.": {
+  "de": "Umschalt+Klick oder ein Rahmen markiert weitere Punkte; ein Doppelklick auf eine Straße wählt sie von Kreuzung zu Kreuzung aus. Die grünen Pfeile über einem markierten Punkt heben ihn mit seinem Gelände an.",
+  "pl": "Shift+klik lub ramka zaznacza więcej punktów; podwójne kliknięcie drogi zaznacza ją od skrzyżowania do skrzyżowania. Zielone strzałki nad zaznaczonym punktem podnoszą go razem z terenem.",
+  "ru": "Shift+щелчок или рамка отмечает больше точек; двойной щелчок по дороге выделяет её от перекрёстка до перекрёстка. Зелёные стрелки над отмеченной точкой поднимают её вместе с рельефом."
+ },
+ "Select the whole road": {
+  "de": "Ganze Straße auswählen",
+  "pl": "Zaznacz całą drogę",
+  "ru": "Выделить всю дорогу"
+ },
+ "From junction to junction, with all its points.": {
+  "de": "Von Kreuzung zu Kreuzung, mit allen Punkten.",
+  "pl": "Od skrzyżowania do skrzyżowania, ze wszystkimi punktami.",
+  "ru": "От перекрёстка до перекрёстка, со всеми точками."
+ },
+ "{0} points marked: what is set here goes for all of them.": {
+  "de": "{0} Punkte markiert: Was hier eingestellt wird, gilt für alle.",
+  "pl": "Zaznaczone punkty: {0}. To, co tu ustawisz, dotyczy wszystkich.",
+  "ru": "Отмечено точек: {0}. Заданное здесь относится ко всем."
+ },
+ "Delete the marked points": {
+  "de": "Markierte Punkte löschen",
+  "pl": "Usuń zaznaczone punkty",
+  "ru": "Удалить отмеченные точки"
+ },
+ "Raised by": {
+  "de": "Angehoben um",
+  "pl": "Podniesienie",
+  "ru": "Подъём на"
+ },
+ "Metres the road and the terrain under it are raised here. It comes down to the next points on both sides.": {
+  "de": "Um wie viele Meter die Straße und das Gelände darunter hier angehoben sind. Zu den nächsten Punkten auf beiden Seiten fällt es wieder ab.",
+  "pl": "O ile metrów podniesiona jest tu droga i teren pod nią. Opada do sąsiednich punktów po obu stronach.",
+  "ru": "На сколько метров здесь подняты дорога и рельеф под ней. К соседним точкам с обеих сторон подъём сходит на нет."
+ },
+ "Bend": {
+  "de": "Kurve",
+  "pl": "Łuk",
+  "ru": "Изгиб"
+ },
+ "How wide the road bends here: 1 as usual, more for a gentler bend.": {
+  "de": "Wie weit die Straße hier biegt: 1 wie üblich, mehr für eine sanftere Kurve.",
+  "pl": "Jak szeroko droga tu skręca: 1 to zwykły łuk, więcej daje łagodniejszy.",
+  "ru": "Насколько широко дорога здесь изгибается: 1 — как обычно, больше — плавнее."
+ },
+ "Metres. Sets all corners of the junction.": {
+  "de": "Meter. Setzt alle Ecken der Kreuzung.",
+  "pl": "Metry. Ustawia wszystkie narożniki skrzyżowania.",
+  "ru": "Метры. Задаёт все углы перекрёстка."
+ },
+ "The radius of this corner alone, in metres.": {
+  "de": "Der Radius nur dieser Ecke, in Metern.",
+  "pl": "Promień tylko tego narożnika, w metrach.",
+  "ru": "Радиус только этого угла, в метрах."
+ },
+ "Under the road {0}": {
+  "de": "Unter der Straße {0}",
+  "pl": "Pod drogą {0}",
+  "ru": "Под дорогой {0}"
+ },
+ "generated": {
+  "de": "generiert",
+  "pl": "generowana",
+  "ru": "сгенерированная"
+ },
+ "Leave the terrain as it was": {
+  "de": "Gelände lassen, wie es war",
+  "pl": "Zostaw teren jak był",
+  "ru": "Оставить рельеф как был"
  }
 }

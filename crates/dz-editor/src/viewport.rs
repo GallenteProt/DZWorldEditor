@@ -3087,7 +3087,8 @@ fn drop_targets(app: &App, v: &View, mouse: Pos2, hit: Option<V3>) -> (Option<(u
     let route = match route_hit(&doc.world, v, None, mouse) {
         RouteHit::Route(i) => doc.world.routes.get(i).map(|r| r.id),
         _ => None,
-    };
+    }
+    .or_else(|| crate::road_net_ui::road_at(app, v, mouse, hit?));
     (pick_shape(&doc.world, v, mouse, hit), route)
 }
 
@@ -6286,6 +6287,7 @@ pub fn run_script(app: &mut App, ctx: &egui::Context) {
             app.mask_tool.surface = nums.first().map(|v| *v as usize).unwrap_or(0);
             app.mask_tool.selection_only = false;
             app.mask_tool.buildings = true;
+            app.mask_tool.roads |= nums.get(3).is_some_and(|v| *v > 0.0);
             if nums.get(1).is_some_and(|v| *v > 0.0) {
                 app.mask_tool.stamp.shape = dz_core::maskmod::StampShape::Geometry;
                 app.mask_tool.stamp.size_m = nums.get(2).copied().unwrap_or(1.0);
@@ -6718,6 +6720,27 @@ pub fn run_script(app: &mut App, ctx: &egui::Context) {
                 if let Some(n) = net.nearest_node([nums[0], nums[1]], 2.0).and_then(|id| net.node_mut(id)) {
                     n.corner = nums[2];
                 }
+            }
+        }
+        // `netraise x z m [x z m ...]`: raises the nodes there, as their handle does; `netwhole x z`
+        // selects the whole road nearest (x, z).
+        "netraise" => {
+            if let Some(doc) = &mut app.doc {
+                for p in nums.chunks_exact(3) {
+                    if let Some(n) = doc.world.road_net.nearest_node([p[0], p[1]], 2.0) {
+                        doc.world.road_net.raise_nodes(&[n], p[2], Default::default());
+                    }
+                }
+            }
+        }
+        "netclear" => {
+            if let Some(d) = &mut app.doc { d.world.road_net = Default::default(); }
+        }
+        "netwhole" if nums.len() >= 2 => {
+            let near = |e: &dz_core::road_net::EdgeShape| e.centre().iter().map(|p| (p[0] - nums[0]).hypot(p[1] - nums[1])).fold(f32::MAX, f32::min);
+            let edge = app.net.layout.edges.iter().min_by(|a, b| near(a).total_cmp(&near(b))).map(|e| e.edge);
+            if let (Some(e), Some(doc)) = (edge, &app.doc) {
+                app.net.select_whole(&doc.world.road_net, e);
             }
         }
         // `netselect x z [ox oz]`: selects the node at (x, z), and the road from it towards (ox, oz).

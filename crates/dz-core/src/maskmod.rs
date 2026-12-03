@@ -528,6 +528,8 @@ pub struct Stamp {
     pub footprint: Option<[f32; 3]>,
     /// The outline of the model and the object's yaw, to follow its geometry.
     pub geometry: Option<(Arc<crate::satmod::Silhouette>, f32)>,
+    /// A triangle of the map to fill instead of a patch: the ground of a generated road.
+    pub area: Option<[[f32; 2]; 3]>,
 }
 
 fn hash(x: f32, z: f32, seed: u64) -> f32 {
@@ -536,6 +538,21 @@ fn hash(x: f32, z: f32, seed: u64) -> f32 {
     h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
     h ^= h >> 32;
     (h & 0xFF_FFFF) as f32 / 16_777_216.0
+}
+
+/// Distance from a point to a triangle; 0 inside it.
+fn distance_to(t: &[[f32; 2]; 3], p: [f32; 2]) -> f32 {
+    let (mut near, mut left, mut right) = (f32::MAX, false, false);
+    for k in 0..3 {
+        let (a, b) = (t[k], t[(k + 1) % 3]);
+        let (ab, ap) = ([b[0] - a[0], b[1] - a[1]], [p[0] - a[0], p[1] - a[1]]);
+        let turn = ab[0] * ap[1] - ab[1] * ap[0];
+        left |= turn > 0.0;
+        right |= turn < 0.0;
+        let along = ((ap[0] * ab[0] + ap[1] * ab[1]) / (ab[0] * ab[0] + ab[1] * ab[1]).max(1e-9)).clamp(0.0, 1.0);
+        near = near.min((ap[0] - ab[0] * along).hypot(ap[1] - ab[1] * along));
+    }
+    if left && right { near } else { 0.0 }
 }
 
 /// Draws the patches into tiles of a `width` by `height` mask covering a map `size` metres across.
@@ -551,6 +568,20 @@ pub fn stamp_tiles(stamps: &[Stamp], s: &StampSettings, width: usize, height: us
     };
     for o in stamps {
         let (cx, cy) = (o.x * sx, (size - o.z) * sy);
+        if let Some(t) = &o.area {
+            // Every pixel within the patch size of it.
+            let reach = |k: usize, far: fn(f32, f32) -> f32| far(far(t[0][k], t[1][k]), t[2][k]);
+            let (x0, x1) = (((reach(0, f32::min) - s.size_m) * sx).floor() as i64, ((reach(0, f32::max) + s.size_m) * sx).ceil() as i64);
+            let (y0, y1) = (((size - reach(1, f32::max) - s.size_m) * sy).floor() as i64, ((size - reach(1, f32::min) + s.size_m) * sy).ceil() as i64);
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    if distance_to(t, [(x as f32 + 0.5) / sx, size - (y as f32 + 0.5) / sy]) <= s.size_m {
+                        set(x, y, o.surface);
+                    }
+                }
+            }
+            continue;
+        }
         if let Some((sil, yaw)) = &o.geometry {
             // Every pixel within the patch size of the model's outline.
             let scale = o.scale.max(0.01);
@@ -771,7 +802,7 @@ mod tests {
     fn a_stamp_sets_the_surface_and_its_removal_restores_the_mask() {
         let mut w = world();
         // The map is 256 m across, so a metre is a pixel; north is up.
-        let tiles = stamp_tiles(&[Stamp { x: 130.0, z: 196.0, surface: 5, scale: 1.0, footprint: None, geometry: None }], &StampSettings { size_m: 6.0, shape: StampShape::Circle, randomize_size: 0.0, ..Default::default() }, 256, 256, 256.0);
+        let tiles = stamp_tiles(&[Stamp { x: 130.0, z: 196.0, surface: 5, scale: 1.0, footprint: None, geometry: None, area: None }], &StampSettings { size_m: 6.0, shape: StampShape::Circle, randomize_size: 0.0, ..Default::default() }, 256, 256, 256.0);
         assert!(tiles.len() >= 2, "the patch spans two tiles");
         let id = w.mask_mods.add(MaskKind::UnderObjects, "m".into());
         let r = w.mask_replace_tiles(id, tiles).unwrap();
@@ -792,7 +823,7 @@ mod tests {
     #[test]
     fn painting_beside_a_modifier_stays_and_the_modifier_keeps_its_place() {
         let mut w = world();
-        let tiles = stamp_tiles(&[Stamp { x: 40.0, z: 216.0, surface: 5, scale: 1.0, footprint: None, geometry: None }], &StampSettings { size_m: 4.0, shape: StampShape::Square, randomize_size: 0.0, ..Default::default() }, 256, 256, 256.0);
+        let tiles = stamp_tiles(&[Stamp { x: 40.0, z: 216.0, surface: 5, scale: 1.0, footprint: None, geometry: None, area: None }], &StampSettings { size_m: 4.0, shape: StampShape::Square, randomize_size: 0.0, ..Default::default() }, 256, 256, 256.0);
         let id = w.mask_mods.add(MaskKind::UnderObjects, "m".into());
         w.mask_replace_tiles(id, tiles);
         // A stroke of the paint tool over the patch and beside it.
@@ -811,7 +842,7 @@ mod tests {
     #[test]
     fn a_footprint_is_filled_and_layers_survive_saving() {
         let mut w = world();
-        let tiles = stamp_tiles(&[Stamp { x: 100.0, z: 156.0, surface: 3, scale: 1.0, footprint: Some([10.0, 4.0, 0.0]), geometry: None }], &StampSettings { size_m: 1.0, ..Default::default() }, 256, 256, 256.0);
+        let tiles = stamp_tiles(&[Stamp { x: 100.0, z: 156.0, surface: 3, scale: 1.0, footprint: Some([10.0, 4.0, 0.0]), geometry: None, area: None }], &StampSettings { size_m: 1.0, ..Default::default() }, 256, 256, 256.0);
         let id = w.mask_mods.add(MaskKind::Forest, "f".into());
         w.mask_replace_tiles(id, tiles);
         assert_eq!(at(&w, 109, 100), 3);
@@ -826,7 +857,13 @@ mod tests {
         w.meta.max_tile_surfaces = 2;
         // One surface already lies on the whole mask; a second may come, a third may not.
         w.mask.data.iter_mut().for_each(|v| *v = 0);
-        let stamp = |surface, x: f32| Stamp { x, z: 128.0, surface, scale: 1.0, footprint: None, geometry: None };
+        // A triangle of a road, grown by a metre.
+        let area = Some([[100.0, 100.0], [110.0, 100.0], [100.0, 110.0]]);
+        let one = StampSettings { size_m: 1.0, ..Default::default() };
+        let tiles = stamp_tiles(&[Stamp { x: 100.0, z: 100.0, surface: 4, scale: 1.0, footprint: None, geometry: None, area }], &one, 256, 256, 256.0);
+        let got = |x: usize, z: usize| tiles.get(&((x / TILE) as u16, ((255 - z) / TILE) as u16)).map_or(NONE, |t| t[((255 - z) % TILE) * TILE + x % TILE]);
+        assert_eq!((got(102, 102), got(99, 103), got(97, 103), got(108, 108)), (4, 4, NONE, NONE));
+        let stamp = |surface, x: f32| Stamp { x, z: 128.0, surface, scale: 1.0, footprint: None, geometry: None, area: None };
         let s = StampSettings { size_m: 3.0, shape: StampShape::Square, randomize_size: 0.0, ..Default::default() };
         let mut tiles = stamp_tiles(&[stamp(1, 40.0), stamp(2, 50.0)], &s, 256, 256, 256.0);
         let dropped = keep_tile_limit(&w, &mut tiles);
