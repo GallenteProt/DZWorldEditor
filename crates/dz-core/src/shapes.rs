@@ -385,8 +385,10 @@ pub fn add_layers(w: &mut World, layers: Vec<RawLayer>) -> (usize, Option<String
     (total, warning)
 }
 
+/// A layer name as a file name. Letters of every alphabet stay, or layers named in Cyrillic
+/// would all become underscores and overwrite each other's files.
 fn safe_name(name: &str) -> String {
-    let s: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+    let s: String = name.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
     if s.is_empty() { "shapes".into() } else { s }
 }
 
@@ -518,6 +520,17 @@ mod tests {
         let i = PolygonIndex::new(&ShapeLayer { name: "a".into(), visible: true, shapes: vec![square(0.0), square(600.0)] });
         assert!(i.contains(5.0, 5.0) && i.contains(605.0, 5.0));
         assert!(!i.contains(50.0, 5.0) && !i.contains(-1.0, 5.0));
+    }
+
+    #[test]
+    fn layers_named_in_other_alphabets_get_files_of_their_own() {
+        let d = tempfile::tempdir().unwrap();
+        let files: Vec<_> = ["Леса", "Поля"].iter().map(|name| {
+            let layer = ShapeLayer { name: name.to_string(), visible: true, shapes: vec![square(0.0)] };
+            write_layer(d.path(), &layer, 200000.0, 0.0).unwrap().remove(0)
+        }).collect();
+        assert_ne!(files[0], files[1]);
+        assert_eq!(load(&files[0]).unwrap().name, "Леса");
     }
 
     #[test]

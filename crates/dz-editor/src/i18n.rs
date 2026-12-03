@@ -9,6 +9,10 @@ use std::sync::{OnceLock, RwLock};
 
 const CATALOG: &str = include_str!("../../../assets/lang/catalog.json");
 
+/// The languages the editor comes with, in the order of the menu. Each but English has its
+/// text in the catalog.
+const BUILT_IN: [(&str, &str); 4] = [("pl", "Polski"), ("en", "English"), ("de", "Deutsch"), ("ru", "Русский")];
+
 #[derive(Default)]
 struct State {
     /// code -> (english -> translated)
@@ -29,7 +33,7 @@ fn state() -> &'static RwLock<State> {
         }
         RwLock::new(State {
             tables,
-            names: vec![("pl".into(), "Polski".into()), ("en".into(), "English".into()), ("de".into(), "Deutsch".into())],
+            names: BUILT_IN.iter().map(|(c, n)| (c.to_string(), n.to_string())).collect(),
             current: "en".into(),
         })
     })
@@ -96,6 +100,7 @@ pub fn road(text: &str) -> String {
     let lang = match current().as_str() {
         "pl" => Language::Polish,
         "de" => Language::German,
+        "ru" => Language::Russian,
         _ => Language::English,
     };
     lang.tr(text)
@@ -165,6 +170,11 @@ mod tests {
         }
     }
 
+    /// Whether the catalog has `key` in every built-in language.
+    fn complete(raw: &HashMap<String, HashMap<String, String>>, key: &str) -> bool {
+        raw.get(key).is_some_and(|m| BUILT_IN.iter().all(|(code, _)| *code == "en" || m.contains_key(*code)))
+    }
+
     #[test]
     fn every_interface_string_is_translated() {
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -173,7 +183,7 @@ mod tests {
         // Strings that exist only inside this test's own needles.
         keys.remove("");
         let raw: HashMap<String, HashMap<String, String>> = serde_json::from_str(CATALOG).unwrap();
-        let missing: Vec<_> = keys.iter().filter(|k| !raw.get(*k).is_some_and(|m| m.contains_key("pl") && m.contains_key("de"))).collect();
+        let missing: Vec<_> = keys.iter().filter(|k| !complete(&raw, k)).collect();
         assert!(missing.is_empty(), "{} untranslated: {missing:#?}", missing.len());
     }
 
@@ -196,7 +206,7 @@ mod tests {
             .chain(dz_core::road_net::marks::KINDS.iter().map(|k| k.name))
             .chain(["Road signs", "Road markings"])
             .chain(dz_core::gen::SURFACE_BIOMES.iter().flat_map(|b| [b.name, b.summary].into_iter().chain(b.rules.iter().map(|r| r.role))));
-        let missing: Vec<&str> = names.filter(|n| !raw.get(*n).is_some_and(|m| m.contains_key("pl") && m.contains_key("de"))).collect();
+        let missing: Vec<&str> = names.filter(|n| !complete(&raw, n)).collect();
         assert!(missing.is_empty(), "untranslated: {missing:?}");
     }
 

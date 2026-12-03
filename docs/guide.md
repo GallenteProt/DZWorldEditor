@@ -199,5 +199,5 @@ The **Build** tab at the bottom shows what the build makes, its latest output an
 
 ### Language
 
-English, Polish and German, and any language added as a JSON file in the language folder. The editor
-starts in the language of Windows when it has it, and in English otherwise.
+English, Polish, German and Russian, and any language added as a JSON file in the language folder. The
+editor starts in the language of Windows when it has it, and in English otherwise.
