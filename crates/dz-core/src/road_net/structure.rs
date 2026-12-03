@@ -788,7 +788,7 @@ impl Builder {
                 }
                 let used: Vec<&str> = c.faces.iter().map(|f| skins[f.skin.0].material.as_str()).collect();
                 let materials = materials.iter().filter(|(n, _)| used.contains(&n.as_str())).cloned().collect();
-                Piece { origin: [origin[0] as f32, origin[2] as f32], height: Some(origin[1] as f32), underground: false, model: Model { lods }, textures: Vec::new(), materials, over_roads: false }
+                Piece { origin: [origin[0] as f32, origin[2] as f32], height: Some(origin[1] as f32), underground: false, model: Model { lods }, textures: Vec::new(), materials, over_roads: false, part: super::packing::Part::Roads }
             })
             .collect()
     }
@@ -944,6 +944,29 @@ pub fn roadway(out: &mut Builder, run: &Run, lay: &Layout, ground: &Ground, rows
         walk(&look.kerb_surface, [0, 1].map(|k| (w[k].road, w[k].whole)), KERB);
         walk(&look.kerb_surface, [0, 1].map(|k| (-w[k].whole, -w[k].road)), KERB);
     }
+    // At its ends it goes on a little under the road beside it, so no gap shows between them.
+    for (r, dir) in [(&rows[0], -1.0), (&rows[rows.len() - 1], 1.0)] {
+        if r.t > 0.01 && r.t < run.length - 0.01 {
+            continue;
+        }
+        let h = run.at(lay, r.t).1;
+        let under = |d: f64| {
+            let p = run.beside(lay, r.t, d);
+            let p = [p[0] + h[0] * dir * 0.12, p[1] + h[1] * dir * 0.12];
+            up(p, ground.height(p) - 0.006)
+        };
+        for c in COLS.windows(2) {
+            let q = [point(r, c[0] * r.road, 0.0), under(c[0] * r.road), under(c[1] * r.road), point(r, c[1] * r.road, 0.0)];
+            let (skin, uv) = match (look.road, skin) {
+                (Some((_, band)), Some(skin)) => {
+                    let (l, rt, v) = run.road_uv(lay, part, r.t);
+                    (skin, [c[0], c[1]].map(|c| [l + (rt - l) * (band + (1.0 - 2.0 * band) * (1.0 - c) * 0.5), v]))
+                }
+                _ => (look.bare, [c[0], c[1]].map(|c| [c * r.road, r.t])),
+            };
+            out.face(r.t, skin, &q, &[uv[0], uv[0], uv[1], uv[1]], [0.0, 1.0, 0.0], false);
+        }
+    }
     // Kerbs: the step up and the top.
     let ts: Vec<f64> = rows.iter().map(|r| r.t).collect();
     for side in [1.0, -1.0] {
@@ -1011,7 +1034,7 @@ mod tests {
         assert_eq!(geometry.selection("Component01").len(), 8);
         assert_eq!(m.property("autocenter").as_deref(), Some("0"));
         // Every material of the table has its file with the models.
-        assert!(p.materials.iter().any(|(n, t)| n == "m\\data\\generated_roads\\s_concrete.rvmat" && t.contains("Super")));
+        assert!(p.materials.iter().any(|(n, t)| n == "m\\generated_roads\\s_concrete.rvmat" && t.contains("Super")));
     }
 
     #[test]

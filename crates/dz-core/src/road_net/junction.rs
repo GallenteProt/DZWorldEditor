@@ -1542,7 +1542,7 @@ fn assemble(groups: &[Group], outline: &[P], roadway: &[[u32; 3]], cuts: &[(P, P
     let uv: Vec<[f32; 2]> = outline.iter().map(|p| [((p[0] - lo[0]) / 10.0) as f32, ((p[1] - lo[1]) / 10.0) as f32]).collect();
     road.add_triangles(&pts, &uv, roadway, POINT_ON_SURFACE, surface, "");
     road.add_uv_set();
-    Piece { origin: [origin[0] as f32, origin[1] as f32], height: None, underground: false, model: Model { lods: vec![visual, geometry, road] }, textures: Vec::new(), materials: Vec::new(), over_roads: false }
+    Piece { origin: [origin[0] as f32, origin[1] as f32], height: None, underground: false, model: Model { lods: vec![visual, geometry, road] }, textures: Vec::new(), materials: Vec::new(), over_roads: false, part: super::packing::Part::Roads }
 }
 
 #[cfg(test)]

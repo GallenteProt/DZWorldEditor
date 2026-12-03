@@ -28,6 +28,12 @@ road follows any curve and roads meet at any angle.
   Backspace takes the last point back, Esc cancels, and the angle snap key keeps whole angle steps.
   The road bends smoothly through the points. A point put on another road or on one of its points
   joins the road there; where three or more roads meet, a junction is made with rounded corners.
+* Two ways to draw it, as for classic roads. **Live** shows the road as it will be while you draw
+  it. **By points** lays it when you press Enter, and puts bridges where the line meets a gorge or
+  water. With **Route across terrain** on, the road is found through the clicked points instead:
+  within the steepest grade, round water and forbidden areas, with the same **Route settings** as
+  classic roads. It joins the roads it crosses. The road found gets points of its own and is edited
+  like any other.
 * **Edit routes** works as for classic routes: click a road to select it, drag its points, the +
   in its middle adds a point, Ctrl+click beyond an end goes on from it, Delete or Backspace removes
   the marked point (or the road when no point is marked). The selected road's type can be changed.
@@ -70,6 +76,11 @@ road follows any curve and roads meet at any angle.
 * A picture of one's own is taken into the project (the `pictures` folder beside `project.dzwe`),
   wherever the file was: it goes with the project, its backups and [team work](team-work.md), and
   Build packs it into the map. The same picture taken twice is kept once.
+* **Terrain under the road**: as under classic roads. Switch it on for new roads, or for the
+  selected road up to the junctions at its ends, and set the width, the embankments and cuttings,
+  the ditches, the height smoothing, the steepest climb and how much the road is raised. Roads meet
+  at one height at their junctions. The ground follows the roads and your sculpting by itself. The
+  ground under bridges and over tunnels stays as it is.
 * **Bridges**: select a road and set **The road runs** to **On a bridge**. The deck runs level or in
   an even slope from one end to the other while the ground falls away under it, so put the road's
   points on the banks. Kinds: beams, arches, steel girders, steel truss and wooden, all made with
@@ -94,8 +105,11 @@ road follows any curve and roads meet at any angle.
   painted again; moving a line or a sign paints nothing.
 * **Build (F7)** writes the models and the textures made for their junctions and markings
   (corners, paving, fading road ends, paint and pictures, each with its normal and specular map and
-  material, so the light falls on them as on the roads) into `P:\<map>\data\generated_roads` and
-  puts the models into the map, like the game's road parts: they lie on the terrain.
+  material, so the light falls on them as on the roads) into `P:\<map>\generated_roads`,
+  `generated_bridges` and `generated_tunnels`, and puts the models into the map, like the game's
+  road parts: they lie on the terrain. Each of these folders becomes a PBO of its own. The game
+  cannot use a PBO over 2 GB, so a folder that would get near that goes on in another one
+  (`generated_roads_2`...).
 * **Where the textures come from.** Roads between junctions, signs, bridges and the walls of tunnels
   use the game's own files, named by their path; nothing is copied. The textures of junctions and
   markings, and of the ground round tunnels, are made from the game's textures and materials
@@ -108,7 +122,6 @@ road follows any curve and roads meet at any angle.
   under the DayZ Public License"), do not sell the map or access to it, and do not put terms on
   these textures that the licence does not allow.
 
-Not there yet: end pieces, Terrain Builder export of these roads, and terrain grading under
-them.
+Not there yet: end pieces and Terrain Builder export of these roads.
 
 [Back to the guide](guide.md)

@@ -1,5 +1,5 @@
 //! Finds DayZ Tools and the game, packs the map and starts a local test session.
-use crate::Job;
+use crate::{road_net::packing, Job};
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader};
@@ -126,8 +126,12 @@ pub fn mod_folder(paths: &ToolPaths, id: &str) -> PathBuf {
 }
 
 /// Folders of the export packed each into a PBO of its own; `surfaces` holds the map's own
-/// and changed surfaces (CfgSurfaces) when it has any.
+/// and changed surfaces (CfgSurfaces) when it has any. The generated roads have folders of
+/// their own beside these (`road_net::packing`).
 pub const MAP_PARTS: [&str; 5] = ["world", "data", "navmesh", "surfaces", "ce"];
+
+/// The biggest PBO the game can use.
+const PBO_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
 
 fn has_files(dir: &Path) -> bool {
     std::fs::read_dir(dir).is_ok_and(|mut d| d.next().is_some())
@@ -171,7 +175,7 @@ pub fn mod_folders(work_drive: &Path, id: &str) -> Vec<String> {
         .flatten()
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
         .map(|e| e.file_name().to_string_lossy().to_string())
-        .filter(|n| !n.starts_with('.') && !MAP_PARTS.iter().any(|p| p.eq_ignore_ascii_case(n)) && !n.eq_ignore_ascii_case("source"))
+        .filter(|n| !n.starts_with('.') && !MAP_PARTS.iter().any(|p| p.eq_ignore_ascii_case(n)) && !packing::is_folder(n) && !n.eq_ignore_ascii_case("source"))
         .map(|n| format!("{id}\\{n}"))
         .collect();
     out.sort_by_key(|n| n.to_ascii_lowercase());
@@ -218,7 +222,18 @@ pub fn build_pbo(paths: &ToolPaths, id: &str, extra: &[BuildFolder], job: &Job) 
     let _ = std::fs::remove_file(target.join(format!("{id}.pbo")));
     let mut first = None;
     let mut built: Vec<PathBuf> = Vec::new();
-    for part in MAP_PARTS {
+    let roads = packing::folders(&root);
+    // Roads taken out of the map, or packed into fewer PBOs, must not stay in the mod.
+    for e in std::fs::read_dir(&target)?.flatten() {
+        let pbo = e.path();
+        let stem = pbo.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        if pbo.extension().is_some_and(|x| x.eq_ignore_ascii_case("pbo")) && packing::is_folder(&stem) && !roads.iter().any(|r| r.eq_ignore_ascii_case(&stem)) {
+            let _ = std::fs::remove_file(&pbo);
+            remove_signatures(&pbo);
+        }
+    }
+    let parts: Vec<&str> = MAP_PARTS.into_iter().chain(roads.iter().map(|r| r.as_str())).collect();
+    for &part in &parts {
         let source = root.join(part);
         let pbo = target.join(format!("{part}.pbo"));
         if !has_files(&source) {
@@ -238,7 +253,7 @@ pub fn build_pbo(paths: &ToolPaths, id: &str, extra: &[BuildFolder], job: &Job) 
         built.push(pbo.clone());
         first.get_or_insert(pbo);
     }
-    let mut names: Vec<String> = MAP_PARTS.iter().map(|p| p.to_string()).collect();
+    let mut names: Vec<String> = parts.iter().map(|p| p.to_string()).collect();
     for f in extra.iter().filter(|f| f.enabled && !normalize(&f.folder).is_empty()) {
         let prefix = normalize(&f.folder);
         let source = paths.work_drive.join(&prefix);
@@ -267,6 +282,11 @@ pub fn build_pbo(paths: &ToolPaths, id: &str, extra: &[BuildFolder], job: &Job) 
         }
         job.log(format!("{} ({:.1} MB)", pbo.display(), pbo.metadata()?.len() as f64 / 1_048_576.0));
         built.push(pbo);
+    }
+    for pbo in &built {
+        if pbo.metadata()?.len() > PBO_LIMIT {
+            job.log(format!("WARNING: {} is over 2 GB, which is more than the game can use", pbo.display()));
+        }
     }
     if !paths.sign_key.as_os_str().is_empty() {
         sign(paths, id, &built, job)?;
@@ -509,7 +529,7 @@ mod tests {
         assert_eq!(BuildFolder::new("\\OtherMod\\buildings").pbo_name("MyMap"), "OtherMod_buildings");
         assert_eq!(BuildFolder::new("MyMapX\\data").pbo_name("MyMap"), "MyMapX_data");
         let d = tempfile::tempdir().unwrap();
-        for f in ["MyMap/world", "MyMap/structures", "MyMap/navmesh", "MyMap/Props"] {
+        for f in ["MyMap/world", "MyMap/structures", "MyMap/navmesh", "MyMap/generated_roads", "MyMap/generated_tunnels_2", "MyMap/Props"] {
             std::fs::create_dir_all(d.path().join(f)).unwrap();
         }
         assert_eq!(mod_folders(d.path(), "MyMap"), vec!["MyMap\\Props".to_string(), "MyMap\\structures".to_string()]);

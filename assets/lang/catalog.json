@@ -15868,5 +15868,30 @@
   "de": "Rahmen",
   "pl": "Rama",
   "ru": "Рама"
+ },
+ "Bridge settings": {
+  "de": "Brückeneinstellungen",
+  "pl": "Ustawienia mostów",
+  "ru": "Настройки мостов"
+ },
+ "Bridges": {
+  "de": "Brücken",
+  "pl": "Mosty",
+  "ru": "Мосты"
+ },
+ "Click the points of the road; Enter lays it through them.": {
+  "de": "Klicke die Punkte der Straße; Enter legt sie hindurch.",
+  "pl": "Klikaj punkty drogi; Enter układa ją przez nie.",
+  "ru": "Щёлкайте точки дороги; Enter прокладывает её через них."
+ },
+ "The road is shown as it will be while you draw it; Enter finishes it.": {
+  "de": "Beim Zeichnen ist die Straße zu sehen, wie sie wird; Enter beendet sie.",
+  "pl": "Podczas rysowania widać drogę taką, jaka będzie; Enter ją kończy.",
+  "ru": "При рисовании дорога видна такой, какой будет; Enter завершает её."
+ },
+ "The ground under bridges and over tunnels stays as it is; the rest of the road is graded up to them.": {
+  "de": "Der Boden unter Brücken und über Tunneln bleibt, wie er ist; der Rest der Straße wird bis an sie heran eingeebnet.",
+  "pl": "Teren pod mostami i nad tunelami zostaje bez zmian; reszta drogi jest do nich wyrównana.",
+  "ru": "Земля под мостами и над туннелями остаётся как есть; остальная дорога выравнивается до них."
  }
 }

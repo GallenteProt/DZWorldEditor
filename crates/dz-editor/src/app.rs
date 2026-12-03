@@ -1928,6 +1928,9 @@ impl App {
                 doc.height_range = [lo, hi];
                 doc.history = History::default();
                 doc.dirty.height = true;
+                // Laid again on the new grid.
+                doc.world.road_beds.clear();
+                app.net.forget_beds();
                 {
                     let mut r = app.renderer.lock().unwrap();
                     r.reset_terrain(&doc.world.height);

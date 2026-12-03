@@ -2048,22 +2048,8 @@ fn bridge_models() -> &'static [String] {
 }
 
 fn routing_fields(ui: &mut egui::Ui, r: &mut dayz_road_tool::document::RoutingSettings, thumbs: &crate::models::ThumbPeek) -> bool {
-    let mut changed = false;
-    let mut field = |ui: &mut egui::Ui, label: String, v: &mut f64, range: std::ops::RangeInclusive<f64>| {
-        row(ui, &label, |ui| { changed |= ui.add(crate::theme::ValueField::new(v, range)).changed(); });
-    };
-    field(ui, t("Minimum radius"), &mut r.min_radius, 5.0..=300.0);
-    field(ui, t("Max. grade %"), &mut r.max_grade, 1.0..=30.0);
-    field(ui, t("Slope weight"), &mut r.slope_weight, 0.0..=20.0);
-    field(ui, t("Search step m"), &mut r.cell, 5.0..=60.0);
-    field(ui, t("Tolerance m"), &mut r.tolerance, 0.5..=20.0);
-    field(ui, t("Max. cut m"), &mut r.max_cut, 0.0..=20.0);
-    field(ui, t("Max. fill m"), &mut r.max_fill, 0.0..=20.0);
-    field(ui, t("Earthwork penalty"), &mut r.earth_weight, 0.0..=5.0);
-    field(ui, t("Max. bridge height m"), &mut r.bridge_height, 0.0..=60.0);
-    field(ui, t("Max. bridge length m"), &mut r.bridge_max, 0.0..=600.0);
-    row(ui, &t("Bridge cost"), |ui| { changed |= ui.add(crate::theme::ValueField::new(&mut r.bridge_weight, 0.5..=10.0)).on_hover_text(t("A metre of bridge counts as this many metres of road. Lower it when cheap earthworks lead the road down into valleys instead of over them.")).changed(); });
-    changed |= theme::check_row(ui, &mut r.bridge_over_forbidden, t("Bridges may cross forbidden areas and water")).changed();
+    let mut changed = routing_search_fields(ui, r);
+    changed |= routing_bridge_fields(ui, r);
     {
         use crate::asset_browser::Pick;
         let name = |m: &str| m.rsplit(['\\', '/']).next().unwrap_or(m).trim_end_matches(".p3d").to_string();
@@ -2086,6 +2072,35 @@ fn routing_fields(ui: &mut egui::Ui, r: &mut dayz_road_tool::document::RoutingSe
     changed
 }
 
+/// How a route is searched across the terrain.
+pub(crate) fn routing_search_fields(ui: &mut egui::Ui, r: &mut dayz_road_tool::document::RoutingSettings) -> bool {
+    let mut changed = false;
+    let mut field = |ui: &mut egui::Ui, label: String, v: &mut f64, range: std::ops::RangeInclusive<f64>| {
+        row(ui, &label, |ui| { changed |= ui.add(crate::theme::ValueField::new(v, range)).changed(); });
+    };
+    field(ui, t("Minimum radius"), &mut r.min_radius, 5.0..=300.0);
+    field(ui, t("Max. grade %"), &mut r.max_grade, 1.0..=30.0);
+    field(ui, t("Slope weight"), &mut r.slope_weight, 0.0..=20.0);
+    field(ui, t("Search step m"), &mut r.cell, 5.0..=60.0);
+    field(ui, t("Tolerance m"), &mut r.tolerance, 0.5..=20.0);
+    field(ui, t("Max. cut m"), &mut r.max_cut, 0.0..=20.0);
+    field(ui, t("Max. fill m"), &mut r.max_fill, 0.0..=20.0);
+    field(ui, t("Earthwork penalty"), &mut r.earth_weight, 0.0..=5.0);
+    changed
+}
+
+/// Which gaps a route bridges.
+pub(crate) fn routing_bridge_fields(ui: &mut egui::Ui, r: &mut dayz_road_tool::document::RoutingSettings) -> bool {
+    let mut changed = false;
+    let mut field = |ui: &mut egui::Ui, label: String, v: &mut f64, range: std::ops::RangeInclusive<f64>| {
+        row(ui, &label, |ui| { changed |= ui.add(crate::theme::ValueField::new(v, range)).changed(); });
+    };
+    field(ui, t("Max. bridge height m"), &mut r.bridge_height, 0.0..=60.0);
+    field(ui, t("Max. bridge length m"), &mut r.bridge_max, 0.0..=600.0);
+    row(ui, &t("Bridge cost"), |ui| { changed |= ui.add(crate::theme::ValueField::new(&mut r.bridge_weight, 0.5..=10.0)).on_hover_text(t("A metre of bridge counts as this many metres of road. Lower it when cheap earthworks lead the road down into valleys instead of over them.")).changed(); });
+    changed |= theme::check_row(ui, &mut r.bridge_over_forbidden, t("Bridges may cross forbidden areas and water")).changed();
+    changed
+}
 /// Everything about the route being edited.
 /// The selected route in sections: what it is and the main actions first, then how it goes
 /// on at its ends, its points, a crossroad, and the ground under it, the last ones folded.
@@ -2453,10 +2468,32 @@ fn lines_tool_panel(app: &mut App, ui: &mut egui::Ui) {
         section(ui, &icons::with(icons::CIRCLE_DASHED, &t("Roundabout")), false, |ui| crate::roundabouts::fields(app, ui));
     }
     if app.line.action == LineAction::Road {
-        section(ui, &icons::with(icons::MOUNTAINS, &t("Terrain under the road")), false, |ui| {
-            theme::check_row(ui, &mut app.line.grade, t("Grade the terrain under the road"));
-            ui.add_enabled_ui(app.line.grade, |ui| {
-                grading_ui(ui, &mut app.line.grading, &mut app.line.grade_width, &mut app.line.grade_falloff, false);
+        new_road_grading(app, ui);
+    }
+}
+
+/// How the terrain under new roads is shaped.
+pub(crate) fn new_road_grading(app: &mut App, ui: &mut egui::Ui) {
+    section(ui, &icons::with(icons::MOUNTAINS, &t("Terrain under the road")), false, |ui| {
+        theme::check_row(ui, &mut app.line.grade, t("Grade the terrain under the road"));
+        ui.add_enabled_ui(app.line.grade, |ui| {
+            grading_ui(ui, &mut app.line.grading, &mut app.line.grade_width, &mut app.line.grade_falloff, false);
+        });
+    });
+}
+
+/// Whether a road is searched across the terrain, and the areas it keeps out of.
+pub(crate) fn route_across_fields(app: &mut App, ui: &mut egui::Ui) {
+    theme::check_row(ui, &mut app.line.route, t("Route across terrain")).on_hover_text(t("Finds the road through the clicked points within the grade limits, around water and forbidden areas, with bridges. Off: road parts follow the clicked line."));
+    if app.line.route {
+        let shapes: Vec<String> = app.doc.as_ref().map(|d| d.world.shape_layers.iter().map(|l| l.name.clone()).collect()).unwrap_or_default();
+        if app.line.forbidden.is_some_and(|i| i >= shapes.len()) { app.line.forbidden = None; }
+        row(ui, &t("Forbidden areas"), |ui| {
+            let shown = app.line.forbidden.map(|i| shapes[i].clone()).unwrap_or_else(|| t("(none)"));
+            let w = ui.available_width();
+            egui::ComboBox::from_id_salt("forbidden").width(w).selected_text(shown).show_ui(ui, |ui| {
+                ui.selectable_value(&mut app.line.forbidden, None, t("(none)"));
+                for (i, n) in shapes.iter().enumerate() { ui.selectable_value(&mut app.line.forbidden, Some(i), n); }
             });
         });
     }
@@ -2526,19 +2563,7 @@ fn road_draw_fields(app: &mut App, ui: &mut egui::Ui) {
             theme::check_row(ui, &mut app.line.live_keep, t("Keep the pieces already laid")).on_hover_text(t("On: the pieces up to the points already clicked stay as they are, and only the stretch to the new point is fitted. Off: every new point fits the whole road again, so earlier pieces may shift."));
         }
         _ => {
-            theme::check_row(ui, &mut app.line.route, t("Route across terrain")).on_hover_text(t("Finds the road through the clicked points within the grade limits, around water and forbidden areas, with bridges. Off: road parts follow the clicked line."));
-            if app.line.route {
-                let shapes: Vec<String> = app.doc.as_ref().map(|d| d.world.shape_layers.iter().map(|l| l.name.clone()).collect()).unwrap_or_default();
-                if app.line.forbidden.is_some_and(|i| i >= shapes.len()) { app.line.forbidden = None; }
-                row(ui, &t("Forbidden areas"), |ui| {
-                    let shown = app.line.forbidden.map(|i| shapes[i].clone()).unwrap_or_else(|| t("(none)"));
-                    let w = ui.available_width();
-                    egui::ComboBox::from_id_salt("forbidden").width(w).selected_text(shown).show_ui(ui, |ui| {
-                        ui.selectable_value(&mut app.line.forbidden, None, t("(none)"));
-                        for (i, n) in shapes.iter().enumerate() { ui.selectable_value(&mut app.line.forbidden, Some(i), n); }
-                    });
-                });
-            }
+            route_across_fields(app, ui);
         }
     }
     let searched = app.line.draw == RoadDraw::Points && app.line.route;

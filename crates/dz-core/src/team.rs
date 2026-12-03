@@ -1353,6 +1353,7 @@ pub fn merge(base: &World, patch: &Patch, mine: &mut World, dirs: Dirs, choices:
         out.taken.other.push("authors".into());
     }
     mine.recompose(None);
+    mine.lay_road_beds();
     out.conflicts.sort_by_key(|c| c.key);
     Ok(out)
 }

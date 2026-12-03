@@ -21,15 +21,16 @@
 //! The models are written unturned (their axes are the map's) and centred on their bounding
 //! box, so binarising does not move them.
 
+pub mod bed;
 pub mod bridge;
 pub mod junction;
 pub mod marks;
+pub mod packing;
+pub mod route;
 pub mod signs;
 pub mod structure;
 pub mod tunnel;
 
-use crate::fsutil::atomic_write;
-use anyhow::{Context, Result};
 use structure::Ground;
 use forest_core::mlod::{Lod, Model, LOD_GEOMETRY, LOD_MEMORY, LOD_ROADWAY, POINT_ON_SURFACE};
 use serde::{Deserialize, Serialize};
@@ -91,6 +92,9 @@ pub struct NetEdge {
     pub bridge: Option<bridge::Bridge>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tunnel: Option<tunnel::Tunnel>,
+    /// The terrain under the road is shaped for it; older versions leave the ground as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grade: Option<bed::RoadGrade>,
 }
 
 /// A marking painted on a road: one of the kinds the editor knows (`marks::KINDS`), or a
@@ -221,7 +225,7 @@ fn default_corner() -> f32 {
 }
 
 /// Folder of the generated models in the map's folder on the work drive.
-pub const MODEL_FOLDER: &str = "data\\generated_roads";
+pub const MODEL_FOLDER: &str = "generated_roads";
 
 /// Most a road may turn, in degrees, and still go on through a junction as the same road.
 const THROUGH_TURN: f64 = 45.0;
@@ -254,7 +258,7 @@ impl RoadNet {
             return None;
         }
         let id = self.new_id();
-        self.edges.push(NetEdge { id, a, b, family: family.to_string(), mark_a: Marking::None, mark_b: Marking::None, place_a: MarkPlace::default(), place_b: MarkPlace::default(), marks: Vec::new(), signs_a: Vec::new(), signs_b: Vec::new(), bridge: None, tunnel: None });
+        self.edges.push(NetEdge { id, a, b, family: family.to_string(), mark_a: Marking::None, mark_b: Marking::None, place_a: MarkPlace::default(), place_b: MarkPlace::default(), marks: Vec::new(), signs_a: Vec::new(), signs_b: Vec::new(), bridge: None, tunnel: None, grade: None });
         Some(id)
     }
 
@@ -299,9 +303,9 @@ impl RoadNet {
         let n = self.add_node(pos);
         self.edges.retain(|x| x.id != id);
         let first = self.new_id();
-        self.edges.push(NetEdge { id: first, a: e.a, b: n, family: e.family.clone(), mark_a: e.mark_a, mark_b: Marking::None, place_a: e.place_a, place_b: MarkPlace::default(), marks: marks_1, signs_a: e.signs_a.clone(), signs_b: Vec::new(), bridge: e.bridge.clone(), tunnel: e.tunnel.clone() });
+        self.edges.push(NetEdge { id: first, a: e.a, b: n, family: e.family.clone(), mark_a: e.mark_a, mark_b: Marking::None, place_a: e.place_a, place_b: MarkPlace::default(), marks: marks_1, signs_a: e.signs_a.clone(), signs_b: Vec::new(), bridge: e.bridge.clone(), tunnel: e.tunnel.clone(), grade: e.grade });
         let second = self.new_id();
-        self.edges.push(NetEdge { id: second, a: n, b: e.b, family: e.family, mark_a: Marking::None, mark_b: e.mark_b, place_a: MarkPlace::default(), place_b: e.place_b, marks: marks_2, signs_a: Vec::new(), signs_b: e.signs_b, bridge: e.bridge, tunnel: e.tunnel });
+        self.edges.push(NetEdge { id: second, a: n, b: e.b, family: e.family, mark_a: Marking::None, mark_b: e.mark_b, place_a: MarkPlace::default(), place_b: e.place_b, marks: marks_2, signs_a: Vec::new(), signs_b: e.signs_b, bridge: e.bridge, tunnel: e.tunnel, grade: e.grade });
         Some(n)
     }
 
@@ -720,86 +724,8 @@ struct Arm {
 /// Where the roads of the network lie: smooth lines through the nodes, cut back where they
 /// meet so the junction's own surface can join them.
 pub fn layout(net: &RoadNet, styles: &HashMap<String, RoadStyle>) -> Layout {
-    let pos: HashMap<u64, P> = net.nodes.iter().map(|n| (n.id, [n.pos[0] as f64, n.pos[1] as f64])).collect();
-    let edges: Vec<&NetEdge> = net.edges.iter().filter(|e| matches!((pos.get(&e.a), pos.get(&e.b)), (Some(a), Some(b)) if len(sub(*a, *b)) > 0.1)).collect();
-    let mut arms: HashMap<u64, Vec<Arm>> = HashMap::new();
-    for (i, e) in edges.iter().enumerate() {
-        let (a, b) = (pos[&e.a], pos[&e.b]);
-        arms.entry(e.a).or_default().push(Arm { edge: i, starts: true, out: unit(sub(b, a)) });
-        arms.entry(e.b).or_default().push(Arm { edge: i, starts: false, out: unit(sub(a, b)) });
-    }
-    // The way each road leaves its ends: through a node joining two roads the line goes on
-    // smoothly; elsewhere it heads straight for its other end.
-    let half = |e: &NetEdge| styles.get(&e.family).map_or(4.5, |s| s.width as f64 * 0.5);
-    // At a junction, the widest road and the one of its type it goes on as straight across:
-    // that road runs through the junction as through any point of it.
-    let mut through_pairs: HashMap<u64, [(usize, bool); 2]> = HashMap::new();
-    for (node, list) in &arms {
-        if list.len() < 3 {
-            continue;
-        }
-        let partner = |m: usize| {
-            (0..list.len())
-                .filter(|&k| k != m && edges[list[k].edge].family == edges[list[m].edge].family)
-                .filter(|&k| dot(list[k].out, list[m].out) < -(THROUGH_TURN.to_radians().cos()))
-                .min_by(|&a, &b| dot(list[a].out, list[m].out).total_cmp(&dot(list[b].out, list[m].out)))
-        };
-        let main = (0..list.len()).max_by(|&a, &b| {
-            let key = |k: usize| (half(edges[list[k].edge]), partner(k).is_some());
-            let (ka, kb) = (key(a), key(b));
-            ka.0.total_cmp(&kb.0).then(ka.1.cmp(&kb.1)).then_with(|| (list[b].edge, list[b].starts).cmp(&(list[a].edge, list[a].starts)))
-        });
-        if let Some((m, t)) = main.and_then(|m| Some((m, partner(m)?))) {
-            through_pairs.insert(*node, [(list[m].edge, list[m].starts), (list[t].edge, list[t].starts)]);
-        }
-    }
-    // With how much of its length a road heads that way: all of it going on straight, less the
-    // sharper it turns, so a sharp turn is a tight bend and not a loop.
-    let mut tangent: HashMap<(usize, bool), (P, f64)> = HashMap::new();
-    for (node, list) in &arms {
-        let pair = through_pairs.get(node);
-        for (k, arm) in list.iter().enumerate() {
-            let other = if list.len() == 2 {
-                Some(list[1 - k].out)
-            } else {
-                pair.filter(|p| p.contains(&(arm.edge, arm.starts))).and_then(|p| {
-                    let o = if p[0] == (arm.edge, arm.starts) { p[1] } else { p[0] };
-                    list.iter().find(|a| (a.edge, a.starts) == o).map(|a| a.out)
-                })
-            };
-            let t = if let Some(other) = other {
-                let t = sub(arm.out, other);
-                let straight = -dot(arm.out, other);
-                (if len(t) < 1e-3 { arm.out } else { unit(t) }, (0.5 * (1.0 + straight)).clamp(0.1, 1.0))
-            } else {
-                (arm.out, 1.0)
-            };
-            tangent.insert((arm.edge, arm.starts), t);
-        }
-    }
+    let Lines { edges, arms, through_pairs, mut shapes } = lines(net, styles);
     let period = |i: usize| styles.get(&edges[i].family).map_or(25.0 / 3.0, |s| s.period as f64);
-    let mut shapes: Vec<EdgeShape> = edges
-        .iter()
-        .enumerate()
-        .map(|(i, e)| {
-            let (a, b) = (pos[&e.a], pos[&e.b]);
-            let chord = len(sub(b, a));
-            let ((t0, k0), (t1, k1)) = (tangent[&(i, true)], tangent[&(i, false)]);
-            let (m0, m1) = (mul(t0, chord * k0), mul(t1, -chord * k1));
-            let n = ((chord / 0.5).ceil() as usize).max(4);
-            let pts = (0..=n)
-                .map(|k| {
-                    let t = k as f64 / n as f64;
-                    let (t2, t3) = (t * t, t * t * t);
-                    let (h00, h10, h01, h11) = (2.0 * t3 - 3.0 * t2 + 1.0, t3 - 2.0 * t2 + t, -2.0 * t3 + 3.0 * t2, t3 - t2);
-                    add(add(mul(a, h00), mul(m0, h10)), add(mul(b, h01), mul(m1, h11)))
-                })
-                .collect();
-            let curve = Curve::new(pts, (t0, mul(t1, -1.0)));
-            let to = curve.length();
-            EdgeShape { edge: e.id, half: half(e), curve, from: 0.0, to, v0: 0.0, v_rate: -1.0 / period(i), u_flip: false }
-        })
-        .collect();
     // How far a junction may cut a road back: up to near its other end, or half way when a
     // junction is there too.
     let degree: HashMap<u64, usize> = arms.iter().map(|(id, l)| (*id, l.len())).collect();
@@ -873,6 +799,100 @@ pub fn layout(net: &RoadNet, styles: &HashMap<String, RoadStyle>) -> Layout {
         }
     }
     Layout { edges: shapes, junctions }
+}
+
+/// The lines of the roads, before junctions cut them, and how they meet.
+struct Lines<'a> {
+    edges: Vec<&'a NetEdge>,
+    /// The roads at each node.
+    arms: HashMap<u64, Vec<Arm>>,
+    /// The two that run through a junction as one.
+    through_pairs: HashMap<u64, [(usize, bool); 2]>,
+    shapes: Vec<EdgeShape>,
+}
+
+fn lines<'a>(net: &'a RoadNet, styles: &HashMap<String, RoadStyle>) -> Lines<'a> {
+    let pos: HashMap<u64, P> = net.nodes.iter().map(|n| (n.id, [n.pos[0] as f64, n.pos[1] as f64])).collect();
+    let edges: Vec<&NetEdge> = net.edges.iter().filter(|e| matches!((pos.get(&e.a), pos.get(&e.b)), (Some(a), Some(b)) if len(sub(*a, *b)) > 0.1)).collect();
+    let mut arms: HashMap<u64, Vec<Arm>> = HashMap::new();
+    for (i, e) in edges.iter().enumerate() {
+        let (a, b) = (pos[&e.a], pos[&e.b]);
+        arms.entry(e.a).or_default().push(Arm { edge: i, starts: true, out: unit(sub(b, a)) });
+        arms.entry(e.b).or_default().push(Arm { edge: i, starts: false, out: unit(sub(a, b)) });
+    }
+    // The way each road leaves its ends: through a node joining two roads the line goes on
+    // smoothly; elsewhere it heads straight for its other end.
+    let half = |e: &NetEdge| styles.get(&e.family).map_or(4.5, |s| s.width as f64 * 0.5);
+    // At a junction, the widest road and the one of its type it goes on as straight across:
+    // that road runs through the junction as through any point of it.
+    let mut through_pairs: HashMap<u64, [(usize, bool); 2]> = HashMap::new();
+    for (node, list) in &arms {
+        if list.len() < 3 {
+            continue;
+        }
+        let partner = |m: usize| {
+            (0..list.len())
+                .filter(|&k| k != m && edges[list[k].edge].family == edges[list[m].edge].family)
+                .filter(|&k| dot(list[k].out, list[m].out) < -(THROUGH_TURN.to_radians().cos()))
+                .min_by(|&a, &b| dot(list[a].out, list[m].out).total_cmp(&dot(list[b].out, list[m].out)))
+        };
+        let main = (0..list.len()).max_by(|&a, &b| {
+            let key = |k: usize| (half(edges[list[k].edge]), partner(k).is_some());
+            let (ka, kb) = (key(a), key(b));
+            ka.0.total_cmp(&kb.0).then(ka.1.cmp(&kb.1)).then_with(|| (list[b].edge, list[b].starts).cmp(&(list[a].edge, list[a].starts)))
+        });
+        if let Some((m, t)) = main.and_then(|m| Some((m, partner(m)?))) {
+            through_pairs.insert(*node, [(list[m].edge, list[m].starts), (list[t].edge, list[t].starts)]);
+        }
+    }
+    // With how much of its length a road heads that way: all of it going on straight, less the
+    // sharper it turns, so a sharp turn is a tight bend and not a loop.
+    let mut tangent: HashMap<(usize, bool), (P, f64)> = HashMap::new();
+    for (node, list) in &arms {
+        let pair = through_pairs.get(node);
+        for (k, arm) in list.iter().enumerate() {
+            let other = if list.len() == 2 {
+                Some(list[1 - k].out)
+            } else {
+                pair.filter(|p| p.contains(&(arm.edge, arm.starts))).and_then(|p| {
+                    let o = if p[0] == (arm.edge, arm.starts) { p[1] } else { p[0] };
+                    list.iter().find(|a| (a.edge, a.starts) == o).map(|a| a.out)
+                })
+            };
+            let t = if let Some(other) = other {
+                let t = sub(arm.out, other);
+                let straight = -dot(arm.out, other);
+                (if len(t) < 1e-3 { arm.out } else { unit(t) }, (0.5 * (1.0 + straight)).clamp(0.1, 1.0))
+            } else {
+                (arm.out, 1.0)
+            };
+            tangent.insert((arm.edge, arm.starts), t);
+        }
+    }
+    let period = |i: usize| styles.get(&edges[i].family).map_or(25.0 / 3.0, |s| s.period as f64);
+    let shapes: Vec<EdgeShape> = edges
+        .iter()
+        .enumerate()
+        .map(|(i, e)| {
+            let (a, b) = (pos[&e.a], pos[&e.b]);
+            let chord = len(sub(b, a));
+            let ((t0, k0), (t1, k1)) = (tangent[&(i, true)], tangent[&(i, false)]);
+            let (m0, m1) = (mul(t0, chord * k0), mul(t1, -chord * k1));
+            let n = ((chord / 0.5).ceil() as usize).max(4);
+            let pts = (0..=n)
+                .map(|k| {
+                    let t = k as f64 / n as f64;
+                    let (t2, t3) = (t * t, t * t * t);
+                    let (h00, h10, h01, h11) = (2.0 * t3 - 3.0 * t2 + 1.0, t3 - 2.0 * t2 + t, -2.0 * t3 + 3.0 * t2, t3 - t2);
+                    add(add(mul(a, h00), mul(m0, h10)), add(mul(b, h01), mul(m1, h11)))
+                })
+                .collect();
+            let curve = Curve::new(pts, (t0, mul(t1, -1.0)));
+            let to = curve.length();
+            EdgeShape { edge: e.id, half: half(e), curve, from: 0.0, to, v0: 0.0, v_rate: -1.0 / period(i), u_flip: false }
+        })
+        .collect();
+    Lines { edges, arms, through_pairs, shapes }
 }
 
 /// Cuts the roads meeting at `node` back and makes the surface between them: corners rounded
@@ -1143,6 +1163,8 @@ pub struct Piece {
     /// Lies over the roads (markings): views that draw see-through faces without keeping
     /// their depth draw it after them, so it stays on top.
     pub over_roads: bool,
+    /// What it is packed with.
+    pub part: packing::Part,
 }
 
 /// The model of flat road faces: `points` on the map, the same texture coordinates in every
@@ -1181,7 +1203,7 @@ fn road_model(points: &[P], uv: &[[f32; 2]], triangles: &[[u32; 3]], style: &Roa
     roadway.add_triangles(&local, uv, triangles, POINT_ON_SURFACE, &style.roadway, "");
     roadway.add_uv_set();
     lods.push(roadway);
-    Piece { origin: [origin[0] as f32, origin[1] as f32], height: None, underground: false, model: Model { lods }, textures: Vec::new(), materials: Vec::new(), over_roads: false }
+    Piece { origin: [origin[0] as f32, origin[1] as f32], height: None, underground: false, model: Model { lods }, textures: Vec::new(), materials: Vec::new(), over_roads: false, part: packing::Part::Roads }
 }
 
 /// The models of the whole network, standing on `ground`: each road cut into pieces of about a hundred metres, and
@@ -1194,7 +1216,10 @@ pub fn pieces(net: &RoadNet, styles: &HashMap<String, RoadStyle>, textures: Opti
     let style_of = |family: &str| styles.get(family).unwrap_or(&fallback);
     let since = textures.map(|t| t.start());
     let mut out = bridge::pieces(net, &lay, styles, ground, map_id);
+    out.iter_mut().for_each(|p| p.part = packing::Part::Bridges);
+    let bridges = out.len();
     out.extend(tunnel::pieces(net, &lay, styles, textures, ground, map_id));
+    out[bridges..].iter_mut().for_each(|p| p.part = packing::Part::Tunnels);
     for shape in &lay.edges {
         let Some(edge) = net.edge(shape.edge) else { continue };
         let style = style_of(&edge.family);
@@ -1271,7 +1296,7 @@ pub fn joints(net: &RoadNet, styles: &HashMap<String, RoadStyle>, ground: &Groun
                 }
                 if !l.faces.is_empty() {
                     l.add_uv_set();
-                    out.push(Piece { origin: p.origin, height: p.height, underground: p.underground, model: Model { lods: vec![l] }, textures: Vec::new(), materials: p.materials.clone(), over_roads: false });
+                    out.push(Piece { origin: p.origin, height: p.height, underground: p.underground, model: Model { lods: vec![l] }, textures: Vec::new(), materials: p.materials.clone(), over_roads: false, part: packing::Part::Roads });
                 }
             }
         }
@@ -1363,14 +1388,6 @@ fn fnv(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x0100_0000_01b3))
 }
 
-/// The work drive path a generated model is saved under, from its contents.
-pub fn model_path(map_id: &str, bytes: &[u8]) -> String {
-    format!("{}\\{MODEL_FOLDER}\\r_{:016x}.p3d", map_id.to_ascii_lowercase(), fnv(bytes))
-}
-
-/// The file beside the generated models that says where their textures come from.
-pub const NOTICE_FILE: &str = "NOTICE.txt";
-
 /// Where the DayZ Public License is published.
 pub const DPL_LINK: &str = "https://www.bohemia.net/community/licenses/dayz-public-license";
 
@@ -1417,77 +1434,9 @@ pub fn notice_text(used: &[String]) -> String {
     lines.join("\r\n")
 }
 
-/// A generated model as it goes into the map: its path (relative to the work drive) and where
-/// it stands, as `Piece` has it.
-pub struct Placed {
-    pub model: String,
-    pub origin: [f32; 2],
-    pub height: Option<f32>,
-    pub underground: bool,
-}
-
-/// Writes the models of the network into the map's folder on the work drive, and takes away
-/// the ones an earlier build left there that are no longer used. Returns the
-/// models and where they stand.
-pub fn write_models(net: &RoadNet, styles: &HashMap<String, RoadStyle>, root: &Path, map_id: &str, pictures: &crate::pictures::Pictures, ground: &Ground) -> Result<Vec<Placed>> {
-    let dir = root.join(map_id).join(MODEL_FOLDER);
-    let mut placed = Vec::new();
-    let mut names = BTreeSet::new();
-    let textures = junction::Textures::new(root);
-    textures.set_pictures(pictures);
-    let pieces = pieces(net, styles, Some(&textures), ground, map_id);
-    if !pieces.is_empty() {
-        std::fs::create_dir_all(&dir).with_context(|| dir.display().to_string())?;
-    }
-    for p in pieces {
-        let bytes = p.model.write();
-        let path = model_path(map_id, &bytes);
-        let name = path.rsplit('\\').next().unwrap_or(&path).to_string();
-        let file = dir.join(&name);
-        if std::fs::read(&file).ok().as_deref() != Some(&bytes[..]) {
-            atomic_write(&file, &bytes)?;
-        }
-        names.insert(name.to_ascii_lowercase());
-        for (tex, image) in &p.textures {
-            let name = tex.rsplit('\\').next().unwrap_or(tex).to_ascii_lowercase();
-            let file = dir.join(&name);
-            if names.insert(name) && !file.is_file() {
-                atomic_write(&file, &crate::paa_write::encode(&image.rgba, image.width as usize, image.height as usize, crate::paa_write::Format::Dxt5))?;
-            }
-        }
-        for (path, text) in &p.materials {
-            let name = path.rsplit('\\').next().unwrap_or(path).to_ascii_lowercase();
-            let file = dir.join(&name);
-            if names.insert(name) && std::fs::read_to_string(&file).ok().as_deref() != Some(text) {
-                atomic_write(&file, text.as_bytes())?;
-            }
-        }
-        placed.push(Placed { model: path, origin: p.origin, height: p.height, underground: p.underground });
-    }
-    // Where the textures made from the game's come from, and under what licence they go on.
-    let notice = dir.join(NOTICE_FILE);
-    let used = textures.used();
-    if used.is_empty() {
-        let _ = std::fs::remove_file(&notice);
-    } else {
-        let text = notice_text(&used);
-        if std::fs::read_to_string(&notice).ok().as_deref() != Some(&text) {
-            atomic_write(&notice, text.as_bytes())?;
-        }
-    }
-    if let Ok(rd) = std::fs::read_dir(&dir) {
-        for e in rd.flatten() {
-            let name = e.file_name().to_string_lossy().to_ascii_lowercase();
-            if [".p3d", ".paa", ".rvmat"].iter().any(|e| name.ends_with(e)) && !names.contains(&name) {
-                let _ = std::fs::remove_file(e.path());
-            }
-        }
-    }
-    Ok(placed)
-}
-
 #[cfg(test)]
 mod tests {
+    use super::packing::{write_models, NOTICE_FILE};
     use super::*;
 
     /// A T: a straight road east to west through the middle, and one going north.
@@ -1607,15 +1556,16 @@ mod tests {
         let styles = style_book(&n);
         let first = write_models(&n, &styles, d.path(), "MyMap", &Default::default(), &Default::default()).unwrap();
         assert_eq!(first.len(), 4);
-        assert!(first.iter().all(|p| p.model.starts_with("mymap\\data\\generated_roads\\r_")));
+        assert!(first.iter().all(|p| p.model.starts_with("mymap\\generated_roads\\r_")));
         let dir = d.path().join("MyMap").join(MODEL_FOLDER);
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 4);
+        // With their config.
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 4 + 1);
         // Taking the road north away leaves one straight road: its pieces only.
         let north = n.edges.iter().find(|e| e.family == "asf3").unwrap().id;
         n.remove_edge(north);
         let second = write_models(&n, &styles, d.path(), "MyMap", &Default::default(), &Default::default()).unwrap();
         assert_eq!(second.len(), 2);
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2 + 1);
     }
 
     /// Textures made from the game's go into the map with a notice of where they come from and
@@ -1705,7 +1655,7 @@ mod tests {
         // the corners, the paving under them and the paint.
         let names: BTreeSet<&str> = visual.faces.iter().map(|f| f.texture.as_str()).collect();
         assert!(names.contains(styles["asf2"].texture.as_str()) && names.contains(styles["asf3"].texture.as_str()), "{names:?}");
-        let folder = "map\\data\\generated_roads\\";
+        let folder = "map\\generated_roads\\";
         for kind in ["e_", "c_", "p_", "m_"] {
             assert!(junction.textures.iter().any(|(p, _)| p.starts_with(&format!("{folder}{kind}")) && p.ends_with("_ca.paa")), "{kind}");
         }

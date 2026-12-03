@@ -6688,6 +6688,29 @@ pub fn run_script(app: &mut App, ctx: &egui::Context) {
                 eprintln!("NET nodes={} edges={}", net.nodes.len(), net.edges.len());
             }
         }
+        // `netroute <type> x z x z ...` lays one by points as Enter does, across the terrain when
+        // `netacross 1`; `netgrade x z {json}` shapes the terrain under the road nearest to (x, z).
+        "netacross" => app.line.route = arg == "1",
+        "netroute" => {
+            app.net.family = arg.split_whitespace().next().unwrap_or("asf2").to_string();
+            app.net.by_points = true;
+            app.line.points = nums.chunks_exact(2).map(|p| [p[0], p[1]]).collect();
+            crate::road_net_ui::finish(app);
+        }
+        "netgrade" if nums.len() >= 2 => {
+            if let Some(doc) = &mut app.doc {
+                let near = |e: &dz_core::road_net::EdgeShape| e.centre().iter().map(|p| (p[0] - nums[0]).hypot(p[1] - nums[1])).fold(f32::MAX, f32::min);
+                let edge = app.net.layout.edges.iter().min_by(|a, b| near(a).total_cmp(&near(b))).map(|e| e.edge);
+                let mut g = dz_core::road_net::bed::RoadGrade::default();
+                if let Some(v) = arg.find('{').and_then(|k| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&arg[k..]).ok()) {
+                    let num = |k: &str, or: f32| v.get(k).and_then(|x| x.as_f64()).map_or(or, |x| x as f32);
+                    (g.width, g.grading.raise, g.grading.max_grade) = (num("width", g.width), num("raise", 0.0), num("max_grade", 0.0));
+                }
+                if let Some(e) = edge {
+                    doc.world.road_net.set_grade(e, Some(g));
+                }
+            }
+        }
         // `netcorner x z r`: the corner radius of the junction at (x, z).
         "netcorner" if nums.len() >= 3 => {
             if let Some(doc) = &mut app.doc {

@@ -324,6 +324,7 @@ pub fn load_with(dir: &Path, satellite: bool) -> Result<World> {
     w.template_libraries = file.template_libraries;
     w.routes = file.routes;
     w.road_net = file.road_net;
+    w.lay_road_beds();
     w.pictures = crate::pictures::load(dir);
     w.holes = file.holes;
     w.keypoints = file.keypoints;
@@ -449,6 +450,18 @@ mod tests {
         assert!(file["road_net"]["edges"].is_array());
         assert!(file["routes"].as_array().unwrap().is_empty());
         assert_eq!(load(d.path()).unwrap().road_net, w.road_net);
+        // Nor does the terrain shaped under them touch what older versions read: it is worked
+        // out again when the project opens.
+        assert!(file["road_net"]["edges"][0].get("grade").is_none());
+        let raised = crate::world::RoadGrading { raise: 2.0, ..Default::default() };
+        w.road_net.edges[0].grade = Some(crate::road_net::bed::RoadGrade { grading: raised, ..Default::default() });
+        w.lay_road_beds();
+        assert!((w.height.sample(32.0, 8.0) - 12.0).abs() < 0.01);
+        save(&w, d.path(), SaveParts::ALL).unwrap();
+        let file: serde_json::Value = serde_json::from_slice(&std::fs::read(d.path().join("project.dzwe")).unwrap()).unwrap();
+        assert!(file["modifiers"].as_array().unwrap().is_empty());
+        let back = load(d.path()).unwrap();
+        assert_eq!((back.height.data, back.base.data), (w.height.data, w.base.data));
     }
 
     #[test]

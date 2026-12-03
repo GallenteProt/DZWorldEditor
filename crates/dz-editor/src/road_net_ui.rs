@@ -12,7 +12,7 @@ use crate::i18n::{t, tf};
 use crate::panels::{about, hint};
 use crate::theme::{self, row, section};
 use dz_core::edit::Change;
-use dz_core::road_net::{self, structure, RoadNet, RoadStyle};
+use dz_core::road_net::{self, bed::RoadGrade, structure, RoadNet, RoadStyle};
 use eframe::egui::{self, vec2, Color32, Pos2, Stroke};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -49,6 +49,11 @@ pub struct NetTool {
     pub system: RoadSystem,
     /// Road type of new roads; the first one known when empty.
     pub family: String,
+    /// New roads are laid through the clicked points when they are all there (and may be searched
+    /// across the terrain), instead of being shown while they are drawn.
+    pub by_points: bool,
+    /// The kind of bridges such a road gets over gaps and water.
+    pub new_bridge: String,
     /// The selected node and road.
     pub selected: Option<u64>,
     pub selected_edge: Option<u64>,
@@ -58,6 +63,10 @@ pub struct NetTool {
     edit_before: Option<RoadNet>,
     /// The same for the place of a line where a road enters.
     mark_before: Option<RoadNet>,
+    /// The same for the terrain under a road.
+    grade_before: Option<RoadNet>,
+    /// The network and the step of the history the terrain was last shaped for.
+    bedded: Option<(u64, RoadNet)>,
     /// The network the pieces were made for, and the one the layout was made for.
     made_for: Option<RoadNet>,
     laid_for: Option<RoadNet>,
@@ -91,6 +100,13 @@ pub struct NetTool {
     pub over_roads: std::collections::HashSet<u32>,
     pub sign_models: Vec<String>,
     pub sign_infos: Vec<dz_core::model_info::ModelInfo>,
+}
+
+impl NetTool {
+    /// The terrain under the roads has to be shaped again.
+    pub fn forget_beds(&mut self) {
+        self.bedded = None;
+    }
 }
 
 /// Model ids of the signs beside generated roads in the renderer.
@@ -207,8 +223,18 @@ pub fn refresh(app: &mut App) {
             app.net.laid_for = None;
             app.net.rev += 1;
         }
+        app.net.bedded = None;
         return;
     };
+    // The terrain under the roads follows them and the ground. While a point is dragged it waits.
+    let now = doc.history.revision;
+    if app.net.drag.is_none() && app.net.bedded.as_ref().is_none_or(|(r, n)| *r != now || *n != doc.world.road_net) {
+        app.net.bedded = Some((now, doc.world.road_net.clone()));
+        if let Some(r) = doc.world.lay_road_beds() {
+            app.height_changed(r);
+        }
+    }
+    let Some(doc) = &mut app.doc else { return };
     let net = &doc.world.road_net;
     let tool = &mut app.net;
     let root = app.db.root();
@@ -373,26 +399,6 @@ fn edge_at(tool: &NetTool, world: &dz_core::world::World, v: &View, mouse: Pos2,
     best.map(|b| (b.0, b.1))
 }
 
-/// The road nearest `p` on the map within `max` metres of its centre line, and the point of
-/// it nearest `p`.
-fn road_point(tool: &NetTool, p: [f32; 2], max: f32) -> Option<(u64, [f32; 2])> {
-    let mut best: Option<(u64, [f32; 2], f32)> = None;
-    for e in &tool.layout.edges {
-        let line = e.centre();
-        for w in line.windows(2) {
-            let (a, b) = (w[0], w[1]);
-            let ab = [b[0] - a[0], b[1] - a[1]];
-            let t = (((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1]) / (ab[0] * ab[0] + ab[1] * ab[1]).max(1e-6)).clamp(0.0, 1.0);
-            let q = [a[0] + ab[0] * t, a[1] + ab[1] * t];
-            let d = (q[0] - p[0]).hypot(q[1] - p[1]);
-            if d <= max && best.is_none_or(|x| d < x.2) {
-                best = Some((e.edge, q, d));
-            }
-        }
-    }
-    best.map(|b| (b.0, b.1))
-}
-
 /// A point being drawn, put on the node or the road under the mouse when there is one, so
 /// the new road joins it.
 pub fn snap(app: &App, v: &View, mouse: Pos2, p: [f32; 2]) -> [f32; 2] {
@@ -405,31 +411,54 @@ pub fn snap(app: &App, v: &View, mouse: Pos2, p: [f32; 2]) -> [f32; 2] {
 }
 
 /// Lays the road drawn with the points of `app.line.points`: a point on a node or a road joins
-/// it, as Enter finishes a classic road.
+/// it, as Enter finishes a classic road. Drawn by points, its line is worked out in the
+/// background first: across the terrain, or along the points with bridges.
 pub fn finish(app: &mut App) {
-    let points = std::mem::take(&mut app.line.points);
-    if points.len() < 2 {
+    if app.line.points.len() < 2 || app.task.is_some() {
         return;
     }
-    let fam = family(app);
+    let points = std::mem::take(&mut app.line.points);
+    if !app.net.by_points {
+        lay(app, road_net::route::Path::along(points));
+        return;
+    }
+    let req = app.route_request(family(app), points, app.line.route, app.line.routing.clone());
+    let Some(doc) = &app.doc else { return };
+    let water = dz_core::gen::InlandWater::of(&doc.world, &app.db);
+    let lite = doc.world.lite();
+    app.spawn(t("Building road"), move |job| {
+        let found = road_net::route::find(&lite, &req, &water, job);
+        Ok(Box::new(move |app: &mut App| match found {
+            Ok(path) => lay(app, path),
+            Err(e) => {
+                // The points stay, to be moved or given other settings.
+                if app.line.points.is_empty() {
+                    app.line.points = req.points;
+                }
+                app.error(format!("{e:#}"));
+            }
+        }) as crate::app::Finish)
+    });
+}
+
+/// How the terrain under new roads is shaped, if it is.
+fn new_grade(app: &App) -> Option<RoadGrade> {
+    let l = &app.line;
+    let mut g = RoadGrade { width: l.grade_width, falloff: l.grade_falloff, grading: l.grading };
+    // A road searched with cuttings and embankments needs them to keep to its grade.
+    let earthworks = app.net.by_points && l.route && l.routing.max_cut + l.routing.max_fill > 0.0;
+    if earthworks && (g.grading.max_grade <= 0.0 || g.grading.max_grade > l.routing.max_grade as f32) {
+        g.grading.max_grade = l.routing.max_grade as f32;
+    }
+    (l.grade || earthworks).then_some(g)
+}
+
+fn lay(app: &mut App, path: road_net::route::Path) {
+    let (fam, grade) = (family(app), new_grade(app));
+    let road = road_net::route::NewRoad { family: &fam, bridge: road_net::bridge::Bridge::new(&app.net.new_bridge), grade };
     let Some(doc) = &mut app.doc else { return };
     let before = doc.world.road_net.clone();
-    let mut last: Option<u64> = None;
-    let mut made = None;
-    for p in &points {
-        let net = &mut doc.world.road_net;
-        let id = match net.nearest_node(*p, 0.75) {
-            Some(id) => id,
-            None => match road_point(&app.net, *p, 0.75).and_then(|(e, q)| net.split_edge(e, q)) {
-                Some(id) => id,
-                None => net.add_node(*p),
-            },
-        };
-        if let Some(l) = last.filter(|l| *l != id) {
-            made = net.connect(l, id, &fam).or(made);
-        }
-        last = Some(id);
-    }
+    let made = doc.world.road_net.lay_road(&app.net.styles, path, &road);
     if before != doc.world.road_net {
         doc.history.push(t("New road"), Change::RoadNet(before));
     }
@@ -581,7 +610,7 @@ pub fn draw(app: &App, painter: &egui::Painter, v: &View, world: &dz_core::world
         crate::viewport::draw_polyline(painter, v, world, &outline, Stroke::new(if selected { 2.0_f32 } else { 1.0 }, Color32::from_rgb(120, 190, 255)));
     }
     // The road being drawn, at its width, up to the mouse.
-    if !editing && !app.line.points.is_empty() {
+    if !editing && !tool.by_points && !app.line.points.is_empty() {
         let mut pts = app.line.points.clone();
         if let Some(c) = cursor {
             pts.push(c);
@@ -665,13 +694,41 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
                 });
             });
             app.net.family = current;
+            let methods = [
+                (true, crate::tool_icons::Glyph::DrawPoints, "By points", "Click the points of the road; Enter lays it through them."),
+                (false, crate::tool_icons::Glyph::DrawLive, "Live", "The road is shown as it will be while you draw it; Enter finishes it."),
+            ];
+            ui.horizontal_wrapped(|ui| {
+                for (by_points, glyph, name, tip) in methods {
+                    ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
+                    if crate::tool_icons::tile(ui, app.net.by_points == by_points, glyph, &t(name), t(tip)).clicked() {
+                        app.net.by_points = by_points;
+                    }
+                }
+            });
+            about(ui, &t(methods.iter().find(|m| m.0 == app.net.by_points).map_or("", |m| m.3)));
+            ui.add_space(4.0);
             crate::panels::drawing_status(app, ui);
             hint(ui, &t("A road begun, ended or bent on another road or on one of its points joins it there; where three or more roads meet, a junction is made."));
+            if app.net.by_points {
+                crate::panels::route_across_fields(app, ui);
+                let searched = app.line.route;
+                crate::theme::subsection(ui, &t(if searched { "Route settings" } else { "Bridge settings" }), false, |ui| {
+                    if searched {
+                        crate::panels::routing_search_fields(ui, &mut app.line.routing);
+                    }
+                    crate::panels::routing_bridge_fields(ui, &mut app.line.routing);
+                    let mut kind = road_net::bridge::kind(&app.net.new_bridge).id.to_string();
+                    choice(ui, "net_new_bridge", &t("Bridges"), &mut kind, false, &road_net::bridge::KINDS.iter().map(|k| (k.id, k.name)).collect::<Vec<_>>());
+                    app.net.new_bridge = kind;
+                });
+            }
         } else {
             hint(ui, &t("Click a route to edit it. Drag its points; the + between two points adds one; Ctrl+click beyond an end extends it; Delete or Backspace removes the marked point."));
         }
     });
     if app.line.action != LineAction::Edit {
+        crate::panels::new_road_grading(app, ui);
         return;
     }
     if let (Some(doc), Some(edge)) = (&mut app.doc, app.net.selected_edge) {
@@ -709,6 +766,7 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
             });
         }
     }
+    grade_section(app, ui);
     let Some(doc) = &mut app.doc else { return };
     if let Some(id) = app.net.selected.filter(|id| doc.world.road_net.node(*id).is_some()) {
         section(ui, &crate::icons::with(crate::icons::CIRCLE_DASHED, &t("Selected node")), true, |ui| {
@@ -815,6 +873,40 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
     ui.add_space(4.0);
     ui.label(egui::RichText::new(tf("{0} roads, {1} junctions, {2} models", &[&lay.edges.len().to_string(), &lay.junctions.len().to_string(), &app.net.pieces.len().to_string()])).small().color(theme::TEXT_DIM));
     ui.add_space(2.0);
+}
+
+/// The terrain under the selected road, up to the junctions at its ends: the same settings as
+/// for a classic route, and one step of the history for a whole drag of them.
+fn grade_section(app: &mut App, ui: &mut egui::Ui) {
+    let settled = !ui.ctx().input(|i| i.pointer.any_down()) && !ui.ctx().wants_keyboard_input();
+    let Some(doc) = &mut app.doc else { return };
+    settle(&doc.world.road_net, &mut doc.history, &mut app.net.grade_before, settled, "Terrain under the road");
+    let Some(e) = app.net.selected_edge.and_then(|e| doc.world.road_net.edge(e)).cloned() else { return };
+    section(ui, &crate::icons::with(crate::icons::MOUNTAINS, &t("Terrain under the road")), false, |ui| {
+        let mut on = e.grade.is_some();
+        // Switched on again it is as the settings of new roads say.
+        let mut g = e.grade.unwrap_or(RoadGrade { width: app.line.grade_width, falloff: app.line.grade_falloff, grading: app.line.grading });
+        crate::theme::check_row(ui, &mut on, t("Grade the terrain under the road"));
+        ui.add_enabled_ui(on, |ui| {
+            let w = ui.available_width();
+            let button = egui::Button::new(crate::icons::with(crate::icons::RULER, &t("Take the width from the road model"))).min_size(vec2(w, 24.0));
+            if ui.add(button).clicked() {
+                g.width = app.net.styles.get(&e.family).map_or(g.width, |s| s.width);
+            }
+            ui.add_space(2.0);
+            crate::panels::grading_ui(ui, &mut g.grading, &mut g.width, &mut g.falloff, false);
+        });
+        if e.bridge.is_some() || e.tunnel.is_some() {
+            hint(ui, &t("The ground under bridges and over tunnels stays as it is; the rest of the road is graded up to them."));
+        }
+        let new = on.then_some(g);
+        if new != e.grade {
+            if app.net.grade_before.is_none() {
+                app.net.grade_before = Some(doc.world.road_net.clone());
+            }
+            doc.world.road_net.set_grade(e.id, new);
+        }
+    });
 }
 
 /// A change made in the panel over several frames (a value dragged or typed) goes into the

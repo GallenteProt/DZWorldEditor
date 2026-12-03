@@ -590,7 +590,7 @@ fn rect_distance(dx: f32, dz: f32, sin: f32, cos: f32, hx: f32, hz: f32) -> f32 
 }
 
 /// Distance from a point to a segment, and how far along the segment its nearest point is.
-fn segment_distance(a: [f32; 2], b: [f32; 2], x: f32, z: f32) -> (f32, f32) {
+pub(crate) fn segment_distance(a: [f32; 2], b: [f32; 2], x: f32, z: f32) -> (f32, f32) {
     let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
     let t = (((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz).max(1e-4)).clamp(0.0, 1.0);
     (((a[0] + dx * t - x).powi(2) + (a[1] + dz * t - z).powi(2)).sqrt(), t)
@@ -668,30 +668,33 @@ fn apply_line(height: &mut Heightmap, m: &TerrainModifier, area: Rect, bed_only:
                 }
                 continue;
             }
-            if let Some(b) = bank {
-                let v = height.at(x0 + i, y0 + j);
-                let level = goal + m.amount;
-                let bed = half_width + b.shoulder;
-                // A ditch only makes sense where the road does not stand above the ground.
-                let width = if b.ditch_depth > 0.0 && v >= level - 0.3 { b.ditch_width } else { 0.0 };
-                let new = if d <= bed {
-                    level
-                } else if d < bed + width {
-                    level - b.ditch_depth * (std::f32::consts::PI * (d - bed) / width).sin()
-                } else {
-                    let run = d - bed - width;
-                    let side = if v < level { (level - b.fill * run).max(v) } else { (level + b.cut * run).min(v) };
-                    // Far banks fade out instead of ending in a step.
-                    let fade = ((reach - d) / (0.3 * (reach - bed - width)).max(0.01)).clamp(0.0, 1.0);
-                    v + (side - v) * fade
-                };
-                height.set(x0 + i, y0 + j, new);
-                continue;
-            }
-            let k = if d <= *half_width || m.falloff <= 0.0 { 1.0 } else { let t = 1.0 - (d - half_width) / m.falloff; t * t * (3.0 - 2.0 * t) };
             let v = height.at(x0 + i, y0 + j);
-            height.set(x0 + i, y0 + j, v + (goal + m.amount - v) * k);
+            height.set(x0 + i, y0 + j, strip_height(v, goal + m.amount, d, *half_width, m.falloff, bank));
         }
+    }
+}
+
+/// What ground at height `v` becomes `d` metres from the middle of a strip levelled to `level`,
+/// with banks or else a blend over `falloff` metres beside it.
+pub(crate) fn strip_height(v: f32, level: f32, d: f32, half_width: f32, falloff: f32, bank: &Option<LineBank>) -> f32 {
+    let Some(b) = bank else {
+        let k = if d <= half_width || falloff <= 0.0 { 1.0 } else { let t = 1.0 - (d - half_width) / falloff; t * t * (3.0 - 2.0 * t) };
+        return v + (level - v) * k;
+    };
+    let reach = half_width + falloff;
+    let bed = half_width + b.shoulder;
+    // A ditch only makes sense where the road does not stand above the ground.
+    let width = if b.ditch_depth > 0.0 && v >= level - 0.3 { b.ditch_width } else { 0.0 };
+    if d <= bed {
+        level
+    } else if d < bed + width {
+        level - b.ditch_depth * (std::f32::consts::PI * (d - bed) / width).sin()
+    } else {
+        let run = d - bed - width;
+        let side = if v < level { (level - b.fill * run).max(v) } else { (level + b.cut * run).min(v) };
+        // Far banks fade out instead of ending in a step.
+        let fade = ((reach - d) / (0.3 * (reach - bed - width)).max(0.01)).clamp(0.0, 1.0);
+        v + (side - v) * fade
     }
 }
 
@@ -706,6 +709,12 @@ pub struct LineBank {
     pub cut: f32,
     pub ditch_depth: f32,
     pub ditch_width: f32,
+}
+
+impl LineBank {
+    pub fn of(g: &RoadGrading) -> LineBank {
+        LineBank { shoulder: g.shoulder, fill: g.fill_slope.to_radians().tan(), cut: g.cut_slope.to_radians().tan(), ditch_depth: g.ditch_depth, ditch_width: g.ditch_width }
+    }
 }
 
 /// How the terrain is shaped under a road.
@@ -1004,6 +1013,8 @@ pub struct World {
     pub routes: Vec<RoadRoute>,
     /// Roads of generated models, apart from the routes of game parts.
     pub road_net: crate::road_net::RoadNet,
+    /// The ground levelled under its roads: worked out from them, not saved.
+    pub road_beds: Vec<crate::road_net::bed::Bed>,
     /// Pictures kept in the project, which road markings of one's own show.
     pub pictures: crate::pictures::Pictures,
     /// Named places of the map.
@@ -1055,7 +1066,7 @@ impl World {
         Self {
             sat: Default::default(), mask_mods: Default::default(),
             holes: Default::default(),
-            holes_rev: 0, tunnel_holes: Default::default(), keypoints: Vec::new(), mission: None,
+            holes_rev: 0, tunnel_holes: Default::default(), road_beds: Vec::new(), keypoints: Vec::new(), mission: None,
             height: base.clone(),
             base,
             mask: MaskMap::new(mask_px, mask_px, 0),
@@ -1080,7 +1091,7 @@ impl World {
     }
     pub fn from_parts(meta: WorldMeta, base: Heightmap, mask: MaskMap, layers: Vec<SurfaceLayer>, satellite: Option<RgbImage>, objects: ObjectStore, modifiers: Vec<TerrainModifier>) -> Self {
         let next_modifier = modifiers.iter().map(|m| m.id).max().unwrap_or(0) + 1;
-        let mut w = Self { tunnel_holes: Default::default(), height: base.clone(), base, meta, mask, layers, satellite, sat: Default::default(), mask_mods: Default::default(), objects, modifiers, holes: Default::default(), holes_rev: 0, keypoints: Vec::new(), mission: None, object_layers: default_object_layers(), active_layer: 0, shape_layers: Vec::new(), active_shape_layer: 0, generators: Vec::new(), road_removed: Default::default(), road_added: Vec::new(), road_project: None, template_libraries: Vec::new(), routes: Vec::new(), road_net: Default::default(), pictures: Default::default(), authors: None, team_me: String::new(), team_unlocked: Default::default(), next_modifier };
+        let mut w = Self { tunnel_holes: Default::default(), road_beds: Vec::new(), height: base.clone(), base, meta, mask, layers, satellite, sat: Default::default(), mask_mods: Default::default(), objects, modifiers, holes: Default::default(), holes_rev: 0, keypoints: Vec::new(), mission: None, object_layers: default_object_layers(), active_layer: 0, shape_layers: Vec::new(), active_shape_layer: 0, generators: Vec::new(), road_removed: Default::default(), road_added: Vec::new(), road_project: None, template_libraries: Vec::new(), routes: Vec::new(), road_net: Default::default(), pictures: Default::default(), authors: None, team_me: String::new(), team_unlocked: Default::default(), next_modifier };
         w.recompose(None);
         w
     }
@@ -1092,7 +1103,7 @@ impl World {
             objects.intern(&m.path);
         }
         World {
-            tunnel_holes: Default::default(),
+            tunnel_holes: Default::default(), road_beds: Vec::new(),
             meta: self.meta.clone(), base: self.ground().into_owned(), height: self.height.clone(), mask: self.mask.clone(),
             layers: self.layers.clone(), satellite: None, sat: Default::default(), mask_mods: Default::default(), objects, modifiers: Vec::new(), holes: Default::default(), holes_rev: 0, keypoints: Vec::new(), mission: None, object_layers: self.object_layers.clone(), active_layer: self.active_layer, shape_layers: Vec::new(), active_shape_layer: 0, generators: Vec::new(), road_removed: Default::default(), road_added: Vec::new(), road_project: None, template_libraries: Vec::new(), routes: Vec::new(), road_net: Default::default(), pictures: Default::default(), authors: None, team_me: self.team_me.clone(), team_unlocked: self.team_unlocked.clone(), next_modifier: self.next_modifier,
         }
@@ -1276,6 +1287,7 @@ impl World {
         for m in forms.chain(rest) {
             apply_modifier(&mut self.height, &self.base, m, area);
         }
+        crate::road_net::bed::apply(&mut self.height, &self.road_beds, area);
     }
 
     /// Resamples the terrain grid to `new_size × new_size` while keeping the exact same world size
@@ -1291,6 +1303,8 @@ impl World {
             smooth,
         );
         self.holes_rev += 1;
+        self.road_beds.clear();
+        self.lay_road_beds();
     }
 
     /// Moves attached modifiers after an object moved; returns the changed area.

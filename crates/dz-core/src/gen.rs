@@ -1778,6 +1778,7 @@ fn height_along(line: &[[f32; 3]], p: [f64; 2]) -> f32 {
 
 /// The water of rivers and ponds placed as models, each as the rectangle it covers on the
 /// ground: (centre x, centre z, sin, cos, half width, half length).
+#[derive(Clone, Default)]
 pub struct InlandWater {
     rects: Vec<[f32; 6]>,
 }
@@ -1851,13 +1852,44 @@ pub fn rail_catalog() -> Vec<dayz_road_tool::roads::CatalogPart> {
     dayz_road_tool::rails::catalog(folder, &mut lib).map(|(c, _)| c).unwrap_or_default()
 }
 
+/// Runs a search for the route of `req` over the terrain of `w`, kept out of the sea, of rivers
+/// and ponds (`water`) and of its forbidden areas.
+pub fn on_terrain<T>(
+    w: &World,
+    req: &RouteRequest,
+    water: &InlandWater,
+    job: &Job,
+    search: impl FnOnce(&dayz_road_tool::terrain::Terrain, &dayz_road_tool::routing::Obstacles, &std::sync::atomic::AtomicBool) -> Result<T>,
+) -> Result<T> {
+    use dayz_road_tool::{document::WaterSettings, routing, terrain::{Meta, Terrain}};
+    job.stage("Preparing the terrain");
+    let dir = tempfile_dir()?;
+    let result = (|| {
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let cell = w.height.cell as f64;
+        let meta = Meta { cols: w.height.cols, rows: w.height.rows, east: -cell * 0.5, north: -cell * 0.5, cell };
+        std::fs::write(dir.join("terrain.json"), serde_json::to_vec(&meta)?)?;
+        // Road Builder's terrain runs from the north edge; the map's from the south.
+        let flipped: Vec<f32> = (0..w.height.rows).rev().flat_map(|j| (0..w.height.cols).map(move |i| (i, j))).map(|(i, j)| w.height.at(i, j)).collect();
+        std::fs::write(dir.join("height.f32"), crate::fsutil::f32s_to_bytes(&flipped))?;
+        let terrain = Terrain::open(&dir)?;
+        job.stage("Finding the route");
+        let mut polygons: Vec<Vec<[f64; 2]>> = req.forbidden.iter().map(|r| r.iter().map(|p| [p[0] as f64, p[1] as f64]).collect()).collect();
+        // Rivers and ponds count as water, as the sea does: kept out of, or bridged.
+        polygons.extend(water.polygons());
+        let sea = WaterSettings { enabled: true, level: w.meta.sea_level as f64 };
+        let obstacles = routing::Obstacles::new(&polygons, &[], &sea, Some(&terrain), &cancel)?;
+        search(&terrain, &obstacles, &cancel)
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    result
+}
+
 /// Roads and tracks made the way Road Builder makes them: searched across the terrain within
 /// the grade, around water and forbidden polygons, with bridges and level crossings. Tracks
 /// and bridges are rigid and get a full pose on the terrain.
 pub fn build_route(w: &mut World, db: &crate::model_info::ModelDb, req: &RouteRequest, catalog: &[dayz_road_tool::roads::CatalogPart], job: &Job) -> Result<RoadResult> {
-    use crate::fsutil::f32s_to_bytes;
-    use dayz_road_tool::{document::{Route, WaterSettings}, rails::{self, BridgeKit, Crossings, RoadLine}, roads, routing::{self, Planned}, terrain::{Meta, Terrain}};
-    use std::sync::atomic::AtomicBool;
+    use dayz_road_tool::{document::Route, rails::{self, BridgeKit, Crossings, RoadLine}, roads, routing::{self, Planned}};
     let rail = rails::is_track_family(&req.family);
     let prefix = if rail { r"dz\structures\rail\Tracks" } else { r"dz\structures\roads\parts" };
     let mut drawn = req.points.clone();
@@ -1868,7 +1900,6 @@ pub fn build_route(w: &mut World, db: &crate::model_info::ModelDb, req: &RouteRe
     let tracks = dayz_road_tool::drive::rails_folder();
     let tracks = tracks.as_path();
     let road_folder = dayz_road_tool::drive::roads_folder();
-    let cancel = AtomicBool::new(false);
     let crossings = if rail {
         let near: Vec<RoadLine> = req.roads.iter().enumerate().filter(|(_, l)| l.len() >= 2).map(|(road, l)| RoadLine { points: l.iter().map(|p| [p[0] as f64, p[1] as f64]).collect(), half_width: 4.0, road }).collect();
         Crossings::new(near, &req.family, catalog, tracks)
@@ -1878,32 +1909,16 @@ pub fn build_route(w: &mut World, db: &crate::model_info::ModelDb, req: &RouteRe
     let planned = if !req.laid.is_empty() {
         Planned { parts: req.laid.clone(), ..Default::default() }
     } else if req.terrain_route {
-        job.stage("Preparing the terrain");
-        let dir = tempfile_dir()?;
-        let result = (|| -> Result<Planned> {
-            let cell = w.height.cell as f64;
-            let meta = Meta { cols: w.height.cols, rows: w.height.rows, east: -cell * 0.5, north: -cell * 0.5, cell };
-            std::fs::write(dir.join("terrain.json"), serde_json::to_vec(&meta)?)?;
-            // Road Builder's terrain runs from the north edge; the map's from the south.
-            let flipped: Vec<f32> = (0..w.height.rows).rev().flat_map(|j| (0..w.height.cols).map(move |i| (i, j))).map(|(i, j)| w.height.at(i, j)).collect();
-            std::fs::write(dir.join("height.f32"), f32s_to_bytes(&flipped))?;
-            let terrain = Terrain::open(&dir)?;
-            job.stage("Finding the route");
-            let mut polygons: Vec<Vec<[f64; 2]>> = req.forbidden.iter().map(|r| r.iter().map(|p| [p[0] as f64, p[1] as f64]).collect()).collect();
-            // Rivers and ponds count as water, as the sea does: kept out of, or bridged.
-            polygons.extend(InlandWater::of(w, db).polygons());
-            let water = WaterSettings { enabled: true, level: w.meta.sea_level as f64 };
-            let obstacles = routing::Obstacles::new(&polygons, &[], &water, Some(&terrain), &cancel)?;
+        let water = InlandWater::of(w, db);
+        on_terrain(w, req, &water, job, |terrain, obstacles, cancel| {
             if let Some(start) = req.start {
-                let path = routing::find(&terrain, &line, &req.settings, &obstacles, &cancel)?;
+                let path = routing::find(terrain, &line, &req.settings, obstacles, cancel)?;
                 let parts = roads::fit_path_from(start, &path, &req.family, catalog, &req.settings, |_, _| true)?;
                 return Ok(Planned { parts, ..Default::default() });
             }
             let bridge = if rail { BridgeKit::for_track(tracks, &req.family) } else { BridgeKit::for_road_model(&road_folder, &req.family, catalog, &req.settings.bridge_model) };
-            routing::plan(&terrain, &line, &req.family, catalog, &req.settings, &obstacles, &crossings.with_bridge(bridge), &cancel)
-        })();
-        let _ = std::fs::remove_dir_all(&dir);
-        result?
+            routing::plan(terrain, &line, &req.family, catalog, &req.settings, obstacles, &crossings.with_bridge(bridge), cancel)
+        })?
     } else {
         // A crossing has to land inside one straight, so a track that puts a joint on a road
         // starts a little later and tries again.
@@ -3228,13 +3243,7 @@ pub fn road_modifier(base: &Heightmap, id: u64, name: &str, center: &[[f32; 2]],
         (x0, z0, x1, z1) = (x0.min(p[0]), z0.min(p[1]), x1.max(p[0]), z1.max(p[1]));
     }
     // With banks the sides are measured by slope, and the blend only covers how far they may go.
-    let bank = grading.embankment.then(|| crate::world::LineBank {
-        shoulder: grading.shoulder,
-        fill: grading.fill_slope.to_radians().tan(),
-        cut: grading.cut_slope.to_radians().tan(),
-        ditch_depth: grading.ditch_depth,
-        ditch_width: grading.ditch_width,
-    });
+    let bank = grading.embankment.then(|| crate::world::LineBank::of(grading));
     let half_width = width * 0.5 + if grading.embankment { 0.0 } else { grading.shoulder };
     let ditch = if grading.ditch_depth > 0.0 { grading.ditch_width } else { 0.0 };
     let outside = if grading.embankment { grading.shoulder + ditch + grading.max_bank } else { falloff };

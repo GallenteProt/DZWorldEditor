@@ -554,7 +554,7 @@ pub fn generated_road_objects(w: &World, db: &ModelDb, root: &Path, first: u32) 
     let styles = crate::road_net::styles(Some(root), &w.road_net);
     let lay = crate::road_net::layout(&w.road_net, &styles);
     let ground = crate::road_net::structure::Ground::of(w, &lay);
-    let placed = crate::road_net::write_models(&w.road_net, &styles, root, &w.meta.map_id, &w.pictures, &ground)?;
+    let placed = crate::road_net::packing::write_models(&w.road_net, &styles, root, &w.meta.map_id, &w.pictures, &ground)?;
     let mut out: Vec<WrpObject> = placed
         .into_iter()
         .map(|p| {
@@ -1209,12 +1209,12 @@ mod tests {
         let opts = ExportOptions { root: d.path().to_path_buf(), layers: false, world: true, config: false, source: false };
         run(&w, &db, &opts, &Job::default()).unwrap();
         let wrp = Wrp::parse(&std::fs::read(d.path().join("TestMap/world/testmap.wrp")).unwrap()).unwrap();
-        let roads: Vec<_> = wrp.objects.iter().filter(|o| o.model.starts_with("testmap\\data\\generated_roads\\")).collect();
+        let roads: Vec<_> = wrp.objects.iter().filter(|o| o.model.starts_with("testmap\\generated_roads\\")).collect();
         // The road, and the model of its marking.
         assert_eq!(roads.len(), 2);
         let o = roads.iter().find(|o| o.matrix[9] > 345.0 && o.matrix[9] < 355.0 && (o.matrix[11] - 315.0).abs() < 1.0).copied().unwrap_or(roads[0]);
         // The picture is packed into the map with it.
-        let packed: Vec<String> = std::fs::read_dir(d.path().join("TestMap/data/generated_roads")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        let packed: Vec<String> = std::fs::read_dir(d.path().join("TestMap/generated_roads")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
         assert!(packed.iter().any(|n| n.starts_with("u_") && n.ends_with("_ca.paa")), "{packed:?}");
         // The work drive is not case sensitive: `testmap\...` is the `TestMap` folder.
         assert!(d.path().join(o.model.replace('\\', "/")).is_file(), "{}", o.model);

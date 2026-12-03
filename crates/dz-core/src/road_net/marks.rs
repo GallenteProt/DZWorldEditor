@@ -282,7 +282,7 @@ pub fn model(edge: &NetEdge, shape: &EdgeShape, style: &RoadStyle, textures: Opt
     // Lifted above the road: binarising must not move it to the middle of its faces.
     geometry.set_property("autocenter", "0");
     geometry.add_uv_set();
-    Some(Piece { origin: [origin[0] as f32, origin[1] as f32], height: None, underground: false, model: Model { lods: vec![visual, geometry] }, textures: made, materials, over_roads: true })
+    Some(Piece { origin: [origin[0] as f32, origin[1] as f32], height: None, underground: false, model: Model { lods: vec![visual, geometry] }, textures: made, materials, over_roads: true, part: super::packing::Part::Roads })
 }
 
 #[cfg(test)]
@@ -321,7 +321,7 @@ mod tests {
         let at: Vec<[f32; 2]> = v.points.iter().map(|q| [q.0[0] + p.origin[0], q.0[2] + p.origin[1]]).collect();
         assert!(at.iter().all(|q| (q[0] - 120.0).abs() <= 2.51 && (q[1] - 98.0).abs() <= 0.51), "{at:?}");
         assert!(v.points.iter().all(|q| (q.0[1] - LIFT).abs() < 1e-6));
-        assert!(p.textures.iter().any(|(n, _)| n.starts_with("map\\data\\generated_roads\\a_")));
+        assert!(p.textures.iter().any(|(n, _)| n.starts_with("map\\generated_roads\\a_")));
         // A crossing twice as wide has about twice the stripes, each as wide as before.
         let (_, narrow) = faces(vec![mark("crossing", 30.0, 3.0, 4.0)]);
         let (_, wide) = faces(vec![mark("crossing", 30.0, 6.0, 4.0)]);
