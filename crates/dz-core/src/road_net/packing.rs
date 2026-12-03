@@ -1,8 +1,14 @@
 //! Writing the models of generated roads into the map. They are packed apart from the rest of
 //! it: roads, bridges and tunnels each into PBOs of their own. The game cannot use a PBO over
 //! 2 GB, so what does not fit into one goes on into the next (`generated_roads_2`, ...).
+//!
+//! The game draws the see-through faces of everything of the class `road` sorted by the path of
+//! their material, as bytes, and then by their texture: over the whole map, whatever the order of
+//! faces in a model, their heights, or the order of models (tried in the game). So the layers of
+//! junctions, and markings over roads, only lie as they do in the editor when their materials
+//! are named in that order (`in_layers`).
 
-use super::{fnv, junction, pieces, structure::Ground, RoadNet, RoadStyle, MODEL_FOLDER};
+use super::{fnv, junction, pieces, structure::Ground, Piece, RoadNet, RoadStyle, MODEL_FOLDER};
 use crate::fsutil::atomic_write;
 use anyhow::{Context, Result};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -105,6 +111,43 @@ pub struct Placed {
     pub underground: bool,
 }
 
+/// Whether faces of this texture are see-through, as those of roads are.
+fn see_through(texture: &str) -> bool {
+    let t = texture.to_ascii_lowercase();
+    t.rsplit_once('.').is_some_and(|(name, _)| name.ends_with("_ca"))
+}
+
+/// Gives the see-through faces of `p` materials named in the order they are drawn: the same
+/// ones under a name of their own, `o<place>_<hash>.rvmat`, all in one folder. Markings over the
+/// roads come after everything. Materials no face takes any more go.
+/// `game` holds the text of the game's materials read so far.
+fn in_layers(p: &mut Piece, root: &Path, own: &str, game: &mut HashMap<String, Option<String>>) {
+    let (first, last) = if p.over_roads { (90, 99) } else { (0, 89) };
+    for l in p.model.lods.iter_mut().filter(|l| l.resolution < 1000.0) {
+        let (mut place, mut before) = (first, None);
+        for f in l.faces.iter_mut().filter(|f| see_through(&f.texture)) {
+            let now = (f.texture.clone(), f.material.clone());
+            if before.as_ref().is_some_and(|b| *b != now) {
+                place = (place + 1).min(last);
+            }
+            let made = p.materials.iter().find(|(n, _)| n.eq_ignore_ascii_case(&f.material)).map(|(_, t)| t.clone());
+            let text = made.or_else(|| {
+                let read = |n: &str| std::fs::read(root.join(n.trim_start_matches(['\\', '/']).replace('\\', "/"))).ok().and_then(|b| String::from_utf8(b).ok());
+                game.entry(f.material.to_ascii_lowercase()).or_insert_with(|| read(&f.material)).clone()
+            });
+            before = Some(now);
+            if let Some(text) = text {
+                f.material = format!("{own}\\{MODEL_FOLDER}\\o{place:02}_{:016x}.rvmat", fnv(text.as_bytes()));
+                if !p.materials.iter().any(|(n, _)| *n == f.material) {
+                    p.materials.push((f.material.clone(), text));
+                }
+            }
+        }
+    }
+    let taken: BTreeSet<&str> = p.model.lods.iter().flat_map(|l| &l.faces).map(|f| f.material.as_str()).collect();
+    p.materials.retain(|(n, _)| taken.contains(n.as_str()));
+}
+
 /// Writes the models of the network into the map's folder on the work drive, and takes away
 /// the ones an earlier build left there that are no longer used. Returns the
 /// models and where they stand.
@@ -115,9 +158,13 @@ pub fn write_models(net: &RoadNet, styles: &HashMap<String, RoadStyle>, root: &P
 fn write_limited(net: &RoadNet, styles: &HashMap<String, RoadStyle>, root: &Path, map_id: &str, pictures: &crate::pictures::Pictures, ground: &Ground, limit: u64) -> Result<Vec<Placed>> {
     let target = root.join(map_id);
     let own = map_id.to_ascii_lowercase();
-    let textures = junction::Textures::new(root);
+    let textures = junction::Textures::in_full(root);
     textures.set_pictures(pictures);
     let mut pieces = pieces(net, styles, Some(&textures), ground, map_id);
+    let mut game = HashMap::new();
+    for p in &mut pieces {
+        in_layers(p, root, &own, &mut game);
+    }
     // Roads first: what bridges and tunnels share with them is packed with the roads.
     pieces.sort_by_key(|p| p.part);
     let base = |path: &str| path.rsplit('\\').next().unwrap_or(path).to_ascii_lowercase();
@@ -145,7 +192,9 @@ fn write_limited(net: &RoadNet, styles: &HashMap<String, RoadStyle>, root: &Path
     for p in &pieces {
         for (path, text) in &p.materials {
             let name = base(path);
-            let folder = folders.place(p.part, &name, text.len() as u64);
+            // Their order counts over the whole map, so they are not spread over folders.
+            let folder = MODEL_FOLDER.to_string();
+            folders.of.insert(name.clone(), folder.clone());
             let text = folders.named(text, &own);
             write(&folder, &name, &|| text.clone().into_bytes(), &|f| std::fs::read_to_string(f).is_ok_and(|t| t == text))?;
         }
@@ -213,6 +262,30 @@ mod tests {
         for n in ["roads", "generated_roads_", "generated_roads_old", "generated_roadsigns"] {
             assert!(!is_folder(n), "{n}");
         }
+    }
+
+    /// The game draws see-through faces in the order of their materials' paths: the layers of a
+    /// junction keep the order they have in the model, and markings come after all of them.
+    #[test]
+    fn materials_are_named_in_the_order_layers_are_drawn() {
+        let piece = |over_roads: bool| {
+            let mut l = forest_core::mlod::Lod::new(0.0);
+            // Names that sort the other way round.
+            for name in ["z", "m", "a"] {
+                l.add_triangles(&[[0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]], &[[0.0; 2]; 3], &[[0, 1, 2]], 0, &format!("{name}_ca.paa"), &format!("{name}.rvmat"));
+            }
+            let materials = ["z", "m", "a"].map(|n| (format!("{n}.rvmat"), format!("material {n}"))).to_vec();
+            let model = forest_core::mlod::Model { lods: vec![l] };
+            Piece { origin: [0.0; 2], height: None, underground: false, model, textures: Vec::new(), materials, over_roads, part: Part::Roads }
+        };
+        let names = |over_roads: bool| {
+            let mut p = piece(over_roads);
+            in_layers(&mut p, Path::new("."), "abc", &mut HashMap::new());
+            assert_eq!(p.materials.len(), 3);
+            p.model.lods[0].faces.iter().map(|f| f.material.clone()).collect::<Vec<_>>()
+        };
+        let all = [names(false), names(true)].concat();
+        assert!(all.windows(2).all(|w| w[0] < w[1]), "{all:?}");
     }
 
     /// A PBO may not be over 2 GB: what does not fit goes into the next folder, and every model

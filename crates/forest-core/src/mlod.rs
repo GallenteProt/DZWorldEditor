@@ -341,8 +341,17 @@ impl Lod {
     }
 
     /// The `#UVSet#` tag of stage 0 from the faces' texture coordinates; added last, as
-    /// Object Builder writes it.
+    /// Object Builder writes it. Each face's coordinates are first moved by whole repeats of the
+    /// texture to near 0: binarising keeps them in 16 bits over the range they take in the whole
+    /// model, and one face far off would smear the textures of all the others.
     pub fn add_uv_set(&mut self) {
+        for f in &mut self.faces {
+            let vertices = &mut f.vertices[..f.count.min(4) as usize];
+            for k in 0..2 {
+                let whole = vertices.iter().map(|v| v.uv[k]).fold(f32::MAX, f32::min).floor();
+                vertices.iter_mut().for_each(|v| v.uv[k] -= whole);
+            }
+        }
         let mut data = 0u32.to_le_bytes().to_vec();
         for f in &self.faces {
             for v in &f.vertices[..f.count.min(4) as usize] {
@@ -418,6 +427,19 @@ mod tests {
 
     fn close(a: &[f32], b: &[f32]) -> bool {
         a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-4)
+    }
+
+    /// Binarising spreads 16 bits over all texture coordinates of a model: none may be far off.
+    #[test]
+    fn texture_coordinates_are_kept_near_zero() {
+        let mut l = Lod::new(0.0);
+        l.add_triangles(&[[0.0; 3], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]], &[[-40.5, 900.25], [-39.5, 900.25], [-40.5, 901.0]], &[[0, 1, 2]], 0, "t", "");
+        l.add_uv_set();
+        let uv: Vec<[f32; 2]> = l.faces[0].vertices[..3].iter().map(|v| v.uv).collect();
+        assert!(uv.iter().flatten().all(|x| (0.0..2.0).contains(x)), "{uv:?}");
+        // The face keeps its size on the texture.
+        let spread = |k: usize| uv.iter().map(|v| v[k]).fold(f32::MIN, f32::max) - uv.iter().map(|v| v[k]).fold(f32::MAX, f32::min);
+        assert!((spread(0) - 1.0).abs() < 1e-3 && (spread(1) - 0.75).abs() < 1e-3);
     }
 
     #[test]

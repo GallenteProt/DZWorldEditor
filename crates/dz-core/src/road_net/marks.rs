@@ -15,10 +15,11 @@
 //! own, as the lines at junctions (see `junction`).
 
 use super::junction::{self, Image, Map, Textures};
-use super::{add, cross, dot, left, mul, sub, EdgeShape, NetEdge, Piece, RoadStyle, MODEL_FOLDER, P};
+use super::{add, cross, dot, left, len, mul, sub, EdgeShape, JunctionShape, NetEdge, Piece, RoadStyle, MODEL_FOLDER, P};
 use crate::noise::Perlin;
 use forest_core::mlod::{Lod, Model, LOD_GEOMETRY, POINT_ON_SURFACE};
-use std::sync::Arc;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex};
 
 /// A kind of marking the editor paints: its id (kept in the project), its name, and its usual
 /// width and length, m (a width of 0 is the road's paved width).
@@ -97,27 +98,30 @@ fn arrow(id: &str) -> Option<(f64, f64, Vec<Vec<P>>)> {
     Some(shapes)
 }
 
-/// White, a little worn paint over the polygons of a `w` by `l` m shape (in its frame, as
-/// `arrow` gives them), edges smoothed; the far end (+y) at the top row.
-fn painted(w: f64, l: f64, polys: &[Vec<P>]) -> Image {
-    let (pw, ph) = (((w / 0.01) as u32).next_power_of_two().clamp(32, 256), ((l / 0.01) as u32).next_power_of_two().clamp(32, 1024));
+/// The worn paint (see `junction::worn`) of the arrow `id`, `seed` picking where it is worn;
+/// the far end (+y) at the top row.
+fn painted(id: &str, w: f64, l: f64, polys: &[Vec<P>], seed: u64) -> Arc<Image> {
+    static MADE: Mutex<BTreeMap<(String, u64), Arc<Image>>> = Mutex::new(BTreeMap::new());
+    let key = (id.to_string(), seed);
+    if let Some(i) = MADE.lock().unwrap().get(&key) {
+        return i.clone();
+    }
+    let (pw, ph) = (((w / 0.006) as u32).next_power_of_two().clamp(32, 256), ((l / 0.006) as u32).next_power_of_two().clamp(32, 1024));
     let inside = |p: P| polys.iter().any(|poly| (0..poly.len()).all(|i| cross(sub(poly[(i + 1) % poly.len()], poly[i]), sub(p, poly[i])) <= 0.0) || (0..poly.len()).all(|i| cross(sub(poly[(i + 1) % poly.len()], poly[i]), sub(p, poly[i])) >= 0.0));
-    let noise = Perlin::new(11);
-    junction::paint(pw, ph, |x, y| {
-        {
-            let mut hit = 0;
-            for j in 0..4 {
-                for i in 0..4 {
-                    let px = -w * 0.5 + w * (x as f64 + (i as f64 + 0.5) / 4.0) / pw as f64;
-                    let py = l * 0.5 - l * (y as f64 + (j as f64 + 0.5) / 4.0) / ph as f64;
-                    hit += inside([px, py]) as u32;
-                }
-            }
-            let wear = 0.9 + 0.1 * noise.fbm(x as f32 / 9.0, y as f32 / 9.0, 3, 0.5, 2.0);
-            let a = (hit as f32 / 16.0) * (235.0 + 20.0 * wear);
-            [(232.0 * wear) as u8, (232.0 * wear) as u8, (224.0 * wear) as u8, a as u8]
-        }
-    })
+    let noise = Perlin::new(11 + seed);
+    let image = junction::paint(pw, ph, |x, y| {
+        let at = |i: f64, j: f64| [-w * 0.5 + w * (x as f64 + i) / pw as f64, l * 0.5 - l * (y as f64 + j) / ph as f64];
+        let p = at(0.5, 0.5);
+        let (px, py) = (p[0] as f32, p[1] as f32);
+        // Its edges are chipped.
+        let chip = [noise.fbm(px * 25.0, py * 25.0, 2, 0.5, 2.0) as f64 * 0.012, noise.fbm(px * 25.0 + 9.0, py * 25.0, 2, 0.5, 2.0) as f64 * 0.012];
+        let hit = (0..16).filter(|k| inside(add(at(((k % 4) as f64 + 0.5) / 4.0, ((k / 4) as f64 + 0.5) / 4.0), chip))).count();
+        let (rgb, left) = junction::worn(|scale, octaves| noise.fbm(px * scale, py * scale, octaves, 0.5, 2.0));
+        [rgb[0] as u8, rgb[1] as u8, rgb[2] as u8, (left * 255.0 * hit as f32 / 16.0) as u8]
+    });
+    let image = Arc::new(image);
+    MADE.lock().unwrap().insert(key, image.clone());
+    image
 }
 
 /// Faces of one texture and material.
@@ -129,6 +133,29 @@ struct Faces {
 }
 
 impl Faces {
+    /// A convex polygon with its texture coordinates, cut so no edge is over a metre long.
+    fn polygon(&mut self, points: &[P], uv: &[[f32; 2]]) {
+        let mut todo: Vec<[(P, [f32; 2]); 3]> = (2..points.len()).map(|i| [0, i - 1, i].map(|k| (points[k], uv[k]))).collect();
+        while let Some(t) = todo.pop() {
+            let long = |k: usize| len(sub(t[(k + 1) % 3].0, t[k].0));
+            let k = (0..3).max_by(|a, b| long(*a).total_cmp(&long(*b))).unwrap_or(0);
+            let (a, b, c) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
+            if long(k) > 1.0 {
+                let mid = (mul(add(a.0, b.0), 0.5), [(a.1[0] + b.1[0]) * 0.5, (a.1[1] + b.1[1]) * 0.5]);
+                todo.extend([[a, mid, c], [mid, b, c]]);
+                continue;
+            }
+            let area = cross(sub(b.0, a.0), sub(c.0, a.0));
+            if area.abs() > 1e-9 {
+                let first = self.pts.len() as u32;
+                for p in if area > 0.0 { [a, b, c] } else { [a, c, b] } {
+                    self.pts.push(p.0);
+                    self.uv.push(p.1);
+                }
+                self.tris.push([first, first + 1, first + 2]);
+            }
+        }
+    }
     /// The rectangle from `x0` to `x1` across and `y0` to `y1` along a marking's frame, placed by
     /// `place`, its texture from `u0` to `u1` and `v0` (at y0) to `v1`; cut into pieces a metre
     /// long at most, so it follows the road as it bends.
@@ -173,34 +200,7 @@ pub fn model(edge: &NetEdge, shape: &EdgeShape, style: &RoadStyle, textures: Opt
     let paved = shape.half * 2.0 * (1.0 - 2.0 * 0.16);
     let mut made: Vec<(String, Arc<Image>)> = Vec::new();
     let mut materials: Vec<(String, String)> = Vec::new();
-    // A texture of paint (or a picture), with flat normal and specular maps like the road's
-    // average and a material made from the road's.
-    let mut name_of = |prefix: &str, colour: Arc<Image>, made: &mut Vec<(String, Arc<Image>)>| -> (String, String) {
-        match &src {
-            Some(src) => junction::layer(
-                src,
-                &style.material,
-                &folder,
-                prefix,
-                &format!("{:016x}{}x{}", junction::fnv(&colour.rgba), colour.width, colour.height),
-                &|t, map| match map {
-                    Map::Colour => Image { width: colour.width, height: colour.height, rgba: colour.rgba.clone() },
-                    Map::Normal => junction::flat([128, 128, 255, 255]),
-                    Map::Specular => {
-                        let m = t.mean(0.0, 1.0);
-                        junction::flat([m[0] as u8, m[1] as u8, m[2] as u8, 255])
-                    }
-                },
-                made,
-                &mut materials,
-            ),
-            None => {
-                let name = format!("{folder}\\{prefix}_{:016x}_ca.paa", junction::fnv(&colour.rgba));
-                made.push((name.clone(), colour));
-                (name, style.material.clone())
-            }
-        }
-    };
+    let mut name_of = |prefix: &str, colour: Arc<Image>, made: &mut Vec<(String, Arc<Image>)>| flat_paint(src.as_ref(), style, &folder, prefix, colour, made, &mut materials);
     let mut groups: Vec<((String, String), Faces)> = Vec::new();
     for m in &edge.marks {
         let kind = kind(&m.kind);
@@ -221,7 +221,7 @@ pub fn model(edge: &NetEdge, shape: &EdgeShape, style: &RoadStyle, textures: Opt
             add(p, mul(mul(left(h), -1.0), m.across as f64 + x2))
         };
         let (key, rects): ((String, String), Vec<[f64; 4]>) = match (kind, arrow(&m.kind)) {
-            (Some(_), Some((w0, l0, polys))) => (name_of("a", Arc::new(painted(w0, l0, &polys)), &mut made), vec![[-w * 0.5, w * 0.5, -l * 0.5, l * 0.5]]),
+            (Some(_), Some((w0, l0, polys))) => (name_of("a", painted(&m.kind, w0, l0, &polys, (m.along * 1.7 + m.across.abs() * 5.3) as u64 % 3), &mut made), vec![[-w * 0.5, w * 0.5, -l * 0.5, l * 0.5]]),
             (Some(k), None) => {
                 let rects = match k.id {
                     "crossing" => {
@@ -238,7 +238,7 @@ pub fn model(edge: &NetEdge, shape: &EdgeShape, style: &RoadStyle, textures: Opt
                     }
                     _ => vec![[-w * 0.5, w * 0.5, -l * 0.5, l * 0.5]],
                 };
-                (name_of("m", Arc::new(junction::paint_image()), &mut made), rects)
+                (name_of("m", junction::paint_image(), &mut made), rects)
             }
             (None, _) => match textures.and_then(|t| t.image(&m.kind)) {
                 Some(picture) => (name_of("u", picture, &mut made), vec![[-w * 0.5, w * 0.5, -l * 0.5, l * 0.5]]),
@@ -253,12 +253,63 @@ pub fn model(edge: &NetEdge, shape: &EdgeShape, style: &RoadStyle, textures: Opt
                 groups.len() - 1
             }
         };
-        for r in rects {
-            // Pictures spread over the whole marking, the far end at the top; paint repeats.
-            let (us, vs) = if picture { ((0.0, 1.0), (1.0, 0.0)) } else { ((0.0, (r[1] - r[0]).max(0.1)), (0.0, (r[3] - r[2]) / 2.0)) };
+        for (n, r) in rects.into_iter().enumerate() {
+            // Pictures spread over the whole marking, the far end at the top; paint repeats, and
+            // every stripe is worn elsewhere.
+            let (u, v) = ((n as f64 * 0.37 + s0 * 0.31).fract(), (n as f64 * 0.619 + s0 * 0.17).fract());
+            let [w, l] = junction::PAINT;
+            let (us, vs) = if picture { ((0.0, 1.0), (1.0, 0.0)) } else { ((u, u + (r[1] - r[0]) / w), (v, v + (r[3] - r[2]) / l)) };
             groups[k].1.rect(&place, (r[0], r[1]), (r[2], r[3]), us, vs);
         }
     }
+    laid(groups, made, materials)
+}
+
+/// The lines where the roads enter junction `j`, with the textures and materials made for them.
+/// Not part of the junction's own model: the game joins the near points of a road's, and lines
+/// would end in spikes.
+pub fn entries(j: &JunctionShape, styles: &HashMap<String, RoadStyle>, textures: Option<&Textures>, map_id: &str) -> Option<Piece> {
+    let outline: Vec<P> = j.outline.iter().map(|p| [p[0] as f64, p[1] as f64]).collect();
+    let mut faces = Faces::default();
+    for (k, a) in j.arms.iter().enumerate() {
+        let beside: Vec<(P, Vec<P>)> = j.corners.iter().filter(|c| c.arms.0 == k || c.arms.1 == k).map(|c| (c.point, c.arc.clone())).collect();
+        for (poly, uv) in junction::marking_polygons(a, &outline, &j.cuts, &beside) {
+            faces.polygon(&poly, &uv);
+        }
+    }
+    if faces.tris.is_empty() {
+        return None;
+    }
+    let fallback = RoadStyle::builtin("asf2");
+    let style = styles.get(&j.arms[j.main].family).unwrap_or(&fallback);
+    let folder = format!("{}\\{MODEL_FOLDER}", map_id.to_ascii_lowercase());
+    let (mut made, mut materials) = (Vec::new(), Vec::new());
+    let src = textures.and_then(|t| t.source(style));
+    let name = flat_paint(src.as_ref(), style, &folder, "m", junction::paint_image(), &mut made, &mut materials);
+    laid(vec![(name, faces)], made, materials)
+}
+
+/// A texture of paint (or a picture), with flat normal and specular maps like the road's average
+/// and a material made from the road's.
+fn flat_paint(src: Option<&junction::Source>, style: &RoadStyle, folder: &str, prefix: &str, colour: Arc<Image>, made: &mut Vec<(String, Arc<Image>)>, materials: &mut Vec<(String, String)>) -> (String, String) {
+    let Some(src) = src else {
+        let name = format!("{folder}\\{prefix}_{:016x}_ca.paa", junction::fnv(&colour.rgba));
+        made.push((name.clone(), colour));
+        return (name, style.material.clone());
+    };
+    let draw = |t: &junction::Tex, map| match map {
+        Map::Colour => Image { width: colour.width, height: colour.height, rgba: colour.rgba.clone() },
+        Map::Normal => junction::flat([128, 128, 255, 255]),
+        Map::Specular => {
+            let m = t.mean(0.0, 1.0);
+            junction::flat([m[0] as u8, m[1] as u8, m[2] as u8, 255])
+        }
+    };
+    junction::layer(src, &style.material, folder, prefix, &format!("{:016x}{}x{}", junction::fnv(&colour.rgba), colour.width, colour.height), &draw, None, made, materials)
+}
+
+/// The model of markings lying on roads: their faces by texture and material.
+fn laid(mut groups: Vec<((String, String), Faces)>, made: Vec<(String, Arc<Image>)>, materials: Vec<(String, String)>) -> Option<Piece> {
     groups.retain(|g| !g.1.tris.is_empty());
     if groups.is_empty() {
         return None;
@@ -289,7 +340,7 @@ pub fn model(edge: &NetEdge, shape: &EdgeShape, style: &RoadStyle, textures: Opt
 mod tests {
     use super::super::{layout, RoadMark, RoadNet};
     use super::*;
-    use std::collections::HashMap;
+
 
     fn road(marks: Vec<RoadMark>) -> (RoadNet, super::super::Layout) {
         let mut n = RoadNet::default();

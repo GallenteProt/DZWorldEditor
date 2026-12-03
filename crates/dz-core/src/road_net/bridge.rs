@@ -402,7 +402,7 @@ fn ends(out: &mut Builder, s: &Site) {
             }
             let h = s.run.at(s.lay, t).1;
             let (l, r) = (s.half - 0.02, -(s.half - 0.02));
-            let y = |d: f64| s.deck(t, d)[1] - if s.kind.id == "arches" { 0.02 } else { s.kind.slab };
+            let y = |d: f64| s.deck(t, d)[1] - s.kind.slab;
             let q = [up(s.point(t, l), y(l)), up(s.point(t, r), y(r)), up(s.point(t, r), bottom(t)), up(s.point(t, l), bottom(t))];
             out.face(t - dir * 0.01, skin, &q, &[[l, -y(l)], [r, -y(r)], [r, -bottom(t)], [l, -bottom(t)]], [dir * h[0], 0.0, dir * h[1]], false);
         }
@@ -518,15 +518,19 @@ fn truss(out: &mut Builder, s: &Site, supports: &[f64]) {
             let d = side * (s.half - 0.16);
             let low = |k: usize| v_add(s.deck(at(k), d), [0.0, KERB + 0.1, 0.0]);
             let high = |k: usize| v_add(s.deck(at(k), d), [0.0, KERB + TALL, 0.0]);
+            let ts: Vec<f64> = (0..=n).map(at).collect();
+            // One member up from the end, along the top and down again, mitred at its corners;
+            // the one along the bottom is a little wider, so their sides are not in one plane.
+            let frame: Vec<V> = (0..=n).map(|k| if k == 0 || k == n { low(k) } else { high(k) }).collect();
+            out.chain(&ts, s.main, &frame, 0.26, 0.26);
+            out.chain(&ts, s.main, &(0..=n).map(low).collect::<Vec<_>>(), 0.29, 0.29);
             for k in 0..n {
                 let mid = (at(k) + at(k + 1)) * 0.5;
-                out.beam(mid, s.main, low(k), low(k + 1), 0.26, 0.26, false);
+                // Sloping members between them, to and fro.
                 if k > 0 && k + 1 < n {
-                    out.beam(mid, s.main, high(k), high(k + 1), 0.26, 0.26, false);
+                    let (a, z) = if k % 2 == 0 { (low(k), high(k + 1)) } else { (high(k), low(k + 1)) };
+                    out.beam(mid, s.main, a, z, 0.18, 0.18, false);
                 }
-                // Sloping members: up from the ends, and then to and fro.
-                let (a, z) = if k % 2 == 0 { (low(k), high(k + 1)) } else { (high(k), low(k + 1)) };
-                out.beam(mid, s.main, a, z, if k == 0 || k + 1 == n { 0.26 } else { 0.18 }, if k == 0 || k + 1 == n { 0.26 } else { 0.18 }, false);
                 if k > 0 {
                     out.beam(at(k), s.main, low(k), high(k), 0.14, 0.14, true);
                 }
@@ -615,10 +619,14 @@ fn arches(out: &mut Builder, s: &Site, supports: &[f64]) {
         let c = s.block((t - PIER, t + PIER), (-d, d), |_| foot, |x| s.run.level(x) - 0.02);
         out.hull(t, c);
         let mut c = c;
-        for (k, (x, e)) in [(t - PIER, -d), (t + PIER, -d), (t + PIER, d), (t - PIER, d)].into_iter().enumerate() {
-            c[4 + k][1] = s.deck(x, e)[1] + KERB;
+        let corners = [(t - PIER, -d), (t + PIER, -d), (t + PIER, d), (t - PIER, d)];
+        // Its sides go on as the walls over the arches; across the deck it ends under the road.
+        for (over, open) in [(KERB, 0b101011), (-s.kind.slab, 0b010111)] {
+            for (k, (x, e)) in corners.into_iter().enumerate() {
+                c[4 + k][1] = s.deck(x, e)[1] + over;
+            }
+            out.solid(t, s.main, &c, open, false);
         }
-        out.solid(t, s.main, &c, 0b11, false);
         // Its foot, a little wider.
         let w = s.block((t - PIER - 0.15, t + PIER + 0.15), (-d - 0.15, d + 0.15), |_| foot, |_| s.low(t) + 0.5);
         out.solid(t, s.plain, &w, 1, true);

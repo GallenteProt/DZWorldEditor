@@ -688,6 +688,41 @@ impl Builder {
         c
     }
 
+    /// A beam through several points (at the distances `ts`), `w` wide and `h` high, its parts
+    /// cut to fit at the corners.
+    pub fn chain(&mut self, ts: &[f64], skin: Skin, points: &[V], w: f64, h: f64) {
+        let n = points.len();
+        let dir = |k: usize| v_unit(v_sub(points[k + 1], points[k]));
+        // The corners of its cut at each point: below and above on one side, then on the other.
+        let cuts: Vec<[V; 4]> = (0..n)
+            .map(|k| {
+                let (a, b) = (dir(k.max(1) - 1), dir(k.min(n - 2)));
+                let along = v_unit(v_add(a, b));
+                let side = v_unit(v_cross(along, [0.0, 1.0, 0.0]));
+                let top = v_unit(v_cross(side, along));
+                let (s, u) = (v_mul(side, w * 0.5), v_mul(top, h * 0.5 / v_dot(along, b).max(0.3)));
+                let p = points[k];
+                [v_sub(v_sub(p, s), u), v_add(v_sub(p, s), u), v_sub(v_add(p, s), u), v_add(v_add(p, s), u)]
+            })
+            .collect();
+        let mut from = 0.0;
+        for k in 1..n {
+            let (p, q) = (cuts[k - 1], cuts[k]);
+            let centre = v_mul(v_add(points[k - 1], points[k]), 0.5);
+            let to = from + v_len(v_sub(points[k], points[k - 1]));
+            for (i, j, across) in [(0, 2, w), (1, 3, w), (0, 1, h), (2, 3, h)] {
+                let face = [p[i], q[i], q[j], p[j]];
+                let out = v_sub(v_mul(face.iter().fold([0.0; 3], |s, c| v_add(s, *c)), 0.25), centre);
+                self.face((ts[k - 1] + ts[k]) * 0.5, skin, &face, &[[from, 0.0], [to, 0.0], [to, across], [from, across]], out, false);
+            }
+            from = to;
+        }
+        for (k, t, out) in [(0, ts[0] + 0.01, v_mul(dir(0), -1.0)), (n - 1, ts[n - 1] - 0.01, dir(n - 2))] {
+            let c = cuts[k];
+            self.face(t, skin, &[c[0], c[2], c[3], c[1]], &[[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]], out, false);
+        }
+    }
+
     /// Something solid: a closed convex part by its corners, as `solid` takes them.
     pub fn hull(&mut self, t: f64, c: [V; 8]) {
         self.chunk(t).hulls.push(c.to_vec());

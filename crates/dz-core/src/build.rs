@@ -233,6 +233,12 @@ pub fn build_pbo(paths: &ToolPaths, id: &str, extra: &[BuildFolder], job: &Job) 
         }
     }
     let parts: Vec<&str> = MAP_PARTS.into_iter().chain(roads.iter().map(|r| r.as_str())).collect();
+    // AddonBuilder leaves here what it binarised. Roads left by the last build break binarising
+    // the world ("can't resize AutoArray to negative size"), and it only clears the folder it
+    // is packing.
+    for part in &parts {
+        let _ = std::fs::remove_dir_all(temp.join(id).join(part));
+    }
     for &part in &parts {
         let source = root.join(part);
         let pbo = target.join(format!("{part}.pbo"));

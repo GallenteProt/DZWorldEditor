@@ -58,6 +58,7 @@ road follows any curve and roads meet at any angle.
   across (a Y), every road fades out before the middle. The rounded corners are paved like the
   main road and have its shoulder and edge (and edge line) along the arc, going on from the roads
   on both sides.
+  The junction looks the same in the game as in the editor.
 * For each junction, choose the line painted where each road enters: none, a stop line (P-12),
   a give-way line of triangles (P-13) or of blocks (P-14). It covers the incoming lane (the right
   half, as traffic keeps right) from the middle line to the edge of the paving where it lies, also
@@ -79,7 +80,8 @@ road follows any curve and roads meet at any angle.
   **Along the road** and **From the middle** place it (to the right is positive, as the road was
   drawn), **Angle** turns it, **Width** and **Length** size it (a width of 0 is the road's paved
   width). Markings bend with the road. A crossing that is made wider and a dashed line that is made
-  longer get more stripes and dashes, not stretched ones.
+  longer get more stripes and dashes, not stretched ones. The paint of lines, arrows and crossings is
+  old and worn, as on the game's own roads; pictures of one's own stay as they are.
 * A picture of one's own is taken into the project (the `pictures` folder beside `project.dzwe`),
   wherever the file was: it goes with the project, its backups and [team work](team-work.md), and
   Build packs it into the map. The same picture taken twice is kept once.
@@ -118,8 +120,8 @@ road follows any curve and roads meet at any angle.
   without waiting: the views show the new ones as soon as they are ready. Only what changed is
   painted again; moving a line or a sign paints nothing.
 * **Build (F7)** writes the models and the textures made for their junctions and markings
-  (corners, paving, fading road ends, paint and pictures, each with its normal and specular map and
-  material, so the light falls on them as on the roads) into `P:\<map>\generated_roads`,
+  (corners, paving, fading road ends, paint and pictures, each with a material that makes the light
+  fall on them as on the roads) into `P:\<map>\generated_roads`,
   `generated_bridges` and `generated_tunnels`, and puts the models into the map, like the game's
   road parts: they lie on the terrain. Each of these folders becomes a PBO of its own. The game
   cannot use a PBO over 2 GB, so a folder that would get near that goes on in another one

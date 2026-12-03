@@ -6,9 +6,9 @@
 //! views that do not keep the order; nothing at the cuts, where the roads' own models lie):
 //! 1. plain paving under the whole junction, kept in from its outline by the roads' edge
 //!    bands (their shoulders let the ground show through): the main road's texture, its even
-//!    band (`EVEN`) mirrored back and forth across and brought row by row and column by column
-//!    to the colour of the whole asphalt, so its tracks and patches do not become stripes
-//!    (`p_*`). Everything else fades out onto it, and no gap can open between the layers;
+//!    band (`EVEN`) laid side by side from different places along it and brought row by row and
+//!    column by column to the colour of the whole asphalt, so its tracks and patches do not
+//!    become stripes (`p_*`). Everything else fades out onto it, and no gap can open between the layers;
 //! 2. the main road, straight across when a road of its type goes on there (turning up to
 //!    45 degrees): its own strip along both roads' lines up to the middle, so its markings run
 //!    through. Its edge band (cracks, worn edge) goes on beside it while the outline follows
@@ -25,13 +25,16 @@
 //!    cross;
 //! 5. the outer edge of the whole paved area, along its outline: each road's own shoulder and
 //!    edge, and round each corner the edge going on from the road it begins at, giving way over
-//!    its last metres to the edge of the road it ends at (`b_*`, its v going on from each road's);
-//! 6. the lines where the roads enter (P-12, P-13, P-14), plain paint (`m_*`).
+//!    its last metres to the edge of the road it ends at (`b_*`, its v going on from each road's).
 //!
-//! Every texture made here comes with a normal and a specular map made the same way from the
-//! road's own (`*_nohq`, `*_sm`; where the paving is mirrored the normals' sideways tilt turns
-//! round) and a material (`*.rvmat`, the road's own with those maps), so the light falls on the
-//! junction as on the roads. A texture drawn smaller than the road's is averaged, not sampled,
+//! The lines where the roads enter (P-12, P-13, P-14) are a model of their own: see `marks`.
+//!
+//! The game takes that order from the names of the materials, not from the model: see `packing`.
+//!
+//! Every texture made here comes with a material (`*.rvmat`), the road's own with its normal and
+//! specular maps laid to fit (`Shared`), so the light falls on the junction as on the roads, in
+//! full detail. Only the plain paving has such maps of its own (`*_nohq`, `*_sm`), which the
+//! corners take too. A texture drawn smaller than the road's is averaged, not sampled,
 //! so it does not glitter.
 //!
 //! Roads and junctions are cut across into the same columns (`columns`), so where a road's
@@ -153,6 +156,9 @@ fn replace_any_case(text: &str, old: &str, new: &str) -> String {
 /// The road textures read so far, kept for the next junctions.
 pub struct Textures {
     root: PathBuf,
+    /// Whether the paving of junctions is painted in the full detail of the game's textures, as
+    /// it goes into the map; the editor shows it at half, which is made quickly.
+    full: bool,
     cache: Mutex<HashMap<String, Option<Arc<Tex>>>>,
     /// Pictures of one's own markings, read so far, by their path.
     images: Mutex<HashMap<String, Option<Arc<Image>>>>,
@@ -225,7 +231,27 @@ impl Layers {
 impl Textures {
     /// Reads the textures from the work drive `root`.
     pub fn new(root: &Path) -> Textures {
-        Textures { root: root.to_path_buf(), cache: Default::default(), images: Default::default(), pictures: Default::default(), sources: Default::default(), used: Default::default(), layers: Default::default() }
+        Textures { root: root.to_path_buf(), full: false, cache: Default::default(), images: Default::default(), pictures: Default::default(), sources: Default::default(), used: Default::default(), layers: Default::default() }
+    }
+
+    /// Reads them from the work drive `root` to make what goes into the map.
+    pub(super) fn in_full(root: &Path) -> Textures {
+        Textures { full: true, ..Textures::new(root) }
+    }
+
+    /// The maps of road style `st` to paint plain paving from.
+    fn paving(&self, st: &RoadStyle) -> Option<Source> {
+        let src = self.source(st)?;
+        if !self.full {
+            return Some(src);
+        }
+        let name = format!("full|{}", src.name);
+        let known = self.sources.lock().unwrap().get(&name).cloned();
+        known.unwrap_or_else(|| {
+            let s = self.read_source(st, name.clone(), 2048);
+            self.sources.lock().unwrap().insert(name, s.clone());
+            s
+        })
     }
 
     /// Starts making a network's models: returns what `settled` takes when they are made.
@@ -253,7 +279,7 @@ impl Textures {
         let name = format!("{}|{}", st.texture.trim().to_ascii_lowercase(), st.material.trim().to_ascii_lowercase());
         let known = self.sources.lock().unwrap().get(&name).cloned();
         let s = known.unwrap_or_else(|| {
-            let s = self.read_source(st, name.clone());
+            let s = self.read_source(st, name.clone(), 1024);
             self.sources.lock().unwrap().insert(name, s.clone());
             s
         });
@@ -277,8 +303,8 @@ impl Textures {
         self.used.lock().unwrap().iter().cloned().collect()
     }
 
-    fn read_source(&self, st: &RoadStyle, name: String) -> Option<Source> {
-        let colour = self.get(&st.texture)?;
+    fn read_source(&self, st: &RoadStyle, name: String, most: u32) -> Option<Source> {
+        let colour = self.read(&st.texture, most)?;
         let text = std::fs::read(self.root.join(st.material.trim().trim_start_matches(['\\', '/']))).ok().and_then(|b| String::from_utf8(b).ok()).filter(|t| t.to_ascii_lowercase().contains("stage1"));
         let stages = text.as_ref().map(|t| forest_core::rvmat::material(&st.material, &forest_core::rvmat::parse_text(t.as_bytes())).stages).unwrap_or_default();
         let stage = |k: usize| {
@@ -286,7 +312,7 @@ impl Textures {
             if name.is_empty() || name.starts_with('#') {
                 return None;
             }
-            let t = self.get(&name)?;
+            let t = self.read(&name, most)?;
             Some((name, t))
         };
         let (normal, specular) = (stage(1), stage(2));
@@ -358,12 +384,17 @@ impl Textures {
     }
 
     fn get(&self, name: &str) -> Option<Arc<Tex>> {
-        let key = name.trim().to_ascii_lowercase();
+        self.read(name, 1024)
+    }
+
+    /// The texture `name`, at sides of at most `most`.
+    fn read(&self, name: &str, most: u32) -> Option<Arc<Tex>> {
+        let key = format!("{most}|{}", name.trim().to_ascii_lowercase());
         if let Some(t) = self.cache.lock().unwrap().get(&key) {
             return t.clone();
         }
         let file = self.root.join(name.trim().trim_start_matches(['\\', '/'])).with_extension("paa");
-        let t = std::fs::read(file).ok().and_then(|b| forest_core::paa::decode(&b, 1024).ok()).filter(|t| t.width > 1 && t.height > 1).map(|t| Arc::new(Tex { w: t.width as usize, h: t.height as usize, rgba: t.rgba }));
+        let t = std::fs::read(file).ok().and_then(|b| forest_core::paa::decode(&b, most).ok()).filter(|t| t.width > 1 && t.height > 1).map(|t| Arc::new(Tex { w: t.width as usize, h: t.height as usize, rgba: t.rgba }));
         self.cache.lock().unwrap().insert(key, t.clone());
         t
     }
@@ -457,9 +488,16 @@ impl Group {
     /// runs), their u, and their v. Each row is cut at the columns `cols` (u) between its ends.
     fn road_strip(&mut self, rows: &[Row], cols: &[f64]) {
         let mut last: Option<Vec<u32>> = None;
+        // The least u between columns, for points `APART` metres apart.
+        let least = rows.first().map_or(0.0, |(l, r, ul, ur, ..)| APART * (ur - ul).abs() as f64 / len(sub(*r, *l)).max(0.01));
         for &(l, r, ul, ur, vl, vr) in rows {
             let (lo, hi) = (ul.min(ur) as f64, ul.max(ur) as f64);
-            let mut inner: Vec<f64> = cols.iter().copied().filter(|u| *u > lo + 1e-6 && *u < hi - 1e-6).collect();
+            let mut inner: Vec<f64> = Vec::new();
+            for u in cols.iter().copied().filter(|u| *u < hi - least) {
+                if u > inner.last().copied().unwrap_or(lo) + least {
+                    inner.push(u);
+                }
+            }
             if ul > ur {
                 inner.reverse();
             }
@@ -484,6 +522,76 @@ impl Group {
 
 /// A row across a road: its left and right point, their u, and their v.
 pub(super) type Row = (P, P, f32, f32, f32, f32);
+
+/// How far apart the points of a road's model must be, m. The game moves points of the same
+/// model nearer than about a third of a metre onto one another, also those of different layers,
+/// and leaves their texture coordinates: that tears holes and smears the texture (measured in
+/// the game).
+const APART: f64 = 0.36;
+
+/// Moves points of the layers nearer than `APART` onto one another as the game would, but with
+/// the texture moved along, and the edges seen (at the `cuts`, the roads' and the corners' edge
+/// bands) left where they are.
+fn settle(groups: &mut [Group], cuts: &[(P, P)]) {
+    let at_cut = |p: P| {
+        cuts.iter().any(|(a, b)| {
+            let ab = sub(*b, *a);
+            let t = (dot(sub(p, *a), ab) / dot(ab, ab).max(1e-9)).clamp(0.0, 1.0);
+            len(sub(p, add(*a, mul(ab, t)))) < 1e-3
+        })
+    };
+    let rank = |g: &Group| match painted_kind(&g.texture) {
+        Some("b_") => 1,
+        // The edges that go on along the roads, laid over everything else.
+        None if g.lift > 0.0295 => 1,
+        Some("p_") => 3,
+        _ => 2,
+    };
+    let mut order: Vec<(usize, usize, usize)> = groups.iter().enumerate().flat_map(|(k, g)| g.pts.iter().enumerate().map(move |(i, _)| (k, i))).map(|(k, i)| (if at_cut(groups[k].pts[i]) { 0 } else { rank(&groups[k]) }, k, i)).collect();
+    order.sort();
+    let mut kept: Vec<P> = Vec::new();
+    let mut moved: Vec<Vec<P>> = groups.iter().map(|g| g.pts.clone()).collect();
+    for (_, k, i) in order {
+        let p = groups[k].pts[i];
+        match kept.iter().map(|q| (len(sub(*q, p)), *q)).min_by(|a, b| a.0.total_cmp(&b.0)) {
+            Some((d, q)) if d < APART => moved[k][i] = q,
+            _ => kept.push(p),
+        }
+    }
+    for (g, to) in groups.iter_mut().zip(moved) {
+        // Where a point goes, the texture is that of the face it goes into.
+        let mut uv = g.uv.clone();
+        let mut best = vec![f64::MIN; g.pts.len()];
+        for t in &g.tris {
+            let [a, b, c] = t.map(|i| g.pts[i as usize]);
+            let area = cross(sub(b, a), sub(c, a));
+            for &i in t {
+                let p = to[i as usize];
+                let w = [cross(sub(c, b), sub(p, b)) / area, cross(sub(a, c), sub(p, c)) / area, cross(sub(b, a), sub(p, a)) / area];
+                let inside = w.iter().copied().fold(f64::MAX, f64::min);
+                if inside > best[i as usize] {
+                    best[i as usize] = inside;
+                    uv[i as usize] = std::array::from_fn(|k| (0..3).map(|v| w[v] * g.uv[t[v] as usize][k] as f64).sum::<f64>() as f32);
+                }
+            }
+        }
+        if painted_kind(&g.texture).is_some_and(|k| k != "p_") {
+            uv.iter_mut().for_each(|uv| *uv = uv.map(|x| x.clamp(0.0, 1.0)));
+        }
+        (g.pts, g.uv) = (to, uv);
+        let pts = &g.pts;
+        g.tris.retain(|t| {
+            let [a, b, c] = t.map(|i| pts[i as usize]);
+            cross(sub(b, a), sub(c, a)) > 1e-4
+        });
+    }
+}
+
+/// The kind of a texture painted for a junction (`b_`, `c_`, `e_`, `p_` or `s_`).
+fn painted_kind(texture: &str) -> Option<&'static str> {
+    let file = texture.contains(MODEL_FOLDER).then(|| texture.rsplit('\\').next())??;
+    ["b_", "c_", "e_", "p_", "s_"].into_iter().find(|k| file.starts_with(k))
+}
 
 /// The u a road `width` wide is cut at across: where its texture's shoulder, edge line and
 /// plain band begin, and every two metres or so between. Roads and junctions use the same, so
@@ -552,12 +660,12 @@ pub(super) fn fnv(bytes: &[u8]) -> u64 {
 /// colour: `<stem>_ca.paa`, the normal and specular maps `<stem>_nohq.paa` and `<stem>_sm.paa`,
 /// and `<stem>.rvmat`, the style's material using them, so the light falls on the layer as on
 /// the road. Returns the texture and the material its faces take.
-pub(super) fn layer(src: &Source, material: &str, folder: &str, prefix: &str, key: &str, draw: &(dyn Fn(&Tex, Map) -> Image + Sync), made: &mut Vec<(String, Arc<Image>)>, materials: &mut Vec<(String, String)>) -> (String, String) {
+pub(super) fn layer(src: &Source, material: &str, folder: &str, prefix: &str, key: &str, draw: &(dyn Fn(&Tex, Map) -> Image + Sync), shared: Option<&Shared>, made: &mut Vec<(String, Arc<Image>)>, materials: &mut Vec<(String, String)>) -> (String, String) {
     // Painted before from the same maps the same way: taken as it was.
     let id = format!("{}|{material}|{folder}|{prefix}|{key}", src.name);
     let found = src.layers.lock().unwrap().get(&id);
     let l = found.unwrap_or_else(|| {
-        let l = Arc::new(paint_layer(src, material, folder, prefix, draw));
+        let l = Arc::new(paint_layer(src, material, folder, prefix, draw, shared));
         src.layers.lock().unwrap().put(id, l.clone());
         l
     });
@@ -566,7 +674,49 @@ pub(super) fn layer(src: &Source, material: &str, folder: &str, prefix: &str, ke
     (l.texture.clone(), l.material.clone())
 }
 
-fn paint_layer(src: &Source, material: &str, folder: &str, prefix: &str, draw: &(dyn Fn(&Tex, Map) -> Image + Sync)) -> Layered {
+/// Where a layer lies on maps that are there already: its normal and specular maps are then not
+/// painted again but taken from there, in their full detail. At `[x, y]` of the layer (0 to 1)
+/// lies `at + x * across + y * down` of them.
+pub(super) struct Shared {
+    /// The colour texture whose maps they are, painted before; or else the road style's own.
+    of: Option<String>,
+    at: P,
+    across: P,
+    down: P,
+}
+
+impl Shared {
+    /// `text`, a material, with all its stages laid so.
+    fn lay(&self, text: &str) -> String {
+        let text = [("aside", self.across), ("up", self.down), ("pos", self.at.map(|v| v.rem_euclid(1.0)))].iter().fold(text.to_string(), |text, (key, v)| {
+            let key = format!("{key}[]");
+            let mut parts = text.split(key.as_str());
+            let mut out = parts.next().unwrap_or_default().to_string();
+            for rest in parts {
+                let end = rest.find(';').unwrap_or(0);
+                out += &format!("{key} = {{{:.6}, {:.6}, 0}}{}", v[0], v[1], &rest[end..]);
+            }
+            out
+        });
+        text
+    }
+}
+
+fn paint_layer(src: &Source, material: &str, folder: &str, prefix: &str, draw: &(dyn Fn(&Tex, Map) -> Image + Sync), shared: Option<&Shared>) -> Layered {
+    if let (Some(shared), Some(text)) = (shared, &src.material) {
+        let colour = draw(&src.colour, Map::Colour);
+        let stem = format!("{folder}\\{prefix}_{:016x}", fnv(&colour.rgba));
+        let mut text = shared.lay(text);
+        if let Some(stem) = shared.of.as_ref().and_then(|t| t.strip_suffix("_ca.paa")) {
+            for (stage, suffix) in [(&src.normal, "_nohq"), (&src.specular, "_sm")] {
+                if let Some((old, _)) = stage {
+                    text = replace_any_case(&text, old, &format!("{stem}{suffix}.paa"));
+                }
+            }
+        }
+        let (texture, name) = (format!("{stem}_ca.paa"), format!("{stem}.rvmat"));
+        return Layered { texture: texture.clone(), material: name.clone(), made: vec![(texture, Arc::new(colour))], materials: vec![(name, text)] };
+    }
     // The maps at once, each on all cores.
     let ((colour, normal), specular) = rayon::join(|| rayon::join(|| draw(&src.colour, Map::Colour), || src.normal.as_ref().map(|(_, t)| draw(t, Map::Normal))), || src.specular.as_ref().map(|(_, t)| draw(t, Map::Specular)));
     let stem = format!("{folder}\\{prefix}_{:016x}", fnv(&colour.rgba));
@@ -589,18 +739,47 @@ pub(super) fn flat(rgba: [u8; 4]) -> Image {
     Image { width: 8, height: 8, rgba: rgba.repeat(64) }
 }
 
-/// The plain paint of road markings: white, a little worn.
-pub(super) fn paint_image() -> Image {
-    let n = 64u32;
-    let noise = Perlin::new(7);
-    let mut rgba = Vec::with_capacity((n * n * 4) as usize);
-    for y in 0..n {
-        for x in 0..n {
-            let w = 0.9 + 0.1 * noise.fbm(x as f32 / 9.0, y as f32 / 9.0, 3, 0.5, 2.0);
-            rgba.extend([(232.0 * w) as u8, (232.0 * w) as u8, (224.0 * w) as u8, (235.0 + 20.0 * w) as u8]);
-        }
-    }
-    Image { width: n, height: n, rgba }
+/// Metres of road the plain paint is spread over before it repeats, across and along.
+pub(super) const PAINT: P = [1.0, 4.0];
+
+/// Paint worn as the game's own crossings are: its colour at a place and how much of it is left
+/// there. It wears off in patches, down to the grains of the asphalt; `noise(scale, octaves)` is
+/// noise at that place, of `scale` waves a metre.
+pub(super) fn worn(noise: impl Fn(f32, u32) -> f32) -> ([f32; 3], f32) {
+    let patches = noise(1.4, 3);
+    let ragged = noise(7.0, 3);
+    let grain = noise(60.0, 2);
+    let left = 0.24 + 1.5 * patches + 0.8 * ragged + 0.9 * grain;
+    let shade = 1.0 + 0.1 * ragged + 0.08 * grain;
+    ([116.0 * shade, 114.0 * shade, 107.0 * shade], smoothstep(0.0, 0.35, left as f64) as f32 * 0.92)
+}
+
+/// The plain paint of lines and crossings, `PAINT` metres of it, the same at its opposite edges.
+pub(super) fn paint_image() -> Arc<Image> {
+    static MADE: std::sync::OnceLock<Arc<Image>> = std::sync::OnceLock::new();
+    MADE.get_or_init(|| {
+        let (w, h) = (256u32, 1024u32);
+        let noise = Perlin::new(7);
+        let image = paint(w, h, |px, py| {
+            let (x, y) = ((px as f32 + 0.5) / w as f32, (py as f32 + 0.5) / h as f32);
+            let (lx, ly) = (PAINT[0] as f32, PAINT[1] as f32);
+            let (rgb, left) = worn(|scale, octaves| {
+                // The noise and itself a tile further, each fading into the other.
+                let mut sum = 0.0;
+                let mut whole = 0.0;
+                for (wu, u) in [(1.0 - x, x), (x, x - 1.0)] {
+                    for (wv, v) in [(1.0 - y, y), (y, y - 1.0)] {
+                        sum += wu * wv * noise.fbm(u * lx * scale, v * ly * scale, octaves, 0.5, 2.0);
+                        whole += wu * wu * wv * wv;
+                    }
+                }
+                sum / f32::sqrt(whole)
+            });
+            [rgb[0] as u8, rgb[1] as u8, rgb[2] as u8, (left * 255.0) as u8]
+        });
+        Arc::new(image)
+    })
+    .clone()
 }
 
 /// The end of a road fading out: its texture from v `from[0]` to `to[0]` at u 0 and from
@@ -610,7 +789,7 @@ pub(super) fn paint_image() -> Image {
 fn end_image(t: &Tex, map: Map, from: [f64; 2], to: [f64; 2], shoulders: f64, seed: u64) -> Image {
     let span = (to[0] - from[0]).abs().max((to[1] - from[1]).abs());
     let rows = (span * t.h as f64).ceil() as u32;
-    let h = rows.next_power_of_two().clamp(16, 1024);
+    let h = rows.next_power_of_two().clamp(16, LONGEST);
     let w = t.w as u32;
     let ny = samples(rows as f64 / h as f64, 1.0);
     let noise = Perlin::new(seed);
@@ -633,33 +812,36 @@ fn end_image(t: &Tex, map: Map, from: [f64; 2], to: [f64; 2], shoulders: f64, se
 /// would look like a second edge.
 const EVEN: (f64, f64) = (0.36, 0.46);
 
-/// Plain paving from a road texture `width` metres wide: its even band mirrored back and forth
-/// across at the road's own scale, brought to the colour of the road's whole asphalt.
+/// Bands laid beside each other before the paving repeats.
+const BANDS: f64 = 8.0;
+
+/// Plain paving from a road texture `width` metres wide: its even band laid side by side from
+/// different places along the road, at the road's own scale, brought to the colour of the road's
+/// whole asphalt.
 struct Even<'a> {
     t: &'a Tex,
-    map: Map,
     width: f64,
+    /// The colour of the whole asphalt (for normals, level).
+    road: [f64; 3],
     /// For each row of the texture: what brings the band to the colour of the whole asphalt.
-    /// Row by row, so dark patches that cross the band do not become stripes when it is
-    /// mirrored back and forth.
+    /// Row by row, so dark patches that cross the band do not become stripes.
     gain: Vec<[f64; 3]>,
-    /// For each column of the band: what evens out its wheel tracks and edges, which mirrored
-    /// would become stripes along it.
+    /// For each column of the band: what evens out its wheel tracks and edges, which would
+    /// become stripes along it.
     column: Vec<[f64; 3]>,
 }
 
 impl<'a> Even<'a> {
     fn new(t: &'a Tex, map: Map, width: f64) -> Self {
-        if map != Map::Colour {
-            // Normal and specular maps are left as they are.
-            let n = ((EVEN.1 - EVEN.0) * t.w as f64) as usize + 1;
-            return Even { t, map, width, gain: vec![[1.0; 3]; t.h], column: vec![[1.0; 3]; n] };
+        let mut road = t.mean(PLAIN.0, 1.0 - PLAIN.0);
+        if map == Map::Normal {
+            // Level on the whole: a tilt would become a step in the light.
+            (road[0], road[1]) = (128.0, 128.0);
         }
-        let road = t.mean(PLAIN.0, 1.0 - PLAIN.0);
         let gain = (0..t.h)
             .map(|y| {
                 let band = t.row_mean(y, EVEN.0, EVEN.1);
-                std::array::from_fn(|k| road[k] / band[k].max(1.0))
+                std::array::from_fn(|k| (road[k] / band[k].max(1.0)).clamp(0.5, 2.0))
             })
             .collect();
         let band = t.mean(EVEN.0, EVEN.1);
@@ -667,45 +849,55 @@ impl<'a> Even<'a> {
         let column = (x0..x1)
             .map(|x| {
                 let m = t.mean(x as f64 / t.w as f64, (x + 1) as f64 / t.w as f64);
-                std::array::from_fn(|k| band[k] / m[k].max(1.0))
+                std::array::from_fn(|k| (band[k] / m[k].max(1.0)).clamp(0.5, 2.0))
             })
             .collect();
-        Even { t, map, width, gain, column }
+        Even { t, width, road, gain, column }
     }
     /// Metres across before the paving repeats.
     fn period(&self) -> f64 {
-        2.0 * (EVEN.1 - EVEN.0) * self.width
+        BANDS * (EVEN.1 - EVEN.0) * self.width
     }
-    /// The colour `at` metres across, at v.
+    /// The colour `at` metres across, at v: two rows of bands laid side by side, each from
+    /// another place along the road and half a band on from the other, each fading out where its
+    /// bands meet. So no line shows there, and no pattern repeats next to itself.
     fn pixel(&self, at: f64, v: f64) -> [f32; 4] {
         let w = EVEN.1 - EVEN.0;
-        let s = (at / self.width).rem_euclid(2.0 * w);
-        let u = EVEN.0 + if s > w { 2.0 * w - s } else { s };
-        let x = ((u * self.t.w as f64) as usize).min(self.t.w - 1);
-        let mut px = self.t.pixel(x, v);
-        if self.map == Map::Normal && s > w {
-            // Mirrored: the texture runs the other way across, so its normals lean the other way.
-            px[0] = 255.0 - px[0];
-        }
         let x0 = (EVEN.0 * self.t.w as f64) as usize;
-        let col = self.column[x.saturating_sub(x0).min(self.column.len() - 1)];
-        for k in 0..3 {
-            px[k] = (px[k] as f64 * col[k]).min(255.0) as f32;
-        }
         let h = self.t.h;
-        let y = v.rem_euclid(1.0) * h as f64 - 0.5;
-        let f = y - y.floor();
-        let (a, b) = (&self.gain[(y.floor() as isize).rem_euclid(h as isize) as usize], &self.gain[(y.floor() as isize + 1).rem_euclid(h as isize) as usize]);
-        for k in 0..3 {
-            px[k] = (px[k] as f64 * (a[k] + (b[k] - a[k]) * f)).min(255.0) as f32;
+        let bands = at / (self.width * w);
+        let (mut sum, mut alpha, mut squares) = ([0.0; 3], 0.0, 0.0);
+        for copy in 0..2 {
+            let q = bands + copy as f64 * 0.5;
+            let (band, t) = (q.floor(), q - q.floor());
+            let part = (std::f64::consts::PI * t).sin().powi(2);
+            if part < 1e-4 {
+                continue;
+            }
+            // By whole rows of the texture: between two rows it would be smeared.
+            let v = v + ((band.rem_euclid(BANDS) * 2.0 + copy as f64) * 0.618034 * h as f64).round() / h as f64;
+            let x = (((EVEN.0 + w * t) * self.t.w as f64) as usize).min(self.t.w - 1);
+            let px = self.t.pixel(x, v);
+            let col = self.column[x.saturating_sub(x0).min(self.column.len() - 1)];
+            let y = v.rem_euclid(1.0) * h as f64 - 0.5;
+            let f = y - y.floor();
+            let (a, b) = (&self.gain[(y.floor() as isize).rem_euclid(h as isize) as usize], &self.gain[(y.floor() as isize + 1).rem_euclid(h as isize) as usize]);
+            for k in 0..3 {
+                sum[k] += part * (px[k] as f64 * col[k] * (a[k] + (b[k] - a[k]) * f) - self.road[k]);
+            }
+            alpha += part * px[3] as f64;
+            squares += part * part;
         }
-        px
+        // As rough as either: mixing two would smooth them.
+        let rough = f64::sqrt(squares).max(1e-6);
+        let [r, g, b] = std::array::from_fn(|k| (self.road[k] + sum[k] / rough).clamp(0.0, 255.0) as f32);
+        [r, g, b, alpha as f32]
     }
     /// One repeat of the paving across (x) and down (y), to lay with texture coordinates that
     /// repeat.
     fn image(&self) -> Image {
         let texel = self.width / self.t.w as f64;
-        let w = ((self.period() / texel).ceil() as u32).next_power_of_two().clamp(8, 1024);
+        let w = ((self.period() / texel).ceil() as u32).next_power_of_two().clamp(8, 2048);
         let h = self.t.h as u32;
         paint(w, h, |x, y| self.pixel(self.period() * (x as f64 + 0.5) / w as f64, (y as f64 + 0.5) / h as f64).map(|c| c as u8))
     }
@@ -717,12 +909,13 @@ impl<'a> Even<'a> {
 /// says, along the edge, how far in it is solid and where it has faded out: (metres along,
 /// solid to, end), in order; between them it fades with noise. At both ends of the edge, where
 /// it leaves the roads' own edges, it comes in over a metre or so, so no line shows across
-/// them.
-fn corner_image(t: &Tex, map: Map, width: f64, span: f64, length: f64, period: f64, rows: &[(f64, f64, f64)], seed: u64) -> Image {
+/// them. It also comes in over its first `under` metres from the edge, below the edge band,
+/// whose ragged asphalt may not cover it there.
+fn corner_image(t: &Tex, map: Map, width: f64, span: f64, length: f64, period: f64, rows: &[(f64, f64, f64)], under: f64, seed: u64) -> Image {
     let even = Even::new(t, map, width);
     let texel = width / t.w as f64;
-    let w = ((span / texel).ceil() as u32).next_power_of_two().clamp(16, 1024);
-    let h = ((length / period * t.h as f64).ceil() as u32).next_power_of_two().clamp(16, 1024);
+    let w = ((span / texel).ceil() as u32).next_power_of_two().clamp(16, 2048);
+    let h = ((length / period * t.h as f64).ceil() as u32).next_power_of_two().clamp(16, LONGEST);
     let (dx, dy) = (span / w as f64, length / h as f64);
     let (nx, ny) = (samples(dx, texel), samples(dy, period / t.h as f64));
     let noise = Perlin::new(seed);
@@ -744,7 +937,7 @@ fn corner_image(t: &Tex, map: Map, width: f64, span: f64, length: f64, period: f
                 if at <= solid { 1.0 } else { 0.0 }
             } else {
                 1.0 - smoothstep(0.0, 1.0, (at - solid + wobble * 0.4 * fade.min(1.0)) / fade)
-            } * if map == Map::Colour { smoothstep(0.0, 1.0, (along.min(length - along) + wobble * 0.3) / ends) } else { 1.0 };
+            } * if map == Map::Colour { smoothstep(0.0, 1.0, (along.min(length - along) + wobble * 0.3) / ends) * smoothstep(0.0, under, at + wobble * under * 0.3) } else { 1.0 };
             [px[0] as u8, px[1] as u8, px[2] as u8, (px[3] as f64 * keep) as u8]
         }
     })
@@ -758,7 +951,7 @@ fn corner_image(t: &Tex, map: Map, width: f64, span: f64, length: f64, period: f
 fn band_image(t: &Tex, map: Map, (outer, inner): (f64, f64), from: f64, to: f64, whole: f64, seed: u64) -> Image {
     let w = (((inner - outer).abs() * t.w as f64).ceil() as u32).next_power_of_two().clamp(8, 512);
     let rows = ((to - from).abs() * t.h as f64).ceil().max(1.0);
-    let h = (rows as u32).next_power_of_two().clamp(16, 1024);
+    let h = (rows as u32).next_power_of_two().clamp(16, LONGEST);
     let ny = samples(rows / h as f64, 1.0);
     let noise = Perlin::new(seed);
     paint(w, h, |x, y| {
@@ -772,6 +965,10 @@ fn band_image(t: &Tex, map: Map, (outer, inner): (f64, f64), from: f64, to: f64,
     })
 }
 
+/// The most rows a texture painted for one place has: at the detail of the game's road textures
+/// (1024 in about 10 m) enough for 40 m of road. With fewer, long edges look smeared.
+const LONGEST: u32 = 4096;
+
 /// Metres over which the edge of a corner fades out where it meets a road that comes in whole.
 const EDGE_FADE: f64 = 2.0;
 
@@ -781,21 +978,22 @@ const EDGE_FADE: f64 = 2.0;
 /// over its first and/or last `EDGE_FADE` metres (`fade`), where it gives way to the edge of
 /// the road at that end or to a road that brings its own shoulder. With `fade.2` it is the
 /// edge given way to: seen only over the last metres, just as much as the other fades there
-/// (made with the same `seed`), so their see-through shoulders do not show twice.
-fn edge_image(t: &Tex, map: Map, outer: f64, length: f64, (v0, rate): (f64, f64), fade: (bool, bool, bool), seed: u64) -> Image {
-    let w = ((PLAIN.0 * t.w as f64).ceil() as u32).next_power_of_two().clamp(8, 256);
+/// (made with the same `seed`), so their see-through shoulders do not show twice. Across it
+/// reaches `reach` in (u), fading into the paving beside it between `PLAIN.0` and `EDGE`.
+fn edge_image(t: &Tex, map: Map, outer: f64, reach: f64, length: f64, (v0, rate): (f64, f64), fade: (bool, bool, bool), seed: u64) -> Image {
+    let w = ((reach * t.w as f64).ceil() as u32).next_power_of_two().clamp(8, 256);
     let rows = (length * rate.abs() * t.h as f64).ceil().max(1.0);
-    let h = (rows as u32).next_power_of_two().clamp(16, 1024);
+    let h = (rows as u32).next_power_of_two().clamp(16, LONGEST);
     let ny = samples(rows / h as f64, 1.0);
     let noise = Perlin::new(seed);
     paint(w, h, |x, y| {
         let along = length * (y as f64 + 0.5) / h as f64;
         {
-            let f = PLAIN.0 * (x as f64 + 0.5) / w as f64;
+            let f = reach * (x as f64 + 0.5) / w as f64;
             let u = if outer > 0.5 { 1.0 - f } else { f };
             let px = average(1, ny, |_, dy| t.pixel(((u * t.w as f64) as usize).min(t.w - 1), v0 + rate * (along + dy * length / h as f64)));
             let wobble = noise.fbm(x as f32 / w as f32 * 2.0, along as f32 * 0.8, 3, 0.5, 2.0) as f64 * 0.5;
-            let mut keep = 1.0;
+            let mut keep = if map == Map::Colour { 1.0 - smoothstep(PLAIN.0 + 0.01, EDGE - 0.004, f + wobble * 0.01) } else { 1.0 };
             if fade.0 && map == Map::Colour {
                 keep *= smoothstep(0.0, 1.0, (along + wobble) / EDGE_FADE);
             }
@@ -808,6 +1006,11 @@ fn edge_image(t: &Tex, map: Map, outer: f64, length: f64, (v0, rate): (f64, f64)
             [px[0] as u8, px[1] as u8, px[2] as u8, (px[3] as f64 * keep) as u8]
         }
     })
+}
+
+/// Where that edge lies on its road's own maps.
+fn edge_shared(outer: f64, reach: f64, length: f64, (v0, rate): (f64, f64)) -> Shared {
+    Shared { of: None, at: [outer, v0], across: [if outer > 0.5 { -reach } else { reach }, 0.0], down: [0.0, rate * length] }
 }
 
 /// The lines where road `a` enters: polygons (anticlockwise) with their texture coordinates.
@@ -914,10 +1117,36 @@ pub fn marking_polygons(a: &JunctionArm, outline: &[P], cuts: &[usize], corners:
         (b1 - a1 >= 0.1).then_some((a1, b1))
     };
     let (Some(near), Some(far)) = (row(0.0), row(thick)) else { return Vec::new() };
-    let quad = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+    // The paint lies along the line at its own scale, from another place in every junction.
+    let with = |poly: Vec<P>| {
+        let uv = poly.iter().map(|p| [(dot(sub(*p, pivot), normal) / PAINT[0] + pivot[0].fract()) as f32, (dot(sub(*p, pivot), along) / PAINT[1] + pivot[1].fract()) as f32]).collect();
+        (poly, uv)
+    };
     match a.marking {
         Marking::None => Vec::new(),
-        Marking::Stop => vec![(vec![on(near.0, 0.0), on(near.1, 0.0), on(far.1, thick), on(far.0, thick)], quad.to_vec())],
+        Marking::Stop => {
+            // Its outer end is square, as it is painted: beside a slanting edge it would run out
+            // into a spike.
+            let (mut near, mut far) = (near, far);
+            let long = (near.1 - near.0).max(far.1 - far.0);
+            if slide > 0.0 {
+                (near.1, far.1) = (near.1.min(far.1), near.1.min(far.1));
+            } else {
+                (near.0, far.0) = (near.0.max(far.0), near.0.max(far.0));
+            }
+            // As long as asked, both sides alike.
+            if a.mark_place.length > 0.0 {
+                if slide > 0.0 {
+                    (near.0, far.0) = (near.1 - long, far.1 - long);
+                } else {
+                    (near.1, far.1) = (near.0 + long, far.0 + long);
+                }
+            }
+            if near.1 <= near.0 || far.1 <= far.0 {
+                return Vec::new();
+            }
+            vec![with(vec![on(near.0, 0.0), on(near.1, 0.0), on(far.1, thick), on(far.0, thick)])]
+        }
         Marking::GiveWayBlocks | Marking::GiveWayTriangles => {
             let (size, period) = if a.marking == Marking::GiveWayBlocks { (0.5, 1.0) } else { (0.5, 0.75) };
             let (x0, x1) = (near.0.max(far.0), near.1.min(far.1));
@@ -930,10 +1159,10 @@ pub fn marking_polygons(a: &JunctionArm, outline: &[P], cuts: &[usize], corners:
                 .map(|k| {
                     let m = first + k as f64 * period;
                     if a.marking == Marking::GiveWayBlocks {
-                        (vec![on(m - size * 0.5, 0.0), on(m + size * 0.5, 0.0), on(m + size * 0.5, thick), on(m - size * 0.5, thick)], quad.to_vec())
+                        with(vec![on(m - size * 0.5, 0.0), on(m + size * 0.5, 0.0), on(m + size * 0.5, thick), on(m - size * 0.5, thick)])
                     } else {
                         // Bases nearer the junction, points towards the driver.
-                        (vec![on(m - size * 0.5, 0.0), on(m + size * 0.5, 0.0), on(m, thick)], vec![[0.0, 1.0], [1.0, 1.0], [0.5, 0.0]])
+                        with(vec![on(m - size * 0.5, 0.0), on(m + size * 0.5, 0.0), on(m, thick)])
                     }
                 })
                 .collect()
@@ -997,19 +1226,33 @@ pub fn model(j: &JunctionShape, lay: &Layout, styles: &HashMap<String, RoadStyle
     // 1. Under everything, plain paving of the main road over the whole junction, kept in from
     // its outer edge (where the roads' shoulders let the ground show): the roads fade out onto
     // it, and no gap can open between them.
-    if let Some(src) = textures.and_then(|t| t.source(style(main))) {
+    if let Some(src) = textures.and_then(|t| t.paving(style(main))) {
         let ms = style(main);
         let width = ms.width as f64;
-        let keep_in = j.arms.iter().map(|a| PAVED * a.width).fold(0.3, f64::max);
+        // Under the edge band of the narrowest road too.
+        let keep_in = j.arms.iter().map(|a| (PLAIN.0 - 0.01) * a.width).fold(f64::MAX, f64::min).max(0.3);
         let inner = inset_polygon(&outline, keep_in);
         if inner.len() >= 3 {
-            let (name, material) = layer(&src, &ms.material, &folder, "p", &format!("{width:?}"), &|t, map| Even::new(t, map, width).image(), &mut made, &mut materials);
-            let period = 2.0 * (EVEN.1 - EVEN.0) * width;
+            let (name, material) = layer(&src, &ms.material, &folder, "p", &format!("{width:?}"), &|t, map| Even::new(t, map, width).image(), None, &mut made, &mut materials);
+            let period = BANDS * (EVEN.1 - EVEN.0) * width;
             let mut g = Group::new(&name, &material, 0.005);
             let (along, across) = (main.out, left(main.out));
-            let ids: Vec<u32> = inner.iter().map(|p| g.point(*p, [(dot(*p, across) / period).rem_euclid(1024.0) as f32, (dot(*p, along) / ms.period as f64).rem_euclid(1024.0) as f32])).collect();
+            let even_uv = |p: P| [(dot(sub(p, center), across) / period) as f32, (dot(sub(p, center), along) / ms.period as f64) as f32];
+            let ids: Vec<u32> = inner.iter().map(|p| g.point(*p, even_uv(*p))).collect();
             for t in triangulate(&inner) {
                 g.tri(ids[t[0] as usize], ids[t[1] as usize], ids[t[2] as usize]);
+            }
+            // Out to the cuts too: the game loses a narrow face of the layers above now and then
+            // as it lays them on the terrain, and the grass would show there.
+            for a in 0..j.arms.len() {
+                let (p, q) = (outline[j.cuts[a]], outline[(j.cuts[a] + 1) % outline.len()]);
+                let (way, wide) = (unit(sub(q, p)), len(sub(q, p)));
+                let side = keep_in.min(wide * 0.4);
+                let inwards = mul(left(way), keep_in + 0.3);
+                let (p, q) = (add(p, mul(way, side)), add(p, mul(way, wide - side)));
+                let ids = [p, q, add(q, inwards), add(p, inwards)].map(|p| g.point(p, even_uv(p)));
+                g.tri(ids[0], ids[1], ids[2]);
+                g.tri(ids[0], ids[2], ids[3]);
             }
             groups.push(g);
         }
@@ -1077,7 +1320,7 @@ pub fn model(j: &JunctionShape, lay: &Layout, styles: &HashMap<String, RoadStyle
                     let (from, to, seed) = (e.v_at(at(m)), e.v_at(at(0.0)), j.node.wrapping_add(k as u64 * 2 + line_left as u64));
                     let whole = (1.5 / m).min(0.5);
                     let (outer, inner) = (u_outer as f64, u_inner as f64);
-                    let (name, material) = layer(src, &s.material, &folder, "s", &format!("{:?}", ((outer, inner), from, to, whole, seed)), &|t, map| band_image(t, map, (outer, inner), from, to, whole, seed), &mut made, &mut materials);
+                    let (name, material) = layer(src, &s.material, &folder, "s", &format!("{:?}", ((outer, inner), from, to, whole, seed)), &|t, map| band_image(t, map, (outer, inner), from, to, whole, seed), Some(&Shared { of: None, at: [outer, from], across: [inner - outer, 0.0], down: [0.0, to - from] }), &mut made, &mut materials);
                     let mut fade = Group::new(&name, &material, 0.012);
                     let rows: Vec<Row> = stations(m, 0.0)
                         .into_iter()
@@ -1151,7 +1394,7 @@ pub fn model(j: &JunctionShape, lay: &Layout, styles: &HashMap<String, RoadStyle
             [[side(stop + fade, first_side), side(stop + fade, -first_side)], [side(stop, first_side), side(stop, -first_side)]]
         };
         // Never past the cut, where the road's own model begins.
-        let ends = ends.map(|pair| pair.map(|d| d.min(cut_dist - 0.2)));
+        let ends = ends.map(|pair| pair.map(|d| d.min(cut_dist - APART)));
         let [fade_from, stop] = ends;
         let rows_between = |from: [f64; 2], to: [f64; 2]| -> Vec<(f64, f64)> {
             let n = ((from[0] - to[0]).abs().max((from[1] - to[1]).abs()) / STEP).ceil().max(1.0) as usize;
@@ -1184,7 +1427,7 @@ pub fn model(j: &JunctionShape, lay: &Layout, styles: &HashMap<String, RoadStyle
                 // A road coming in whole drops its shoulders within a metre and a half.
                 let span = (fade_from[0] - stop[0]).abs().max((fade_from[1] - stop[1]).abs()).max(0.1);
                 let shoulders = if over { (1.5 / span).min(1.0) } else { f64::MAX };
-                let (name, material) = layer(&src, &s.material, &folder, "e", &format!("{:?}", (from, to, shoulders, seed)), &|t, map| end_image(t, map, from, to, shoulders, seed), &mut made, &mut materials);
+                let (name, material) = layer(&src, &s.material, &folder, "e", &format!("{:?}", (from, to, shoulders, seed)), &|t, map| end_image(t, map, from, to, shoulders, seed), Some(&Shared { of: None, at: [0.0, from[0]], across: [1.0, from[1] - from[0]], down: [0.0, to[0] - from[0]] }), &mut made, &mut materials);
                 let mut fade_g = Group::new(&name, &material, lift + if over { 0.002 } else { 0.005 });
                 let n = rows.len().max(2) - 1;
                 let strip: Vec<Row> = rows
@@ -1284,7 +1527,10 @@ pub fn model(j: &JunctionShape, lay: &Layout, styles: &HashMap<String, RoadStyle
         }
         // Rows square to the arc cross further in than its radius: the corner stops short of
         // that, fading out before (the paving under the junction lies on beyond).
-        let from_edge = PAVED * width;
+        // Where it starts: under the edge band laid over it, also a narrower road's.
+        let from = PAVED * [c.arms.0, c.arms.1, k].map(|k| j.arms[k].width).into_iter().fold(width, f64::min);
+        let from_edge = from;
+        let under = from * (PLAIN.0 / PAVED - 1.0);
         if c.radius > 0.01 {
             let deepest = 0.85 * c.radius;
             for r in reach.iter_mut() {
@@ -1296,7 +1542,6 @@ pub fn model(j: &JunctionShape, lay: &Layout, styles: &HashMap<String, RoadStyle
         }
         // From inside the corner's edge in: the paving is laid by distance in and along the
         // edge, and where it fades is drawn into its texture row by row.
-        let from = PAVED * width;
         let mut along = vec![0.0];
         for i in 1..c.arc.len() {
             along.push(along[i - 1] + len(sub(c.arc[i], c.arc[i - 1])));
@@ -1305,19 +1550,25 @@ pub fn model(j: &JunctionShape, lay: &Layout, styles: &HashMap<String, RoadStyle
         let span = reach.iter().map(|r| r.2 - from).fold(0.5, f64::max);
         let table: Vec<(f64, f64, f64)> = reach.iter().zip(&along).map(|(r, s)| (*s, (r.1 - from).max(0.0), (r.2 - from).max(0.0))).collect();
         let (period, seed) = (s.period as f64, j.node.wrapping_add(k as u64));
-        let made_here = textures.and_then(|t| t.source(s)).map(|src| layer(&src, &s.material, &folder, "c", &format!("{:?}", (width, span, length, period, &table, seed)), &|t, map| corner_image(t, map, width, span, length, period, &table, seed), &mut made, &mut materials));
+        let made_here = textures.and_then(|t| t.paving(s)).map(|src| {
+            // Its paving is the plain paving of that road, bent round the corner.
+            let (of, _) = layer(&src, &s.material, &folder, "p", &format!("{width:?}"), &|t, map| Even::new(t, map, width).image(), None, &mut made, &mut materials);
+            let shared = Shared { of: Some(of), at: [0.0; 2], across: [span / (BANDS * (EVEN.1 - EVEN.0) * width), 0.0], down: [0.0, length / period] };
+            layer(&src, &s.material, &folder, "c", &format!("{:?}", (width, span, length, period, &table, under, seed)), &|t, map| corner_image(t, map, width, span, length, period, &table, under, seed), Some(&shared), &mut made, &mut materials)
+        });
         let image = made_here.is_some();
         let (name, material) = made_here.unwrap_or_else(|| (s.texture.clone(), s.material.clone()));
         let mut g = Group::new(&name, &material, 0.025);
-        const ROWS: usize = 6;
+        let narrowest = reach.iter().map(|r| r.2 - from).fold(span, f64::min);
+        let rows = ((narrowest / APART) as usize).clamp(1, 6);
         let mut ids: Vec<Vec<u32>> = Vec::new();
         for (i, q) in c.arc.iter().enumerate() {
             let (normal, _, to, _) = reach[i];
             let v = if image { along[i] / length } else { along[i] / s.period as f64 } as f32;
             ids.push(
-                (0..=ROWS)
+                (0..=rows)
                     .map(|r| {
-                        let o = from + (to - from).max(0.0) * r as f64 / ROWS as f64;
+                        let o = from + (to - from).max(0.0) * r as f64 / rows as f64;
                         let x = if image { (o - from) / span } else { fold(PLAIN.0 + (o - from) / width) };
                         g.point(add(*q, mul(normal, o)), [x as f32, v])
                     })
@@ -1325,7 +1576,7 @@ pub fn model(j: &JunctionShape, lay: &Layout, styles: &HashMap<String, RoadStyle
             );
         }
         for i in 1..ids.len() {
-            for r in 1..=ROWS {
+            for r in 1..=rows {
                 let (a, b, cc, d) = (ids[i - 1][r - 1], ids[i][r - 1], ids[i][r], ids[i - 1][r]);
                 g.tri(a, b, cc);
                 g.tri(a, cc, d);
@@ -1351,21 +1602,23 @@ pub fn model(j: &JunctionShape, lay: &Layout, styles: &HashMap<String, RoadStyle
         }
         // Stretches of it and whose edge each is: (first point, last point, road, the road's
         // left as it leaves the junction or its right), or a corner.
-        enum Of<'a> {
+        enum Of {
             Road(usize, bool),
-            Corner(&'a super::Corner),
+            /// From one road's edge to another's: round a corner, or where two roads meet head on.
+            Between((usize, usize), usize),
         }
         let last = pts.len() - 1;
         let near = |q: P| (0..pts.len()).min_by(|x, y| len(sub(pts[*x], q)).total_cmp(&len(sub(pts[*y], q)))).unwrap_or(0);
         let stretches: Vec<(usize, usize, Of)> = match j.corners.iter().find(|c| c.arms == (i, next)) {
             Some(c) => {
                 let (a0, a1) = (near(c.arc[0]), near(*c.arc.last().unwrap()));
-                vec![(0, a0, Of::Road(i, true)), (a0, a1, Of::Corner(c)), (a1, last, Of::Road(next, false))]
+                vec![(0, a0, Of::Road(i, true)), (a0, a1, Of::Between(c.arms, corner_road(c))), (a1, last, Of::Road(next, false))]
             }
             None if in_pair(i) && in_pair(next) => {
                 let mid = near(center);
                 vec![(0, mid, Of::Road(i, true)), (mid, last, Of::Road(next, false))]
             }
+            None if style(&j.arms[i]).texture != style(&j.arms[next]).texture => vec![(0, last, Of::Between((i, next), i))],
             None => vec![(0, last, Of::Road(i, true))],
         };
         for (s0, s1, of) in stretches {
@@ -1388,36 +1641,49 @@ pub fn model(j: &JunctionShape, lay: &Layout, styles: &HashMap<String, RoadStyle
                 let v = a.v_cut + a.v_per_out * dot(sub(p, a.center), a.out);
                 (outer, v, if left_side { -a.v_per_out } else { a.v_per_out })
             };
-            // A strip from the outline in, `PLAIN.0` of a road `width` wide: u from `outer_u` to
-            // `inner_u`, v by the distance along.
+            // A strip from the outline in, `EDGE` of a road `width` wide: u from `outer_u` to
+            // `inner_u`, v by the distance along. At the cuts it ends along them.
             let mut strip = |texture: &str, material: &str, lift: f32, width: f64, (outer_u, inner_u): (f64, f64), v: &dyn Fn(f64) -> f64| {
                 let mut g = Group::new(texture, material, lift);
                 let rows: Vec<Row> = (s0..=s1)
                     .map(|k| {
                         // Inwards: the outline goes round anticlockwise, the paved area on its left.
                         let tangent = unit(sub(pts[(k + 1).min(last)], pts[k.saturating_sub(1)]));
-                        let inward = left(tangent);
+                        let inward = match k {
+                            0 => unit(sub(outline[j.cuts[i]], pts[0])),
+                            k if k == last => unit(sub(outline[(j.cuts[next] + 1) % m], pts[last])),
+                            _ => left(tangent),
+                        };
                         let v = v(along[k - s0]) as f32;
-                        (pts[k], add(pts[k], mul(inward, PLAIN.0 * width)), outer_u as f32, inner_u as f32, v, v)
+                        (pts[k], add(pts[k], mul(inward, EDGE * width)), outer_u as f32, inner_u as f32, v, v)
                     })
                     .collect();
-                g.road_strip(&rows, &columns(width));
+                // The same columns in all of them, so they meet point to point.
+                g.road_strip(&rows, &[0.0, 0.5, 1.0]);
                 groups.push(g);
             };
-            let inner_of = |outer: f64| if outer > 0.5 { 1.0 - PLAIN.0 } else { PLAIN.0 };
+            let inner_of = |outer: f64| if outer > 0.5 { 1.0 - EDGE } else { EDGE };
             match of {
                 Of::Road(k, left_side) => {
                     let st = style(&j.arms[k]);
                     let (outer, v0, rate) = edge_of(k, left_side, pts[s0]);
-                    strip(&st.texture, &st.material, 0.03, j.arms[k].width, (outer, inner_of(outer)), &|d| v0 + rate * d);
+                    // Beside its own road going on across, its edge simply goes on; elsewhere it
+                    // fades into the paving beside it.
+                    match textures.and_then(|t| t.source(st)).filter(|_| !in_pair(k)) {
+                        Some(src) => {
+                            let (seed, whole) = (j.node.wrapping_add(i as u64), (false, false, false));
+                            let (tex, mat) = layer(&src, &st.material, &folder, "b", &format!("{:?}", (outer, length, (v0, rate), whole, seed)), &|t, map| edge_image(t, map, outer, EDGE, length, (v0, rate), whole, seed), Some(&edge_shared(outer, EDGE, length, (v0, rate))), &mut made, &mut materials);
+                            strip(&tex, &mat, 0.03, j.arms[k].width, (0.0, 1.0), &|d| d / length);
+                        }
+                        None => strip(&st.texture, &st.material, 0.03, j.arms[k].width, (outer, inner_of(outer)), &|d| v0 + rate * d),
+                    }
                 }
-                Of::Corner(c) => {
+                Of::Between((ia, ib), own) => {
                     // Round the corner the edge goes on from the road it begins at, and gives way
                     // over its last metres to the edge of the road it ends at, laid under it; a
                     // road coming in whole over it brings its own instead.
-                    let (ia, ib) = c.arms;
                     let (over_a, over_b) = (comes_over(ia), comes_over(ib));
-                    let st_a = if over_a { style(&j.arms[corner_road(c)]) } else { style(&j.arms[ia]) };
+                    let st_a = if over_a { style(&j.arms[own]) } else { style(&j.arms[ia]) };
                     let st_b = style(&j.arms[ib]);
                     let (outer_a, va, rate_a) = if over_a { (0.0, 0.0, 1.0 / st_a.period as f64) } else { edge_of(ia, true, pts[s0]) };
                     let (outer_b, vb, rate_b) = edge_of(ib, false, pts[s1]);
@@ -1425,14 +1691,18 @@ pub fn model(j: &JunctionShape, lay: &Layout, styles: &HashMap<String, RoadStyle
                     let seed = j.node.wrapping_add(i as u64);
                     let src_a = textures.and_then(|t| t.source(st_a));
                     let src_b = textures.and_then(|t| t.source(st_b));
+                    // Both edges on the same faces: points of one just beside the other's would be
+                    // joined in the game.
+                    let wide = if over_b { st_a.width } else { st_a.width.max(st_b.width) } as f64;
+                    let (reach_a, reach_b) = (EDGE * wide / st_a.width as f64, EDGE * wide / st_b.width as f64);
                     match (src_a, over_b) {
                         (Some(src_a), _) => {
                             if let (false, Some(src_b)) = (over_b, src_b) {
-                                let (tex, mat) = layer(&src_b, &st_b.material, &folder, "b", &format!("{:?}", (outer_b, length, (vb0, rate_b), (over_a, false, true), seed)), &|t, map| edge_image(t, map, outer_b, length, (vb0, rate_b), (over_a, false, true), seed), &mut made, &mut materials);
-                                strip(&tex, &mat, 0.029, st_b.width as f64, (0.0, 1.0), &|d| d / length);
+                                let (tex, mat) = layer(&src_b, &st_b.material, &folder, "b", &format!("{:?}", (outer_b, reach_b, length, (vb0, rate_b), (over_a, false, true), seed)), &|t, map| edge_image(t, map, outer_b, reach_b, length, (vb0, rate_b), (over_a, false, true), seed), Some(&edge_shared(outer_b, reach_b, length, (vb0, rate_b))), &mut made, &mut materials);
+                                strip(&tex, &mat, 0.029, wide, (0.0, 1.0), &|d| d / length);
                             }
-                            let (tex, mat) = layer(&src_a, &st_a.material, &folder, "b", &format!("{:?}", (outer_a, length, (va, rate_a), (over_a, true, false), seed)), &|t, map| edge_image(t, map, outer_a, length, (va, rate_a), (over_a, true, false), seed), &mut made, &mut materials);
-                            strip(&tex, &mat, 0.03, st_a.width as f64, (0.0, 1.0), &|d| d / length);
+                            let (tex, mat) = layer(&src_a, &st_a.material, &folder, "b", &format!("{:?}", (outer_a, reach_a, length, (va, rate_a), (over_a, true, false), seed)), &|t, map| edge_image(t, map, outer_a, reach_a, length, (va, rate_a), (over_a, true, false), seed), Some(&edge_shared(outer_a, reach_a, length, (va, rate_a))), &mut made, &mut materials);
+                            strip(&tex, &mat, 0.03, wide, (0.0, 1.0), &|d| d / length);
                         }
                         // Without the road textures: the edge goes on from the first road.
                         (None, _) => strip(&st_a.texture, &st_a.material, 0.03, st_a.width as f64, (outer_a, inner_of(outer_a)), &|d| va + rate_a * d),
@@ -1444,64 +1714,22 @@ pub fn model(j: &JunctionShape, lay: &Layout, styles: &HashMap<String, RoadStyle
 
     groups.extend(late);
 
-    // 6. The lines where the roads enter.
-    let marks: Vec<_> = j
-        .arms
-        .iter()
-        .enumerate()
-        .flat_map(|(k, a)| {
-            let beside: Vec<(P, Vec<P>)> = j.corners.iter().filter(|c| c.arms.0 == k || c.arms.1 == k).map(|c| (c.point, c.arc.clone())).collect();
-            marking_polygons(a, &outline, &j.cuts, &beside)
-        })
-        .collect();
-    if !marks.is_empty() {
-        // Paint lies flat, and shines as the road does on average.
-        let (name, material) = match textures.and_then(|t| t.source(style(main))) {
-            Some(src) => layer(
-                &src,
-                &style(main).material,
-                &folder,
-                "m",
-                "",
-                &|t, map| match map {
-                    Map::Colour => paint_image(),
-                    Map::Normal => flat([128, 128, 255, 255]),
-                    Map::Specular => {
-                        let m = t.mean(0.0, 1.0);
-                        flat([m[0] as u8, m[1] as u8, m[2] as u8, 255])
-                    }
-                },
-                &mut made,
-                &mut materials,
-            ),
-            None => {
-                let name = format!("{folder}\\paint_ca.paa");
-                made.push((name.clone(), Arc::new(paint_image())));
-                (name, style(main).material.clone())
-            }
-        };
-        let mut g = Group::new(&name, &material, 0.035);
-        for (poly, uv) in marks {
-            let ids: Vec<u32> = poly.iter().zip(&uv).map(|(p, t)| g.point(*p, *t)).collect();
-            for i in 1..ids.len() - 1 {
-                g.tri(ids[0], ids[i], ids[i + 1]);
-            }
-        }
-        groups.push(g);
-    }
-
     // The roadway: the outline, of the main road's surface.
     let tris = triangulate(&outline);
     let cuts: Vec<(P, P)> = j.cuts.iter().map(|&k| (outline[k], outline[(k + 1) % outline.len()])).collect();
-    let mut piece = assemble(&groups, &outline, &tris, &cuts, &style(main).roadway, &style(main).map);
-    piece.textures = made;
-    piece.materials = materials;
+    let mut piece = assemble(groups, &outline, &tris, &cuts, &style(main).roadway, &style(main).map);
+    // What no face takes was only painted for its other maps, or not at all.
+    let faces = &piece.model.lods[0].faces;
+    materials.retain(|(m, _)| faces.iter().any(|f| f.material == *m));
+    made.retain(|(t, _)| faces.iter().any(|f| f.texture == *t) || materials.iter().any(|(_, text)| text.contains(t.as_str())));
+    (piece.textures, piece.materials) = (made, materials);
     piece
 }
 
 /// The layers' lift falls to nothing at the cuts, where the roads' own models are flat on the
 /// ground, so no step shows between them.
-fn assemble(groups: &[Group], outline: &[P], roadway: &[[u32; 3]], cuts: &[(P, P)], surface: &str, map: &str) -> Piece {
+fn assemble(mut groups: Vec<Group>, outline: &[P], roadway: &[[u32; 3]], cuts: &[(P, P)], surface: &str, map: &str) -> Piece {
+    settle(&mut groups, cuts);
     let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
     for p in groups.iter().flat_map(|g| g.pts.iter()).chain(outline.iter()) {
         for k in 0..2 {
@@ -1525,7 +1753,11 @@ fn assemble(groups: &[Group], outline: &[P], roadway: &[[u32; 3]], cuts: &[(P, P
                 local(p, g.lift * smoothstep(0.0, 1.5, near) as f32)
             })
             .collect();
-        visual.add_triangles(&pts, &g.uv, &g.tris, POINT_ON_SURFACE, &g.texture, &g.material);
+        // Textures painted for one place are not tiled: kept off their very edge, or the game
+        // would mix in the opposite one there and draw a thin line.
+        let once = painted_kind(&g.texture).is_some_and(|k| k != "p_");
+        let uv: Vec<[f32; 2]> = if once { g.uv.iter().map(|uv| uv.map(|x| x * 0.988 + 0.006)).collect() } else { g.uv.clone() };
+        visual.add_triangles(&pts, &uv, &g.tris, POINT_ON_SURFACE, &g.texture, &g.material);
     }
     visual.set_property("class", "road");
     visual.set_property("map", map);
@@ -1538,9 +1770,20 @@ fn assemble(groups: &[Group], outline: &[P], roadway: &[[u32; 3]], cuts: &[(P, P
     geometry.add_empty_tag("#Mass#");
     geometry.add_uv_set();
     let mut road = Lod::new(LOD_ROADWAY);
-    let pts: Vec<[f32; 3]> = outline.iter().map(|p| local(p, 0.0)).collect();
-    let uv: Vec<[f32; 2]> = outline.iter().map(|p| [((p[0] - lo[0]) / 10.0) as f32, ((p[1] - lo[1]) / 10.0) as f32]).collect();
-    road.add_triangles(&pts, &uv, roadway, POINT_ON_SURFACE, surface, "");
+    // A little over the roads' ends too: the game lets grass grow where it finds no roadway, and
+    // along a line where two only touch it finds none.
+    let mut ground = outline.to_vec();
+    let mut roadway = roadway.to_vec();
+    for (a, b) in cuts {
+        let out = mul(unit(sub(*b, *a)), 0.8);
+        let out = mul(left(out), -1.0);
+        let first = ground.len() as u32;
+        ground.extend([*a, add(*a, out), add(*b, out), *b]);
+        roadway.extend([[first, first + 1, first + 2], [first, first + 2, first + 3]]);
+    }
+    let pts: Vec<[f32; 3]> = ground.iter().map(|p| local(p, 0.0)).collect();
+    let uv: Vec<[f32; 2]> = ground.iter().map(|p| [((p[0] - lo[0]) / 10.0) as f32, ((p[1] - lo[1]) / 10.0) as f32]).collect();
+    road.add_triangles(&pts, &uv, &roadway, POINT_ON_SURFACE, surface, "");
     road.add_uv_set();
     Piece { origin: [origin[0] as f32, origin[1] as f32], height: None, underground: false, model: Model { lods: vec![visual, geometry, road] }, textures: Vec::new(), materials: Vec::new(), over_roads: false, part: super::packing::Part::Roads }
 }
@@ -1777,8 +2020,8 @@ mod tests {
         let stop = marking_polygons(&arm(Marking::Stop, place), &outline, &[2], &corners);
         let p = &stop[0].0;
         let west = p.iter().map(|q| q[0]).fold(f64::MAX, f64::min);
-        // Past the road's edge band, and past its edge, but off the corner's edge band.
-        assert!(west < -4.0, "{p:?}");
+        // Past the road's edge band, but off the corner's.
+        assert!(west < -4.5 + margin - 0.5, "{p:?}");
         assert!(p.iter().all(|q| len(sub(*q, [-8.5, 0.0])) >= 4.0 + margin - 0.01), "{p:?}");
         // Without the corner, as far as the road's edge (the junction is paved there), and off
         // the edge band where the junction's edge comes near.

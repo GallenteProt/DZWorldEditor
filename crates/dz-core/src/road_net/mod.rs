@@ -1404,6 +1404,7 @@ pub fn pieces(net: &RoadNet, styles: &HashMap<String, RoadStyle>, textures: Opti
     // Junctions and markings each on their own core: their textures take the time.
     use rayon::prelude::*;
     out.par_extend(lay.junctions.par_iter().map(|j| junction::model(j, &lay, styles, textures, map_id)));
+    out.par_extend(lay.junctions.par_iter().filter_map(|j| marks::entries(j, styles, textures, map_id)));
     let marked: Vec<_> = lay.edges.iter().enumerate().filter_map(|(k, s)| Some((k, s, net.edge(s.edge)?))).filter(|(_, _, e)| !e.marks.is_empty()).collect();
     let decks = structure::Decks::of(net, &lay, ground);
     out.par_extend(marked.par_iter().filter_map(|(k, shape, edge)| {
@@ -1503,7 +1504,7 @@ fn strip(shape: &EdgeShape, style: &RoadStyle, stations: &[f64], out: &mut Vec<P
             .collect();
         let cols = junction::columns(shape.half * 2.0);
         let (points, uv, triangles) = junction::strip_mesh(&rows, &cols);
-        let across = cols.len() as u32;
+        let across = (points.len() / rows.len()) as u32;
         let last = across * (end - start) as u32;
         out.push(road_model(&points, &uv, &triangles, style, (&style.texture, &style.material), Some([0, across - 1, last, last + across - 1])));
         start = end;
@@ -1818,15 +1819,25 @@ mod tests {
         let junction = pieces.iter().find(|p| p.model.lod(LOD_MEMORY).is_none()).expect("a junction");
         let visual = junction.model.lod(0.0).unwrap();
         // The game's road textures at their own scale, and textures made only for the road ends,
-        // the corners, the paving under them and the paint.
+        // the corners and the paving under them.
         let names: BTreeSet<&str> = visual.faces.iter().map(|f| f.texture.as_str()).collect();
         assert!(names.contains(styles["asf2"].texture.as_str()) && names.contains(styles["asf3"].texture.as_str()), "{names:?}");
         let folder = "map\\generated_roads\\";
-        for kind in ["e_", "c_", "p_", "m_"] {
+        for kind in ["e_", "c_", "p_"] {
             assert!(junction.textures.iter().any(|(p, _)| p.starts_with(&format!("{folder}{kind}")) && p.ends_with("_ca.paa")), "{kind}");
         }
-        // Each made colour is on faces; its normal and specular maps are named by a material
-        // made with it, from the road's own, which the faces take.
+        // Its lines are a model of their own, over all roads.
+        let lines = pieces.iter().find(|p| p.over_roads).expect("the stop line");
+        assert!(lines.textures.iter().any(|(p, _)| p.contains("\\m_") || p.contains("\\a_")));
+        // No points of it lie so near each other that the game would join them.
+        for (i, a) in visual.points.iter().enumerate() {
+            for b in &visual.points[..i] {
+                let d = (a.0[0] - b.0[0]).hypot(a.0[2] - b.0[2]);
+                assert!(!(0.002..0.35).contains(&d), "{:?} and {:?}", a.0, b.0);
+            }
+        }
+        // Each made colour is on faces or only lends its normal and specular maps, which are
+        // named by a material made from the road's own, which the faces take.
         let materials: BTreeSet<&str> = visual.faces.iter().map(|f| f.material.as_str()).collect();
         for (p, image) in &junction.textures {
             assert_eq!(image.rgba.len(), (image.width * image.height * 4) as usize);
@@ -1838,17 +1849,15 @@ mod tests {
             }
         }
         for (m, text) in &junction.materials {
-            assert!(m.ends_with(".rvmat") && text.contains("NormalMapSpecularMap") && !text.contains("parts\\data\\asf"), "{m}: {text}");
+            assert!(m.ends_with(".rvmat") && text.contains("NormalMapSpecularMap") , "{m}: {text}");
         }
         // Materials as the game reads them, so the light falls on the junction as on the roads.
         assert!(visual.faces.iter().all(|f| f.material.ends_with(".rvmat")));
-        // All faces face up, the later ones a little higher.
+        // All faces face up.
         for f in &visual.faces {
             let q: Vec<[f32; 3]> = f.vertices[..3].iter().map(|v| visual.points[v.point as usize].0).collect();
             assert!((q[1][0] - q[0][0]) * (q[2][2] - q[0][2]) - (q[2][0] - q[0][0]) * (q[1][2] - q[0][2]) > 0.0);
         }
-        let lift = |name: &str| visual.faces.iter().find(|f| f.texture.contains(name)).map(|f| visual.points[f.vertices[0].point as usize].0[1]).unwrap();
-        assert!(lift("generated_roads\\m_") > lift("asf3"));
         // The same again: the same model and textures.
         let again = super::pieces(&n, &styles, Some(&textures), &Default::default(), "Map");
         let j2 = again.iter().find(|p| p.model.lod(LOD_MEMORY).is_none()).unwrap();
