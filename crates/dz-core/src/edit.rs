@@ -317,7 +317,11 @@ impl Change {
             Change::Satellite(prev) => t.satellite = w.sat_set_modifiers(prev),
             Change::MaskMods(prev) => t.mask = w.mask_set_modifiers(prev),
             Change::Routes(routes) => std::mem::swap(routes, &mut w.routes),
-            Change::RoadNet(net) => std::mem::swap(net, &mut w.road_net),
+            Change::RoadNet(net) => {
+                std::mem::swap(net, &mut w.road_net);
+                // Ids once given are not given again: a patch may have carried them.
+                w.road_net.next_id = w.road_net.next_id.max(net.next_id);
+            }
             Change::Holes(holes) => {
                 std::mem::swap(holes, &mut w.holes);
                 w.holes_rev += 1;

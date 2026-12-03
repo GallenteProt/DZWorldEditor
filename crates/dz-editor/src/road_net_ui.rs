@@ -133,7 +133,7 @@ impl NetTool {
     }
 
     /// Marks one node, or none.
-    fn mark(&mut self, node: Option<u64>) {
+    pub fn mark(&mut self, node: Option<u64>) {
         self.selected = node;
         self.more.clear();
         self.whole = false;
@@ -745,11 +745,9 @@ pub fn edit_input(app: &mut App, ctx: &egui::Context, resp: &egui::Response, v: 
         let before = doc.world.road_net.clone();
         let (nodes, parts) = (tool.marked(), tool.parts_marked());
         if tool.whole || nodes.is_empty() {
-            parts.into_iter().for_each(|e| doc.world.road_net.remove_edge(e));
-            tool.selected_edge = None;
-        } else {
-            nodes.into_iter().for_each(|n| doc.world.road_net.remove_node(n));
+            return crate::deleting::request(app, crate::deleting::Target::NetRoad(parts));
         }
+        nodes.into_iter().for_each(|n| doc.world.road_net.remove_node(n));
         tool.mark(None);
         if before != doc.world.road_net {
             doc.history.push(t("Delete road node"), Change::RoadNet(before));
@@ -871,22 +869,28 @@ pub fn graded_roads(app: &App) -> usize {
 pub fn outliner(app: &mut App, ui: &mut egui::Ui, filter: &str, terrain: bool) -> Option<dz_core::goto::Spot> {
     let (mut open, mut fly, mut set) = (None, None, None);
     let mut delete = None;
+    let team = crate::team_ui::active(app);
     for k in 0..app.net.roads.len() {
         let grade = app.net.grades[k];
         if terrain && grade.is_none() {
             continue;
         }
-        let r = &app.net.roads[k];
-        let name = if terrain { tf("Under the road {0}", &[&r.name]) } else { r.name.clone() };
+        let (id, name) = (app.net.roads[k].id, &app.net.roads[k].name);
+        let name = if terrain { tf("Under the road {0}", &[name]) } else { name.clone() };
         if !name.to_ascii_lowercase().contains(filter) {
             continue;
         }
+        let author = app.doc.as_ref().map_or("", |d| d.world.net_road_author(id));
+        if !crate::team_ui::shown(app, author) {
+            continue;
+        }
+        let name = crate::team_ui::with_author(team, &name, author);
         let selected = app.net.selected_edge.is_some_and(|e| app.net.parts[k].contains(&e));
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             let on = !grade.is_some_and(|g| g.off);
             if terrain && theme::row_switch(ui, on, crate::icons::EYE, crate::icons::EYE_SLASH, t("Visible")).clicked() {
-                set = grade.map(|g| (r.id, Some(RoadGrade { off: on, ..g })));
+                set = grade.map(|g| (id, Some(RoadGrade { off: on, ..g })));
             }
             let row = if terrain {
                 let label = egui::RichText::new(name);
@@ -895,17 +899,19 @@ pub fn outliner(app: &mut App, ui: &mut egui::Ui, filter: &str, terrain: bool) -
                 theme::list_row(ui, selected, crate::icons::ROAD_HORIZON, theme::KIND_ROAD, name, &t("generated"))
             };
             if row.clicked() {
-                open = Some(r.id);
+                open = Some(id);
             }
             row.context_menu(|ui| {
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                if let Some(s) = crate::goto::menu(ui, dz_core::goto::line_spot(&r.line)) {
+                if let Some(s) = crate::goto::menu(ui, dz_core::goto::line_spot(&app.net.roads[k].line)) {
                     fly = Some(s);
                 }
                 if terrain && ui.button(t("Leave the terrain as it was")).clicked() {
-                    set = Some((r.id, None));
+                    set = Some((id, None));
                     ui.close_menu();
                 }
+                let keys: Vec<u64> = if team { app.net.parts[k].iter().map(|e| dz_core::world::NET_ROAD_AUTHOR | e).collect() } else { Vec::new() };
+                crate::team_ui::author_menu_of(app, ui, &keys);
                 if !terrain && ui.button(t("Delete road")).clicked() {
                     delete = Some(k);
                     ui.close_menu();
@@ -913,15 +919,15 @@ pub fn outliner(app: &mut App, ui: &mut egui::Ui, filter: &str, terrain: bool) -
             });
         });
     }
-    if let Some(doc) = app.doc.as_mut().filter(|_| set.is_some() || delete.is_some()) {
+    if let Some(doc) = app.doc.as_mut().filter(|_| set.is_some()) {
         let before = doc.world.road_net.clone();
         if let Some((road, grade)) = set {
             doc.world.road_net.set_grade(road, grade);
         }
-        for e in delete.and_then(|k: usize| app.net.parts.get(k)).into_iter().flatten() {
-            doc.world.road_net.remove_edge(*e);
-        }
-        doc.history.push(if delete.is_some() { t("Delete road") } else { t("Terrain under the road") }, Change::RoadNet(before));
+        doc.history.push(t("Terrain under the road"), Change::RoadNet(before));
+    }
+    if let Some(parts) = delete.and_then(|k: usize| app.net.parts.get(k)).cloned() {
+        crate::deleting::request(app, crate::deleting::Target::NetRoad(parts));
     }
     if let Some(id) = open {
         open_road(app, id);
@@ -1011,6 +1017,7 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
         crate::panels::new_road_grading(app, ui);
         return;
     }
+    let mut delete = None;
     if let (Some(doc), Some(edge)) = (&mut app.doc, app.net.selected_edge) {
         if let Some(e) = doc.world.road_net.edge(edge).cloned() {
             section(ui, &crate::icons::with(crate::icons::PATH, &t("Selected road")), true, |ui| {
@@ -1039,14 +1046,13 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
                     app.net.select_whole(&doc.world.road_net, edge);
                 }
                 if ui.button(t("Delete road")).clicked() {
-                    let before = doc.world.road_net.clone();
-                    parts.iter().for_each(|e| doc.world.road_net.remove_edge(*e));
-                    doc.history.push(t("Delete road"), Change::RoadNet(before));
-                    app.net.selected_edge = None;
-                    app.net.mark(None);
+                    delete = Some(parts);
                 }
             });
         }
+    }
+    if let Some(parts) = delete {
+        crate::deleting::request(app, crate::deleting::Target::NetRoad(parts));
     }
     grade_section(app, ui);
     let (marked, grade) = (app.net.marked(), shaped_as_new(app));

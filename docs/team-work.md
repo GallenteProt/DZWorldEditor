@@ -43,7 +43,7 @@ their objects cannot be picked, moved or added to until you click the lock, whic
 layer for you until you lock it again or close the editor. Layers of no one, like *Default*, stay
 open to everyone.
 
-Terrain, mask and satellite modifiers, roads and generators remember who made them; *Author* in
+Terrain, mask and satellite modifiers, roads (also generated ones) and generators remember who made them; *Author* in
 their right-click menu in the outliner gives them to someone else. The outliner shows the name
 next to them, and the choice above it shows only the work of one person: layers by their owner,
 the rest by who made it.
@@ -75,7 +75,8 @@ owner your own version is suggested, as before.
 | Terrain modifiers, roads, generators | By id, whole |
 | Mission | File by file; text files (XML, JSON, scripts) line by line, as `diff3` does, and lines changed in place one by one. Other files whole. The server's persistence is left out |
 | Map settings | Setting by setting |
-| Surface layers, shapes, key points, holes, road catalog, generated roads | Whole: taken over when only the other person changed them |
+| Generated roads | Road by road, from junction to junction, and junction by junction. Both can draw roads, join side roads to the same road, and change different settings of one road. Only a road or junction both changed differently is asked, once for all of it. Two new roads that cross do not join by themselves: draw one of them again to make a junction |
+| Surface layers, shapes, key points, holes, road catalog | Whole: taken over when only the other person changed them |
 | Pictures of road markings | Added: a patch carries the pictures the other side has not got (a picture's name comes from its contents, so two never clash) |
 
 A new satellite image of another size, a new terrain size or a new class name of the map cannot

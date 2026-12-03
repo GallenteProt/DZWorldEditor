@@ -120,6 +120,9 @@ pub struct NetEdge {
     pub id: u64,
     pub a: u64,
     pub b: u64,
+    /// The road this was a part of when a junction or point was put into it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part_of: Option<u64>,
     /// Road type, as the game's part names have it: `asf1`, `asf2`, `grav`...
     pub family: String,
     /// Line painted across the road where it enters a junction at its `a` end and its `b` end.
@@ -297,10 +300,19 @@ impl RoadNet {
         self.nodes.is_empty() && self.edges.is_empty()
     }
 
+    /// The next id not in use. It does not go on from the highest one: in team work that may
+    /// be someone else's, who goes on from it too.
     fn new_id(&mut self) -> u64 {
-        let top = self.nodes.iter().map(|n| n.id).chain(self.edges.iter().map(|e| e.id)).max().unwrap_or(0);
-        self.next_id = self.next_id.max(top) + 1;
-        self.next_id
+        if self.next_id == 0 {
+            self.next_id = self.nodes.iter().map(|n| n.id).chain(self.edges.iter().map(|e| e.id)).max().unwrap_or(0);
+        }
+        loop {
+            self.next_id += 1;
+            let id = self.next_id;
+            if !self.nodes.iter().any(|n| n.id == id) && !self.edges.iter().any(|e| e.id == id) {
+                return id;
+            }
+        }
     }
 
     pub fn add_node(&mut self, pos: [f32; 2]) -> u64 {
@@ -315,7 +327,7 @@ impl RoadNet {
             return None;
         }
         let id = self.new_id();
-        self.edges.push(NetEdge { id, a, b, family: family.to_string(), mark_a: Marking::None, mark_b: Marking::None, place_a: MarkPlace::default(), place_b: MarkPlace::default(), marks: Vec::new(), signs_a: Vec::new(), signs_b: Vec::new(), bridge: None, tunnel: None, grade: None });
+        self.edges.push(NetEdge { id, a, b, part_of: None, family: family.to_string(), mark_a: Marking::None, mark_b: Marking::None, place_a: MarkPlace::default(), place_b: MarkPlace::default(), marks: Vec::new(), signs_a: Vec::new(), signs_b: Vec::new(), bridge: None, tunnel: None, grade: None });
         Some(id)
     }
 
@@ -417,8 +429,18 @@ impl RoadNet {
     /// markings go with the part they lie on (by how far along the road `pos` is, as the
     /// crow flies), and its signs with their ends.
     pub fn split_edge(&mut self, id: u64, pos: [f32; 2]) -> Option<u64> {
+        let e = self.edge(id)?;
+        self.node(e.a).and(self.node(e.b))?;
+        let n = self.add_node(pos);
+        let second = self.new_id();
+        self.cut_edge(id, n, second);
+        Some(n)
+    }
+
+    /// Cuts road `id` at node `n`; the part from there on becomes road `second`.
+    pub(crate) fn cut_edge(&mut self, id: u64, n: u64, second: u64) -> Option<()> {
         let e = self.edge(id)?.clone();
-        let (pa, pb) = (self.node(e.a)?.pos, self.node(e.b)?.pos);
+        let (pa, pb, pos) = (self.node(e.a)?.pos, self.node(e.b)?.pos, self.node(n)?.pos);
         let (d1, d2) = ((pos[0] - pa[0]).hypot(pos[1] - pa[1]), (pb[0] - pos[0]).hypot(pb[1] - pos[1]));
         let share = d1 / (d1 + d2).max(1e-6);
         // Metres along the road where it is split: the markings know only their own metres,
@@ -426,11 +448,9 @@ impl RoadNet {
         let at = share * (pb[0] - pa[0]).hypot(pb[1] - pa[1]);
         let (marks_1, marks_2): (Vec<RoadMark>, Vec<RoadMark>) = e.marks.iter().cloned().partition(|m| m.along < at);
         let marks_2 = marks_2.into_iter().map(|m| RoadMark { along: m.along - at, ..m }).collect();
-        let n = self.add_node(pos);
         self.edges.retain(|x| x.id != id);
         // The first part stays the road it was, for what follows it.
-        self.edges.push(NetEdge { id, a: e.a, b: n, family: e.family.clone(), mark_a: e.mark_a, mark_b: Marking::None, place_a: e.place_a, place_b: MarkPlace::default(), marks: marks_1, signs_a: e.signs_a.clone(), signs_b: Vec::new(), bridge: e.bridge.clone(), tunnel: e.tunnel.clone(), grade: e.grade });
-        let second = self.new_id();
+        self.edges.push(NetEdge { id, a: e.a, b: n, part_of: e.part_of, family: e.family.clone(), mark_a: e.mark_a, mark_b: Marking::None, place_a: e.place_a, place_b: MarkPlace::default(), marks: marks_1, signs_a: e.signs_a.clone(), signs_b: Vec::new(), bridge: e.bridge.clone(), tunnel: e.tunnel.clone(), grade: e.grade });
         for c in self.nodes.iter_mut().filter(|n| n.id == e.b).flat_map(|n| &mut n.corners) {
             for k in [&mut c.a, &mut c.b] {
                 if *k == id {
@@ -438,11 +458,10 @@ impl RoadNet {
                 }
             }
         }
-        self.edges.push(NetEdge { id: second, a: n, b: e.b, family: e.family, mark_a: Marking::None, mark_b: e.mark_b, place_a: MarkPlace::default(), place_b: e.place_b, marks: marks_2, signs_a: Vec::new(), signs_b: e.signs_b, bridge: e.bridge, tunnel: e.tunnel, grade: e.grade });
-        Some(n)
+        self.edges.push(NetEdge { id: second, a: n, b: e.b, part_of: e.part_of.or(Some(id)), family: e.family, mark_a: Marking::None, mark_b: e.mark_b, place_a: MarkPlace::default(), place_b: e.place_b, marks: marks_2, signs_a: Vec::new(), signs_b: e.signs_b, bridge: e.bridge, tunnel: e.tunnel, grade: e.grade });
+        Some(())
     }
 
-    /// The signs where road `edge` comes to node `node`.
     /// The roads that make one bridge (or one tunnel) with road `edge`: joined end to end, with no
     /// other road between. Only itself when it lies on the ground.
     pub fn built_with(&self, edge: u64) -> Vec<u64> {
@@ -483,6 +502,7 @@ impl RoadNet {
         }
     }
 
+    /// The signs where road `edge` comes to node `node`.
     pub fn signs(&self, edge: u64, node: u64) -> Vec<RoadSign> {
         self.edge(edge).map_or(Vec::new(), |e| if e.a == node { e.signs_a.clone() } else if e.b == node { e.signs_b.clone() } else { Vec::new() })
     }
@@ -972,7 +992,7 @@ fn lines<'a>(net: &'a RoadNet, styles: &HashMap<String, RoadStyle>) -> Lines<'a>
         let main = (0..list.len()).max_by(|&a, &b| {
             let key = |k: usize| (half(edges[list[k].edge]), partner(k).is_some());
             let (ka, kb) = (key(a), key(b));
-            ka.0.total_cmp(&kb.0).then(ka.1.cmp(&kb.1)).then_with(|| (list[b].edge, list[b].starts).cmp(&(list[a].edge, list[a].starts)))
+            ka.0.total_cmp(&kb.0).then(ka.1.cmp(&kb.1)).then_with(|| (edges[list[b].edge].id, list[b].starts).cmp(&(edges[list[a].edge].id, list[a].starts)))
         });
         // All from one side: the two on the outside make one road round the others.
         let outer = || {

@@ -11,6 +11,7 @@
 //! kept by everyone who sent or merged it.
 mod lines;
 mod mods;
+mod roads;
 
 use crate::fsutil::atomic_write;
 use crate::maskmod::MaskLayers;
@@ -18,7 +19,8 @@ use crate::mission::{FileData, Mission, MissionFile};
 use crate::objects::{new_uid, Obj, ObjectStore, LAYER_SHIFT};
 use crate::project::{self, SaveParts, MISSION_DIR};
 use crate::satmod::{SatLayers, SatModifier};
-use crate::world::{World, MASK_MOD_AUTHOR, SAT_MOD_AUTHOR};
+use crate::world::{World, MASK_MOD_AUTHOR, NET_ROAD_AUTHOR, SAT_MOD_AUTHOR};
+pub use roads::name as road_name;
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -92,6 +94,13 @@ pub fn foreign_in(change: &crate::edit::Change, w: &World) -> Vec<Foreign> {
         }
         Change::Routes(before) => compare(before, &w.routes, |r| r.id, |a, b| json_same(a, b), |r, gone| add(format!("id:{}", r.id), other_owner(w, w.author(r.id)), &r.name, gone)),
         Change::Generators(before) => compare(before, &w.generators, |g| g.id, |a, b| json_same(a, b), |g, gone| add(format!("id:{}", g.id), other_owner(w, w.author(g.id)), &g.name, gone)),
+        Change::RoadNet(before) => {
+            // A road with parts of several people is named once.
+            for r in roads::changed(before, &w.road_net, false) {
+                let owner = r.parts.iter().find_map(|p| other_owner(w, w.net_road_author(*p)));
+                add(format!("net:{}", r.id), owner, &r.name, r.removed);
+            }
+        }
         Change::MaskMods(before) => {
             let owner = |id: u32| match w.generators.iter().find(|g| g.mask_modifier == Some(id)) {
                 Some(g) => other_owner(w, w.author(g.id)),
@@ -407,6 +416,8 @@ struct Body {
     mask_mods_removed: Vec<u64>,
     lists: BTreeMap<String, ListDiff>,
     parts: BTreeMap<String, Value>,
+    /// Where generated roads changed, with their names, to show on the map.
+    road_places: Vec<([f32; 2], String)>,
     satellite: Option<SatBody>,
     mission: Option<MissionBody>,
     /// Pictures of the road markings the base has not got, whole: a name is always the same
@@ -486,7 +497,7 @@ impl Patch {
 
 /// Lists whose elements have ids; the second name is their field of object references.
 const LISTS: [(&str, &str); 3] = [("modifiers", "attached"), ("routes", "objects"), ("generators", "objects")];
-/// Parts merged whole.
+/// Parts sent whole. All are merged whole too, but for the generated roads: see [`roads`].
 const PARTS: [&str; 6] = ["surfaces", "shapes", "keypoints", "holes", "road_parts", "road_net"];
 
 fn list_values(w: &World, name: &str) -> Vec<Value> {
@@ -525,7 +536,7 @@ fn part_value(w: &World, name: &str) -> Value {
         "shapes" => serde_json::to_value(&w.shape_layers),
         "keypoints" => serde_json::to_value(&w.keypoints),
         "holes" => serde_json::to_value(&w.holes),
-        "road_net" => serde_json::to_value(&w.road_net),
+        "road_net" => serde_json::to_value(roads::plain(&w.road_net)),
         _ => serde_json::to_value((&w.road_removed, &w.road_added)),
     }
     .unwrap_or(Value::Null)
@@ -841,6 +852,9 @@ pub fn diff(base: &World, base_dir: Option<&Path>, now: &World, now_dir: Option<
             summary.other.push(name.to_string());
             body.parts.insert(name.to_string(), v);
         }
+    }
+    if body.parts.contains_key("road_net") {
+        body.road_places = roads::changed(&base.road_net, &now.road_net, true).into_iter().map(|r| (r.at, r.name)).collect();
     }
     // Pictures the road markings use that the others have not got.
     for name in crate::pictures::used(&now.road_net) {
@@ -1304,6 +1318,22 @@ pub fn merge(base: &World, patch: &Patch, mine: &mut World, dirs: Dirs, choices:
     }
     for name in PARTS {
         let Some(t) = b.parts.get(name) else { continue };
+        if name == "road_net" {
+            let theirs = serde_json::from_value(t.clone()).context("generated roads")?;
+            let mut ask = |q: roads::Question| {
+                let key = ConflictKey::Element("road_net", q.id);
+                // A junction has no owner of its own.
+                let def = if q.road.is_some() { owner_default(&author_of(mine, NET_ROAD_AUTHOR | q.id), author) } else { Choice::Mine };
+                out.conflict(key, q.kind, q.road.unwrap_or_default(), Some(q.at), def);
+                choice(choices, key, def)
+            };
+            let net = roads::merge(&base.road_net, &mine.road_net, &theirs, &mut ask);
+            if roads::plain(&net) != roads::plain(&mine.road_net) {
+                mine.road_net = net;
+                out.taken.other.push(name.to_string());
+            }
+            continue;
+        }
         let m = part_value(mine, name);
         if m == *t {
             continue;
@@ -1927,6 +1957,11 @@ fn diff_from_patch(patch: &Patch, file: PathBuf, world: &World) -> PatchMapDiff 
                 elements.push((p, label));
             }
         }
+    }
+
+    for (p, name) in &b.road_places {
+        grow_rect(&mut bounds, [p[0], p[1], p[0], p[1]]);
+        elements.push((*p, name.clone()));
     }
 
     PatchMapDiff {

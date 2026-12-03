@@ -842,7 +842,7 @@ impl From<&RoadRoute> for RoadLine {
 
 impl From<crate::road_net::WholeRoad> for RoadLine {
     fn from(r: crate::road_net::WholeRoad) -> RoadLine {
-        RoadLine { id: r.id, name: format!("{} {}", r.family, r.id), family: r.family, line: r.line, on_ground: r.on_ground }
+        RoadLine { id: r.id, name: crate::team::road_name(&r.family, r.id), family: r.family, line: r.line, on_ground: r.on_ground }
     }
 }
 
@@ -971,6 +971,8 @@ impl ObjectLayer {
 /// the other ids.
 pub const MASK_MOD_AUTHOR: u64 = 1 << 62;
 pub const SAT_MOD_AUTHOR: u64 = 1 << 61;
+/// The same for the parts of generated roads.
+pub const NET_ROAD_AUTHOR: u64 = 1 << 60;
 
 /// Layers the objects of a built world are put into, by what they are.
 pub const OBJECT_GROUPS: [&str; 7] = ["Trees and bushes", "Buildings", "Walls and fences", "Roads and tracks", "Rocks", "Wrecks", "Water"];
@@ -1212,6 +1214,18 @@ impl World {
     pub fn sat_mod_author(&self, id: u32) -> &str {
         self.author(SAT_MOD_AUTHOR | id as u64)
     }
+    /// Who made a generated road, by the id of any part of it; empty when no one is known.
+    pub fn net_road_author(&self, id: u64) -> &str {
+        self.author(NET_ROAD_AUTHOR | id)
+    }
+    /// Sets who works on this copy in team work; empty for no team work. The ids of generated
+    /// roads made from now on are apart from those others make at the same time.
+    pub fn set_team_me(&mut self, me: String) {
+        if !me.is_empty() {
+            self.road_net.next_id = (rand::random::<u64>() >> 12).max(1);
+        }
+        self.team_me = me;
+    }
     /// In team work: the modifiers, roads and generators made since get `team_me` as their
     /// author. The first time, what is there is marked as made by no one.
     pub fn note_authors(&mut self) {
@@ -1222,10 +1236,18 @@ impl World {
             (0, self.modifiers.iter().map(|m| m.id).chain(self.routes.iter().map(|r| r.id)).chain(self.generators.iter().map(|g| g.id)).collect::<Vec<u64>>()),
             (MASK_MOD_AUTHOR, self.mask_mods.modifiers.iter().map(|m| MASK_MOD_AUTHOR | m.id as u64).collect()),
             (SAT_MOD_AUTHOR, self.sat.modifiers.iter().map(|m| SAT_MOD_AUTHOR | m.id as u64).collect()),
+            (NET_ROAD_AUTHOR, self.road_net.edges.iter().map(|e| NET_ROAD_AUTHOR | e.id).collect()),
         ];
         let me = self.team_me.clone();
         let fresh = self.authors.is_none();
         let a = self.authors.get_or_insert_with(Default::default);
+        // A generated road cut by a new junction stays whose it was.
+        let noted = a.contains_key(&NET_ROAD_AUTHOR);
+        for e in self.road_net.edges.iter().filter(|_| noted) {
+            if let Some(whose) = e.part_of.filter(|_| !a.contains_key(&(NET_ROAD_AUTHOR | e.id))).and_then(|p| a.get(&(NET_ROAD_AUTHOR | p)).cloned()) {
+                a.insert(NET_ROAD_AUTHOR | e.id, whose);
+            }
+        }
         for (kind, ids) in groups {
             // The first time a kind is noted, what is there was made by no one. A mark under
             // the bare key of the kind says it was.
