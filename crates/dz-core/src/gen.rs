@@ -299,8 +299,15 @@ impl Default for ErosionParams {
     }
 }
 
-/// Particle based hydraulic erosion.
+/// Particle based hydraulic erosion over the whole heightmap.
 pub fn hydraulic_erosion(h: &mut Heightmap, p: &ErosionParams, job: &Job) {
+    let (cols, rows) = (h.cols as f32, h.rows as f32);
+    erode_droplets(h, p, job, |rng| (rng.gen_range(1.0..cols - 2.0), rng.gen_range(1.0..rows - 2.0)));
+}
+
+/// The droplets of hydraulic erosion, each starting where `start` says, in cells of `h`, at
+/// least one cell from its first edge and two from its last.
+pub fn erode_droplets(h: &mut Heightmap, p: &ErosionParams, job: &Job, mut start: impl FnMut(&mut StdRng) -> (f32, f32)) {
     let mut rng = StdRng::seed_from_u64(p.seed);
     let (cols, rows) = (h.cols as i32, h.rows as i32);
     // Weights of the erosion brush, by offset.
@@ -327,7 +334,7 @@ pub fn hydraulic_erosion(h: &mut Heightmap, p: &ErosionParams, job: &Job) {
                 return;
             }
         }
-        let (mut x, mut y) = (rng.gen_range(1.0..cols as f32 - 2.0), rng.gen_range(1.0..rows as f32 - 2.0));
+        let (mut x, mut y) = start(&mut rng);
         let (mut dx, mut dy, mut speed, mut water, mut sediment) = (0.0f32, 0.0f32, 1.0f32, 1.0f32, 0.0f32);
         for _ in 0..64 {
             let (ix, iy) = (x as i32, y as i32);

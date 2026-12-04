@@ -1115,6 +1115,8 @@ fn sculpt_mode(app: &mut App, ui: &mut egui::Ui) {
             (SculptTool::Noise, G::Noise, "Noise", "Roughens the ground with random bumps."),
             (SculptTool::Ramp, G::Ramp, "Ramp", "An even slope from where the stroke starts to the cursor."),
             (SculptTool::SetHeight, G::SetHeight, "Set height", "Paints the ground to a height copied from the map: right click or Alt+click the terrain to copy it."),
+            (SculptTool::HydraulicErosion, G::Rain, "Rain", "Hydraulic erosion: rain washes gullies into the slopes under the brush and lays what it carries below them. Strength sets how hard it rains."),
+            (SculptTool::ThermalErosion, G::Slide, "Landslide", "Thermal erosion: ground steeper than the slope limit slides down under the brush. Strength sets how fast."),
         ];
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
@@ -1129,6 +1131,15 @@ fn sculpt_mode(app: &mut App, ui: &mut egui::Ui) {
             tools.iter().find(|t| t.0 == app.sculpt.tool).map_or("", |t| t.3)
         };
         about(ui, &t(what));
+        if !app.hole_tool && app.sculpt.tool == SculptTool::HydraulicErosion {
+            ui.add_space(2.0);
+            slider(ui, &t("Erosion rate"), &mut app.sculpt.erode, 0.05..=0.9, false);
+            slider(ui, &t("Deposition"), &mut app.sculpt.deposit, 0.05..=0.9, false);
+        }
+        if !app.hole_tool && app.sculpt.tool == SculptTool::ThermalErosion {
+            ui.add_space(2.0);
+            slider(ui, &t("Slope limit"), &mut app.sculpt.talus, 10.0..=70.0, false);
+        }
         if !app.hole_tool && app.sculpt.tool == SculptTool::SetHeight {
             ui.add_space(2.0);
             let mut height = app.sculpt.height.unwrap_or(0.0);
@@ -1206,7 +1217,9 @@ fn sculpt_mode(app: &mut App, ui: &mut egui::Ui) {
             });
         }
     }
-    shortcuts(ui, |ui| brush_hints(app, ui, Some("Lower instead of raise"), true, true, true));
+    // Erosion has no opposite to hold a key for.
+    let invert = (!matches!(app.sculpt.tool, SculptTool::HydraulicErosion | SculptTool::ThermalErosion)).then_some("Lower instead of raise");
+    shortcuts(ui, |ui| brush_hints(app, ui, invert, true, true, true));
 }
 
 /// The surface layers as tiles: the texture of the surface, its mask colour in the corner and

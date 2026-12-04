@@ -13,6 +13,8 @@ pub enum Glyph {
     Noise,
     Ramp,
     SetHeight,
+    Rain,
+    Slide,
     Holes,
     Circle,
     Square,
@@ -125,6 +127,22 @@ pub fn draw(painter: &egui::Painter, rect: Rect, glyph: Glyph, active: bool) {
             line(vec![at(0.4, 0.3), at(0.6, 0.3)], hot, 1.8);
             painter.circle_filled(at(0.12, 0.3), 2.4, hot);
             arrow(0.5, 0.8, 0.42);
+        }
+        Glyph::Rain => {
+            // Drops over a slope with the gullies they washed into it.
+            for (x, y) in [(0.28, 0.04), (0.58, 0.14), (0.86, 0.24)] {
+                line(vec![at(x, y), at(x - 0.07, y + 0.22)], fg, 1.5);
+                painter.circle_filled(at(x - 0.08, y + 0.25), 1.7, fg);
+            }
+            dashed(vec![at(0.0, 0.52), at(1.0, 0.94)]);
+            line(vec![at(0.0, 0.52), at(0.22, 0.6), at(0.3, 0.8), at(0.4, 0.68), at(0.56, 0.74), at(0.64, 0.94), at(0.74, 0.82), at(1.0, 0.94)], hot, 1.8);
+        }
+        Glyph::Slide => {
+            // A step in the ground and the slope it slides into.
+            dashed(vec![at(0.0, 0.18), at(0.48, 0.18), at(0.52, 0.9), at(1.0, 0.9)]);
+            line(vec![at(0.0, 0.18), at(0.22, 0.18), at(0.82, 0.9), at(1.0, 0.9)], hot, 1.8);
+            line(vec![at(0.64, 0.14), at(0.86, 0.44)], fg, 1.4);
+            line(vec![at(0.7, 0.4), at(0.86, 0.44), at(0.9, 0.24)], fg, 1.4);
         }
         Glyph::Holes => {
             // The ground with a gap cut out of it.

@@ -1,8 +1,11 @@
 //! Brushes and undo history.
+use crate::gen::ErosionParams;
 use crate::noise::Perlin;
 use crate::objects::Obj;
 use crate::terrain::{Heightmap, MaskMap, Rect};
 use crate::world::{TerrainModifier, World};
+use crate::Job;
+use rand::Rng;
 use std::collections::HashMap;
 
 /// Side of the snapshot tiles used by undo.
@@ -18,7 +21,21 @@ pub enum SculptTool {
     Ramp,
     /// Paints the ground to a height copied from the map; the stroke's `target`.
     SetHeight,
+    /// Rain washes the ground under the brush: gullies on slopes, what they carried below them.
+    HydraulicErosion,
+    /// Ground steeper than the stroke's `talus` under the brush slides down.
+    ThermalErosion,
 }
+
+/// Droplets of the hydraulic erosion brush per terrain cell under it per second, at strength 1.
+const RAIN: f32 = 0.01;
+/// Passes of the thermal erosion brush per second, at strength 1.
+const SLIDES: f32 = 4.0;
+/// Cells round a dab that erosion sees: the slopes leading into it and room to wash ground down.
+const AROUND: usize = 4;
+/// The most work one dab does, so that a huge brush stays usable.
+const MOST_DROPLETS: f32 = 200_000.0;
+const MOST_PASSES: f32 = 40.0;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Brush {
@@ -487,23 +504,79 @@ pub struct SculptStroke {
     pub spray: f32,
     /// Counts the dabs, so every one sprays other dots.
     pub dab: u32,
+    /// How the rain of the hydraulic erosion brush works; droplets and seed are set per dab.
+    pub erosion: ErosionParams,
+    /// Degrees of slope the thermal erosion brush leaves alone.
+    pub talus: f32,
+    /// Droplets or passes not carried out yet: a short dab may be worth only a part of one.
+    owed: f32,
+}
+
+/// The ground round a dab as erosion leaves it: a piece of the heightmap whose first vertex is
+/// at `x0`, `y0` of the whole.
+struct Eroded {
+    ground: Heightmap,
+    x0: usize,
+    y0: usize,
 }
 
 impl SculptStroke {
     pub fn begin(tool: SculptTool, brush: Brush, w: &World, x: f32, z: f32) -> Self {
-        Self { tool, brush, snapshot: TileSnapshot::default(), target: w.base.sample(x, z), start: [x, z], noise: Perlin::new(1234), shape: BrushShape::Circle, edge_noise: 0.0, stamp: None, spray: 0.0, dab: 0 }
+        Self { tool, brush, snapshot: TileSnapshot::default(), target: w.base.sample(x, z), start: [x, z], noise: Perlin::new(1234), shape: BrushShape::Circle, edge_noise: 0.0, stamp: None, spray: 0.0, dab: 0, erosion: ErosionParams::default(), talus: 35.0, owed: 0.0 }
+    }
+    /// Erodes a copy of the ground round the dab at `r`, as the erosion generators do the whole
+    /// map. None while the time passed is not worth a droplet or a pass yet.
+    fn erode(&mut self, w: &World, r: Rect, dt: f32) -> Option<Eroded> {
+        let (x0, y0) = (r.x0.saturating_sub(AROUND), r.y0.saturating_sub(AROUND));
+        let (x1, y1) = ((r.x1 + AROUND).min(w.base.cols - 1), (r.y1 + AROUND).min(w.base.rows - 1));
+        let around = Rect { x0, y0, x1, y1 };
+        // Too narrow a strip for erosion to work on.
+        if around.width() < 4 || around.height() < 4 {
+            return None;
+        }
+        let per_second = match self.tool {
+            SculptTool::HydraulicErosion => (r.width() * r.height()) as f32 * RAIN,
+            _ => SLIDES,
+        };
+        self.owed += per_second * self.brush.strength * dt;
+        let most = if self.tool == SculptTool::HydraulicErosion { MOST_DROPLETS } else { MOST_PASSES };
+        let now = self.owed.min(most).floor();
+        if now < 1.0 {
+            return None;
+        }
+        // Work beyond the most of one dab is dropped, not saved up.
+        self.owed = (self.owed - now).min(1.0);
+        let mut ground = Heightmap { cols: around.width(), rows: around.height(), cell: w.base.cell, data: copy_rect(&w.base, around) };
+        let job = Job::default();
+        if self.tool == SculptTool::HydraulicErosion {
+            // The rain falls on the square of the brush.
+            let span = |from: usize, to: usize, len: usize| {
+                let a = (from as f32).max(1.0);
+                (a, (to as f32 + 1.0).min(len as f32 - 2.0).max(a + 0.5))
+            };
+            let (across, along) = (span(r.x0 - x0, r.x1 - x0, ground.cols), span(r.y0 - y0, r.y1 - y0, ground.rows));
+            let p = ErosionParams { droplets: now as u32, seed: self.erosion.seed.wrapping_add(self.dab as u64 * 7919), ..self.erosion.clone() };
+            crate::gen::erode_droplets(&mut ground, &p, &job, |rng| (rng.gen_range(across.0..across.1), rng.gen_range(along.0..along.1)));
+        } else {
+            crate::gen::thermal_erosion(&mut ground, now as u32, self.talus, &job);
+        }
+        Some(Eroded { ground, x0, y0 })
     }
     /// Applies one step of the stroke at a world position; `dt` in seconds.
     pub fn apply(&mut self, w: &mut World, x: f32, z: f32, dt: f32) -> Option<Rect> {
         let r = w.base.rect_around(x, z, self.brush.radius)?;
         let (cols, rows) = (w.base.cols, w.base.rows);
+        self.dab = self.dab.wrapping_add(1);
+        let eroded = match self.tool {
+            SculptTool::HydraulicErosion | SculptTool::ThermalErosion => Some(self.erode(w, r, dt)?),
+            _ => None,
+        };
         self.snapshot.capture(&w.base.data, cols, rows, r);
         let cell = w.base.cell;
         let rate = self.brush.strength * dt;
         let blend = (rate * 0.12).clamp(0.0, 1.0);
         let source: Vec<f32> = if self.tool == SculptTool::Smooth { copy_rect(&w.base, r) } else { Vec::new() };
         let stride = r.width();
-        self.dab = self.dab.wrapping_add(1);
         let chance = if self.spray > 0.0 { spray_chance(self.spray, dt) } else { 1.0 };
         for j in r.y0..=r.y1 {
             for i in r.x0..=r.x1 {
@@ -536,6 +609,10 @@ impl SculptStroke {
                         let (a, b) = (i as i64, j as i64);
                         let avg = (get(a - 1, b) + get(a + 1, b) + get(a, b - 1) + get(a, b + 1) + get(a - 1, b - 1) + get(a + 1, b + 1) + get(a - 1, b + 1) + get(a + 1, b - 1)) / 8.0;
                         h + (avg - h) * (blend * 8.0 * k).min(1.0)
+                    }
+                    SculptTool::HydraulicErosion | SculptTool::ThermalErosion => {
+                        let e = eroded.as_ref().expect("eroded above");
+                        h + (e.ground.at(i - e.x0, j - e.y0) - h) * k.min(1.0)
                     }
                     SculptTool::Ramp => {
                         let (dx, dz) = (x - self.start[0], z - self.start[1]);
@@ -666,6 +743,70 @@ mod tests {
         let (c, r) = (w.base.cols, w.base.rows);
         assert!(before.swap(&mut w.base.data, c, r).is_some_and(|a| a.x0 <= area.x0 && a.x1 >= area.x1));
         assert_eq!(w.base.sample(1000.0, 1000.0), 100.0);
+    }
+    /// A square mound with steep sides in the middle of flat ground.
+    fn mound() -> World {
+        let mut w = world();
+        for j in 0..w.base.rows {
+            for i in 0..w.base.cols {
+                let d = (i as f32 * 8.0 - 1000.0).abs().max((j as f32 * 8.0 - 1000.0).abs());
+                w.base.set(i, j, 100.0 + (160.0 - d).clamp(0.0, 80.0));
+            }
+        }
+        w.recompose(None);
+        w
+    }
+    fn rub(tool: SculptTool, seconds: f32, dab: f32) -> (World, Vec<f32>, Option<Change>) {
+        let mut w = mound();
+        let before = w.base.data.clone();
+        let mut s = SculptStroke::begin(tool, Brush { radius: 250.0, falloff: 0.3, strength: 10.0 }, &w, 1000.0, 1000.0);
+        for _ in 0..(seconds / dab).round() as usize {
+            s.apply(&mut w, 1000.0, 1000.0, dab);
+        }
+        (w, before, s.finish())
+    }
+    /// Vertices that changed, and how far the furthest of them lies from the brush centre.
+    fn changed(w: &World, before: &[f32]) -> (usize, f32) {
+        let cols = w.base.cols;
+        before.iter().zip(&w.base.data).enumerate().filter(|(_, (a, b))| (**a - **b).abs() > 1e-3).fold((0, 0.0f32), |(n, far), (k, _)| (n + 1, far.max(((k % cols) as f32 * 8.0 - 1000.0).hypot((k / cols) as f32 * 8.0 - 1000.0))))
+    }
+    /// The steepest step between neighbouring vertices along a line over the mound, in metres.
+    fn steepest(w: &World) -> f32 {
+        (100..150).map(|i| (w.base.at(i + 1, 125) - w.base.at(i, 125)).abs()).fold(0.0, f32::max)
+    }
+    #[test]
+    fn thermal_erosion_under_the_brush_lays_steep_sides_down() {
+        let (mut w, before, change) = rub(SculptTool::ThermalErosion, 4.0, 1.0 / 30.0);
+        assert!(steepest(&mound()) > 7.9 && steepest(&w) < 7.0, "{}", steepest(&w));
+        let (n, far) = changed(&w, &before);
+        assert!(n > 100 && far <= 250.0, "{n} {far}");
+        // One step to undo.
+        let mut h = History::default();
+        h.push("sculpt", change.unwrap());
+        h.undo(&mut w);
+        assert_eq!(w.base.data, before);
+    }
+    #[test]
+    fn hydraulic_erosion_under_the_brush_washes_the_slopes() {
+        let (w, before, change) = rub(SculptTool::HydraulicErosion, 4.0, 1.0 / 30.0);
+        let (n, far) = changed(&w, &before);
+        assert!(n > 300 && far <= 250.0, "{n} {far}");
+        assert!(w.base.data.iter().all(|v| v.is_finite() && (50.0..250.0).contains(v)));
+        assert!(change.is_some());
+        // Rain too short for a whole droplet is saved up until there is one.
+        let (w, before, _) = rub(SculptTool::HydraulicErosion, 1.0, 1.0 / 2000.0);
+        assert!(changed(&w, &before).0 > 50);
+    }
+    #[test]
+    fn erosion_at_the_edge_of_the_map_stays_inside_it() {
+        let mut w = world();
+        for tool in [SculptTool::HydraulicErosion, SculptTool::ThermalErosion] {
+            let mut s = SculptStroke::begin(tool, Brush { radius: 40.0, falloff: 0.5, strength: 200.0 }, &w, 0.0, 0.0);
+            for p in [[0.0, 0.0], [2047.0, 2047.0], [-30.0, 500.0], [5000.0, 5000.0]] {
+                s.apply(&mut w, p[0], p[1], 0.1);
+            }
+        }
+        assert!(w.base.data.iter().all(|v| v.is_finite()));
     }
     #[test]
     fn a_new_mask_colour_undoes_and_redoes() {
