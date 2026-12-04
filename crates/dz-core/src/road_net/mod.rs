@@ -1924,7 +1924,7 @@ fn fnv(bytes: &[u8]) -> u64 {
 }
 
 /// Where the DayZ Public License is published.
-pub const DPL_LINK: &str = "https://www.bohemia.net/community/licenses/dayz-public-license";
+pub const DPL_LINK: &str = "https://www.bohemia.net/en/licenses/dayz-public-license-dpl";
 
 /// The notice packed with the generated models. The textures and materials of junctions and
 /// markings are made from the game's road textures and materials (`used`), which Bohemia
