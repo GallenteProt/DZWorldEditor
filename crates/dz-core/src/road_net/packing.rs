@@ -222,7 +222,7 @@ fn write_limited(net: &RoadNet, styles: &HashMap<String, RoadStyle>, root: &Path
         }
         placed.push(Placed { model: format!("{own}\\{folder}\\{name}"), origin: p.origin, height: p.height, underground: p.underground });
     }
-    // Where the textures made from the game's come from, and under what licence they go on.
+    // Where the textures made from the game's come from, and what they may be used for.
     let game = textures.used();
     let notice = (!game.is_empty()).then(|| super::notice_text(&game));
     let now: BTreeSet<&String> = used.iter().map(|u| &u.0).collect();

@@ -1923,15 +1923,15 @@ fn fnv(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x0100_0000_01b3))
 }
 
-/// Where the DayZ Public License is published.
-pub const DPL_LINK: &str = "https://www.bohemia.net/community/licenses/dayz-public-license";
-
 /// The notice packed with the generated models. The textures and materials of junctions and
-/// markings are made from the game's road textures and materials (`used`), which Bohemia
-/// Interactive shares under the DayZ Public License (DPL). It lets them be changed and shared,
-/// for DayZ only and not commercially, when the work says who made the original, that it was
-/// changed and how, and under what licence it is (its section 3a); and the changed work may not
-/// be put under terms that keep others from what the DPL allows them.
+/// markings are made from the game's road textures and materials (`used`), read from the work
+/// drive. They are Bohemia Interactive's and part of the game. The DayZ Public License is for the
+/// data packages Bohemia releases under it; the game's own files stay under its end user licence,
+/// as Bohemia's announcement of the packages for DayZ says
+/// (<https://devtrackers.gg/dayz/p/2bf75f18-licensed-data-packages-now-available-for-dayz-modders>,
+/// a copy of the forum post). So the notice names no public licence: it says who made the
+/// originals, that they were changed and how, and that they are for DayZ only and not for
+/// commercial use.
 pub fn notice_text(used: &[String]) -> String {
     let mut lines: Vec<String> = [
         "Textures and materials in this folder",
@@ -1955,10 +1955,10 @@ pub fn notice_text(used: &[String]) -> String {
             "mixed and tinted with the map's satellite image. The paint of road markings is made by the",
             "editor. Pictures of road markings may be the map author's own.",
             "",
-            "The original material is licensed under the DayZ Public License (DPL), and these changed",
-            "textures and materials are shared under the same licence: for DayZ only, and not for",
-            "commercial purposes. The licence and its disclaimer of warranties:",
-            DPL_LINK,
+            "The original textures and materials belong to Bohemia Interactive a.s. and are part of the",
+            "game, under its end user licence. The changed ones are based on them: use them for DayZ",
+            "only, and not for commercial purposes. This notice grants no licence of its own. If you are",
+            "not sure that you may share them, ask Bohemia Interactive before you publish the map.",
             "",
             "Bohemia Interactive a.s. does not endorse this map and is not connected with it.",
             "",
@@ -2139,8 +2139,8 @@ mod tests {
         }
     }
 
-    /// Textures made from the game's go into the map with a notice of where they come from and
-    /// under what licence they are, as the DayZ Public License asks; none without them.
+    /// Textures made from the game's go into the map with a notice of where they come from, what
+    /// was changed and what they may be used for; none without them.
     #[test]
     fn a_notice_names_the_game_textures_the_junctions_are_made_from() {
         let d = tempfile::tempdir().unwrap();
@@ -2159,8 +2159,11 @@ mod tests {
         write_models(&n, &styles, d.path(), "MyMap", &Default::default(), &Default::default()).unwrap();
         let text = std::fs::read_to_string(dir.join(NOTICE_FILE)).unwrap();
         assert!(text.contains("dz\\structures\\roads\\parts\\data\\asf2_dashedline_ca.paa"), "{text}");
-        assert!(text.contains("DayZ Public License") && text.contains(DPL_LINK) && text.contains("Bohemia Interactive a.s."));
-        assert!(text.contains("They were changed") && text.contains("not for\r\ncommercial"));
+        let said = text.replace("\r\n", " ");
+        assert!(said.contains("belong to Bohemia Interactive a.s.") && said.contains("They were changed"), "{said}");
+        assert!(said.contains("for DayZ only, and not for commercial purposes"), "{said}");
+        // The game's own files are not under a public licence of Bohemia's.
+        assert!(!said.contains("Public License"), "{said}");
     }
 
     #[test]
