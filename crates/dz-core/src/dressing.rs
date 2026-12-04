@@ -100,6 +100,9 @@ pub struct WreckGen {
     pub debris_per_km: f32,
     pub debris_from: f32,
     pub debris_to: f32,
+    /// Made to be laid on a polygon as a road damage zone: it is listed with the generators that
+    /// fill areas, and says so when it is laid on a line instead.
+    pub zone: bool,
     /// Which roads it follows when it works on the whole map.
     pub follow: Follow,
     pub seed: u64,
@@ -120,7 +123,7 @@ impl Default for WreckGen {
             under: models("wrecks\\vehicles", &["wreck_decal_small1", "wreck_decal_small2", "wreck_decal_big"]), under_share: 0.7,
             decals: ObjectSet { models: decals, random_yaw: false, scale_min: 0.9, scale_max: 1.1, align: true, ..Default::default() },
             decals_per_km: 12.0, decal_reach: 2.5, decals_inside: true, decals_paved_only: true,
-            debris: ObjectSet { random_yaw: true, scale_min: 0.9, scale_max: 1.1, align: true, ..Default::default() }, debris_per_km: 0.0, debris_from: 3.0, debris_to: 8.0,
+            debris: ObjectSet { random_yaw: true, scale_min: 0.9, scale_max: 1.1, align: true, ..Default::default() }, debris_per_km: 0.0, debris_from: 3.0, debris_to: 8.0, zone: false,
             follow: Follow::Roads, seed: 1,
         }
     }
@@ -145,7 +148,7 @@ impl WreckGen {
         let ruins = r"dz\structures\ruins";
         let training = r"dz\structures_bliss\military\training";
         let burns = r"dz\structures\wrecks\vehicles";
-        let base = WreckGen::default();
+        let base = WreckGen { zone: true, ..WreckGen::default() };
         let decals = |models: Vec<(String, f32)>| ObjectSet { models, ..base.decals.clone() };
         let debris = |models: Vec<(String, f32)>| ObjectSet { models, ..base.debris.clone() };
         let none = || ObjectSet { models: Vec::new(), ..base.wrecks.clone() };
@@ -724,11 +727,12 @@ mod tests {
         assert!(n[0] > 5 && n[1] > n[0] && n[2] > n[1], "{n:?}");
         for d in [Damage::Light, Damage::Medium, Damage::Heavy] {
             let g = WreckGen::damage(d);
+            assert!(g.zone);
             assert!(g.decals.models.iter().chain(&g.debris.models).all(|m| m.0.starts_with("dz\\") && m.0.ends_with(".p3d") && !m.0.contains("\\\\")));
         }
         // A generator saved before debris came has none.
         let old: WreckGen = serde_json::from_str(r#"{"decals_per_km": 5.0}"#).unwrap();
-        assert!(old.debris.models.is_empty() && old.debris_per_km == 0.0);
+        assert!(old.debris.models.is_empty() && old.debris_per_km == 0.0 && !old.zone);
     }
 
     #[test]

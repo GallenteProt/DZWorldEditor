@@ -124,13 +124,14 @@ that match your existing layers automatically and can add any missing vanilla la
   nearby; none inside another building or on a road. The game's models do not say where their
   doors are, so a thing can end up in front of one: move it, or run again with another seed.
 * **Road damage zones** are the same generator laid on polygons: draw a shape over a part of the
-  map and drop *Road damage zone: light*, *medium* or *heavy* (in **Built-in > Generators**) on
-  it. Only the roads inside the polygon are hurt, classic and generated ones; bridges and tunnels
-  are left alone. Light has cracks here and there, medium many breaks, a few wrecks and some dirt,
-  heavy shell craters, burn marks, crashed cars and rubble. Zones can lie one inside another, such
-  as a bombed quarter in a town that is worn all over: each adds its damage and leaves the places
-  another zone has used. Dropped on a shape layer, one generator makes a zone of each of its
-  polygons. How much of everything there is, and which models, can be changed in the Details.
+  map and drop *Road damage zone: light*, *medium* or *heavy* (in **Built-in > Generators > Objects
+  in areas**) on it. Only the roads inside the polygon are hurt, classic and generated ones;
+  bridges and tunnels are left alone. Light has cracks here and there, medium many breaks, a few
+  wrecks and some dirt, heavy shell craters, burn marks, crashed cars and rubble. Zones can lie one
+  inside another, such as a bombed quarter in a town that is worn all over: each adds its damage
+  and leaves the places another zone has used. Dropped on a shape layer, one generator makes a zone
+  of each of its polygons. How much of everything there is, and which models, can be changed in the
+  Details.
 * **Settlement** can take the game's buildings of a village, town, farm, industrial area or
   military base from the work drive, gives each building a yard with its own surface, and fences
   some of the plots, leaving the side to the street open.

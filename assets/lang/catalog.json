@@ -16713,5 +16713,20 @@
   "de": "Stellen mit Wracks entlang der Straßen: ein Stau auf einer Spur, ein Unfall oder ein am Rand liegen gelassenes Auto, mit Flecken darunter; Risse, Flicken und Reifenspuren auf der Straße und Trümmer ringsum. Auf eine Straße ziehen, auf die Karte für alle Straßen oder auf ein Polygon, um aus den Straßen darin eine Schadenszone zu machen.",
   "pl": "Miejsca z wrakami wzdłuż dróg: korek aut na pasie, kolizja albo auto zostawione na poboczu, z plamami pod nimi; pęknięcia, łaty i ślady opon na jezdni oraz gruz wokół niej. Upuść na drogę, na mapę dla wszystkich dróg albo na wielokąt, aby zrobić strefę zniszczeń z dróg wewnątrz niego.",
   "ru": "Места с обломками машин вдоль дорог: пробка на полосе, авария или брошенная на обочине машина, с пятнами под ними; трещины, заплатки и следы шин на дороге и мусор вокруг неё. Перетащите на дорогу, на карту для всех дорог или на многоугольник, чтобы сделать зону разрушения из дорог внутри него."
+ },
+ "On the roads inside the shape {0}": {
+  "de": "Auf den Straßen in der Form {0}",
+  "pl": "Na drogach wewnątrz kształtu {0}",
+  "ru": "На дорогах внутри фигуры {0}"
+ },
+ "On the roads inside the polygons of the layer {0}": {
+  "de": "Auf den Straßen in den Polygonen der Ebene {0}",
+  "pl": "Na drogach wewnątrz wielokątów warstwy {0}",
+  "ru": "На дорогах внутри многоугольников слоя {0}"
+ },
+ "This is a line, so the damage lies along it. For a damage zone draw a polygon.": {
+  "de": "Dies ist eine Linie, daher liegen die Schäden daran entlang. Für eine Schadenszone ein Polygon zeichnen.",
+  "pl": "To jest linia, więc zniszczenia leżą wzdłuż niej. Aby zrobić strefę zniszczeń, narysuj wielokąt.",
+  "ru": "Это линия, поэтому повреждения лежат вдоль неё. Для зоны разрушения нарисуйте многоугольник."
  }
 }

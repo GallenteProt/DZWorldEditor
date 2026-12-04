@@ -2144,10 +2144,13 @@ pub(crate) fn drop_hint(app: &App, drag: &LibDrag, drop: Dropped) -> Option<(Res
         GenTarget::Route(id) => tf("On the road {0}", &[&w.road_line(*id).map(|r| r.name).unwrap_or_default()]),
         GenTarget::Shape { layer, index } => {
             let picked = drop.shape.and_then(|(l, s)| Some((w.shape_layers.get(l)?.name.clone(), s))) == Some((layer.clone(), *index));
-            let what = tf("On the shape {0}", &[&format!("{layer} #{}", index + 1)]);
+            let name = format!("{layer} #{}", index + 1);
+            // The wrecks and decals do not follow the outline of a polygon: they fill its roads.
+            let what = if zone_of_roads(w, &kind, &target) { tf("On the roads inside the shape {0}", &[&name]) } else { tf("On the shape {0}", &[&name]) };
             if picked { what } else { format!("{what} ({})", t("selected")) }
         }
         GenTarget::Map => t("On the whole map"),
+        GenTarget::Layer(l) if zone_of_roads(w, &kind, &target) => tf("On the roads inside the polygons of the layer {0}", &[l]),
         GenTarget::Layer(l) => tf("On the layer {0}", &[l]),
         GenTarget::Point(_) => t("At this point"),
     };
@@ -2156,6 +2159,11 @@ pub(crate) fn drop_hint(app: &App, drag: &LibDrag, drop: Dropped) -> Option<(Res
         _ => target_lines(w, &target),
     };
     Some((Ok(text), lines))
+}
+
+/// Whether a generator of this kind on `target` works on the roads inside its polygons.
+fn zone_of_roads(w: &World, kind: &GeneratorKind, target: &GenTarget) -> bool {
+    matches!(kind, GeneratorKind::Wrecks(_)) && !target.shapes(w, ShapeKind::Polygon).is_empty()
 }
 
 fn add_kind(app: &mut App, kind: GeneratorKind, name: String, drop: Option<Dropped>) {
@@ -2739,6 +2747,9 @@ fn run_dressing(app: &mut App, id: u64, label: String, kind: GeneratorKind, targ
             if work.lines.is_empty() {
                 app.warn(t("There are no roads to follow"));
                 return;
+            }
+            if g.zone && work.zone.is_none() && matches!(target, GenTarget::Shape { .. } | GenTarget::Layer(_)) {
+                app.warn(t("This is a line, so the damage lies along it. For a damage zone draw a polygon."));
             }
             app.spawn(label, move |job| {
                 let objects = dz_core::dressing::wreck_objects(&mut lite, &db, &g, &work, job)?;
