@@ -1465,7 +1465,7 @@ fn whole_route_details(app: &mut App, ui: &mut egui::Ui, id: u64) {
     let Some(doc) = &app.doc else { return };
     let Some(index) = doc.world.routes.iter().position(|r| r.id == id) else { app.whole = None; return };
     let r = &doc.world.routes[index];
-    crate::theme::details_head(ui, crate::icons::ROAD_HORIZON, crate::theme::KIND_ROAD, &r.name, &format!("{}  ·  {}", r.family, tf("{0} models", &[&r.objects.len().to_string()])));
+    crate::theme::details_head(ui, crate::icons::ROAD_HORIZON, crate::theme::pal().kind_road, &r.name, &format!("{}  ·  {}", r.family, tf("{0} models", &[&r.objects.len().to_string()])));
     let (mut edit, mut delete) = (false, false);
     ui.horizontal_wrapped(|ui| {
         edit = ui.button(t("Edit route")).clicked();
@@ -1792,7 +1792,7 @@ fn instance_details(app: &mut App, ui: &mut egui::Ui, id: u64) {
     ui.weak(made);
     let mut generate = false;
     // The main action first, where it is found without scrolling.
-    if ui.add(egui::Button::new(egui::RichText::new(crate::icons::with(crate::icons::PLAY, &t("Generate"))).color(Color32::WHITE)).fill(crate::theme::ACCENT)).on_hover_text(t("Replaces what this generator made before.")).clicked() { generate = true; }
+    if ui.add(egui::Button::new(egui::RichText::new(crate::icons::with(crate::icons::PLAY, &t("Generate"))).color(crate::theme::pal().on_accent)).fill(crate::theme::pal().accent)).on_hover_text(t("Replaces what this generator made before.")).clicked() { generate = true; }
     match g.kind.target_kind() {
         TargetKind::Point => {
             if let GenTarget::Point(p) = &mut g.target {
@@ -1837,7 +1837,7 @@ fn instance_details(app: &mut App, ui: &mut egui::Ui, id: u64) {
         app.status = t("Click on the fence where the opening goes. Esc cancels.");
     }
     if app.pick_opening.is_some_and(|p| p.0 == id) {
-        ui.colored_label(crate::theme::ACCENT, t("Click on the fence where the opening goes. Esc cancels."));
+        ui.colored_label(crate::theme::pal().accent, t("Click on the fence where the opening goes. Esc cancels."));
     }
     keep_forest_presets(&mut app.library, &mut app.lib_dirty, cx.loaded.take());
     if let Some(d) = &mut app.doc { d.history.revision += ui.ctx().input(|i| u64::from(i.pointer.any_released())); }
@@ -1850,7 +1850,7 @@ fn instance_buttons(app: &mut App, ui: &mut egui::Ui, id: u64) {
     if ui.button(t("Select objects")).clicked() { select_objects(app, id); }
     if ui.button(t("Save as preset")).clicked() { save_as_preset(app, id); }
     if ui.button(t("Duplicate")).clicked() { duplicate_instance(app, id); }
-    if ui.button(egui::RichText::new(crate::icons::with(crate::icons::TRASH, &t("Delete generator..."))).color(Color32::from_rgb(235, 110, 100))).on_hover_text(t("Removes the generator and what it made; asks what of it to keep.")).clicked() { crate::deleting::request(app, crate::deleting::Target::Generator(id)); }
+    if ui.button(egui::RichText::new(crate::icons::with(crate::icons::TRASH, &t("Delete generator..."))).color(crate::theme::pal().danger)).on_hover_text(t("Removes the generator and what it made; asks what of it to keep.")).clicked() { crate::deleting::request(app, crate::deleting::Target::Generator(id)); }
 }
 
 /// Rows of the generators in the outliner.
@@ -1879,7 +1879,7 @@ pub fn outliner_rows(app: &mut App, ui: &mut egui::Ui, rows: &[(u64, String, &'s
                 }
                 return;
             }
-            let row = crate::theme::list_row(ui, app.selected_generator == Some(*id), crate::icons::MAGIC_WAND, crate::theme::KIND_GENERATOR, format!("{name}  ·  {}", t(kind)), &count.to_string());
+            let row = crate::theme::list_row(ui, app.selected_generator == Some(*id), crate::icons::MAGIC_WAND, crate::theme::pal().kind_generator, format!("{name}  ·  {}", t(kind)), &count.to_string());
             if row.clicked() { action = Some((*id, 0)); }
             row.context_menu(|ui| { ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                 let spot = app.doc.as_ref().and_then(|d| dz_core::goto::generator_spot(&d.world, d.world.generators.iter().find(|g| g.id == *id)?));
@@ -3472,7 +3472,7 @@ fn road_catalog_decals_tab(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui
                 }
                 ui.vertical(|ui| {
                     ui.label(&dec.name);
-                    ui.add(egui::Label::new(egui::RichText::new(format!("{:.1} × {:.1} m · {}", dec.width, dec.length, dec.texture)).small().color(crate::theme::TEXT_DIM)).truncate());
+                    ui.add(egui::Label::new(egui::RichText::new(format!("{:.1} × {:.1} m · {}", dec.width, dec.length, dec.texture)).small().color(crate::theme::pal().text_dim)).truncate());
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.small_button(format!("+ {}", t("Add"))).clicked() {
@@ -3691,7 +3691,7 @@ fn road_catalog_signs_tab(app: &mut App, ui: &mut egui::Ui) {
                                     remove = Some(k);
                                 }
                             });
-                            ui.add(egui::Label::new(egui::RichText::new(&s.model).small().color(crate::theme::TEXT_DIM)).truncate());
+                            ui.add(egui::Label::new(egui::RichText::new(&s.model).small().color(crate::theme::pal().text_dim)).truncate());
                         });
                     });
                 });
@@ -3736,7 +3736,7 @@ fn road_catalog_signs_tab(app: &mut App, ui: &mut egui::Ui) {
                 }
                 ui.vertical(|ui| {
                     ui.label(&sign.name);
-                    ui.add(egui::Label::new(egui::RichText::new(&sign.model).small().color(crate::theme::TEXT_DIM)).truncate());
+                    ui.add(egui::Label::new(egui::RichText::new(&sign.model).small().color(crate::theme::pal().text_dim)).truncate());
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.small_button(format!("+ {}", t("Add"))).clicked() {

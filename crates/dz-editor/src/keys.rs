@@ -548,20 +548,20 @@ pub fn panel(ctx: &egui::Context, ui: &mut egui::Ui, keys: &mut KeyMap, capture:
     ui.horizontal(|ui| {
         let reset_label = crate::icons::with(crate::icons::ARROW_COUNTER_CLOCKWISE, &t("Reset all to defaults"));
         egui::Frame::new()
-            .fill(theme::FIELD)
-            .stroke(Stroke::new(1.0_f32, theme::BORDER))
+            .fill(theme::pal().field)
+            .stroke(Stroke::new(1.0_f32, theme::pal().border))
             .corner_radius(3)
             .inner_margin(egui::Margin::symmetric(6, 2))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(crate::icons::MAGNIFYING_GLASS).color(theme::TEXT_DIM));
+                    ui.label(RichText::new(crate::icons::MAGNIFYING_GLASS).color(theme::pal().text_dim));
                     ui.add(
                         egui::TextEdit::singleline(&mut query)
                             .hint_text(t("Search shortcuts..."))
                             .frame(false)
                             .desired_width(180.0),
                     );
-                    if !query.is_empty() && ui.add(egui::Button::new(RichText::new(crate::icons::X).color(theme::TEXT_DIM)).frame(false)).clicked() {
+                    if !query.is_empty() && ui.add(egui::Button::new(RichText::new(crate::icons::X).color(theme::pal().text_dim)).frame(false)).clicked() {
                         query.clear();
                     }
                 });
@@ -572,7 +572,7 @@ pub fn panel(ctx: &egui::Context, ui: &mut egui::Ui, keys: &mut KeyMap, capture:
                 *capture = None;
             }
             if custom_count > 0 {
-                ui.label(RichText::new(tf("{0} custom", &[&custom_count.to_string()])).small().color(theme::TOGGLE_ON_TEXT));
+                ui.label(RichText::new(tf("{0} custom", &[&custom_count.to_string()])).small().color(theme::pal().toggle_on_text));
             }
         });
     });
@@ -585,14 +585,14 @@ pub fn panel(ctx: &egui::Context, ui: &mut egui::Ui, keys: &mut KeyMap, capture:
         fit_frame(
             ui,
             egui::Frame::new()
-                .fill(theme::DARK)
-                .stroke(Stroke::new(1.0_f32, theme::WARN.gamma_multiply(0.75)))
+                .fill(theme::pal().card)
+                .stroke(Stroke::new(1.0_f32, theme::pal().warn.gamma_multiply(0.75)))
                 .corner_radius(4)
                 .inner_margin(egui::Margin::symmetric(8, 6)),
             |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.colored_label(theme::WARN, crate::icons::WARNING);
-                    ui.colored_label(theme::WARN, t("Some actions share a key; only the first of them will work."));
+                    ui.colored_label(theme::pal().warn, crate::icons::WARNING);
+                    ui.colored_label(theme::pal().warn, t("Some actions share a key; only the first of them will work."));
                 });
             },
         );
@@ -633,8 +633,8 @@ pub fn panel(ctx: &egui::Context, ui: &mut egui::Ui, keys: &mut KeyMap, capture:
                 fit_frame(
                     ui,
                     egui::Frame::new()
-                        .fill(theme::DARK)
-                        .stroke(Stroke::new(1.0_f32, theme::BORDER))
+                        .fill(theme::pal().card)
+                        .stroke(Stroke::new(1.0_f32, theme::pal().border))
                         .corner_radius(4)
                         .inner_margin(egui::Margin::same(4)),
                     |ui| {
@@ -645,21 +645,21 @@ pub fn panel(ctx: &egui::Context, ui: &mut egui::Ui, keys: &mut KeyMap, capture:
                             let modified = current != a.default_key();
                             let clash = clashing(a);
                             let bg = if waiting {
-                                theme::ACCENT_SOFT
+                                theme::pal().accent_soft
                             } else if idx % 2 == 1 {
-                                theme::ROW_ALT
+                                theme::pal().row_alt
                             } else {
                                 Color32::TRANSPARENT
                             };
                             fit_frame(ui, egui::Frame::new().fill(bg).corner_radius(2).inner_margin(egui::Margin::symmetric(8, 3)), |ui| {
                                 ui.horizontal(|ui| {
-                                    let name_color = if waiting || modified { theme::TEXT_BRIGHT } else { theme::TEXT };
+                                    let name_color = if waiting || modified { theme::pal().text_bright } else { theme::pal().text };
                                     ui.add(egui::Label::new(RichText::new(t(a.name())).color(name_color)).truncate());
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                         // Fixed 24 px slot for the per-action reset button so all keycaps align.
                                         if modified {
                                             let tip = format!("{}: {}", t("Default"), a.default_key().map(|s| s.text()).unwrap_or_else(|| "—".into()));
-                                            let rbtn = egui::Button::new(RichText::new(crate::icons::ARROW_COUNTER_CLOCKWISE).color(theme::TEXT_DIM))
+                                            let rbtn = egui::Button::new(RichText::new(crate::icons::ARROW_COUNTER_CLOCKWISE).color(theme::pal().text_dim))
                                                 .frame(false)
                                                 .min_size(egui::vec2(22.0, 20.0));
                                             if ui.add(rbtn).on_hover_text(tip).clicked() {
@@ -674,13 +674,13 @@ pub fn panel(ctx: &egui::Context, ui: &mut egui::Ui, keys: &mut KeyMap, capture:
                                             current.map(|s| s.text()).unwrap_or_else(|| "—".into())
                                         };
                                         let (fill, stroke, txt_col) = if waiting {
-                                            (theme::ACCENT, Stroke::new(1.0_f32, theme::ACCENT), Color32::WHITE)
+                                            (theme::pal().accent, Stroke::new(1.0_f32, theme::pal().accent), theme::pal().on_accent)
                                         } else if clash {
-                                            (Color32::from_rgb(60, 44, 24), Stroke::new(1.0_f32, theme::WARN), theme::WARN)
+                                            (theme::pal().warn_soft, Stroke::new(1.0_f32, theme::pal().warn), theme::pal().warn)
                                         } else if modified {
-                                            (theme::TOGGLE_ON, Stroke::new(1.0_f32, theme::ACCENT.gamma_multiply(0.7)), theme::TOGGLE_ON_TEXT)
+                                            (theme::pal().toggle_on, Stroke::new(1.0_f32, theme::pal().accent.gamma_multiply(0.7)), theme::pal().toggle_on_text)
                                         } else {
-                                            (theme::FIELD, Stroke::new(1.0_f32, theme::BORDER), if current.is_some() { theme::TEXT_BRIGHT } else { theme::TEXT_DIM })
+                                            (theme::pal().field, Stroke::new(1.0_f32, theme::pal().border), if current.is_some() { theme::pal().text_bright } else { theme::pal().text_dim })
                                         };
                                         let b = egui::Button::new(RichText::new(text).monospace().color(txt_col))
                                             .fill(fill)
@@ -712,8 +712,8 @@ pub fn panel(ctx: &egui::Context, ui: &mut egui::Ui, keys: &mut KeyMap, capture:
                 fit_frame(
                     ui,
                     egui::Frame::new()
-                        .fill(theme::DARK)
-                        .stroke(Stroke::new(1.0_f32, theme::BORDER))
+                        .fill(theme::pal().card)
+                        .stroke(Stroke::new(1.0_f32, theme::pal().border))
                         .corner_radius(4)
                         .inner_margin(egui::Margin::same(4)),
                     |ui| {
@@ -721,14 +721,14 @@ pub fn panel(ctx: &egui::Context, ui: &mut egui::Ui, keys: &mut KeyMap, capture:
                         for (idx, h) in holds.iter().copied().enumerate() {
                             let mut k = keys.hold(h);
                             let modified = k != h.default_key();
-                            let bg = if idx % 2 == 1 { theme::ROW_ALT } else { Color32::TRANSPARENT };
+                            let bg = if idx % 2 == 1 { theme::pal().row_alt } else { Color32::TRANSPARENT };
                             fit_frame(ui, egui::Frame::new().fill(bg).corner_radius(2).inner_margin(egui::Margin::symmetric(8, 2)), |ui| {
                                 ui.horizontal(|ui| {
-                                    ui.add(egui::Label::new(RichText::new(t(h.name())).color(if modified { theme::TEXT_BRIGHT } else { theme::TEXT })).truncate());
+                                    ui.add(egui::Label::new(RichText::new(t(h.name())).color(if modified { theme::pal().text_bright } else { theme::pal().text })).truncate());
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                         if modified {
                                             let tip = format!("{}: {}", t("Default"), h.default_key().name());
-                                            let rbtn = egui::Button::new(RichText::new(crate::icons::ARROW_COUNTER_CLOCKWISE).color(theme::TEXT_DIM))
+                                            let rbtn = egui::Button::new(RichText::new(crate::icons::ARROW_COUNTER_CLOCKWISE).color(theme::pal().text_dim))
                                                 .frame(false)
                                                 .min_size(egui::vec2(22.0, 20.0));
                                             if ui.add(rbtn).on_hover_text(tip).clicked() {
@@ -758,7 +758,7 @@ pub fn panel(ctx: &egui::Context, ui: &mut egui::Ui, keys: &mut KeyMap, capture:
         if !shown_any {
             ui.add_space(12.0);
             ui.centered_and_justified(|ui| {
-                ui.label(RichText::new(t("No matching shortcuts.")).color(theme::TEXT_DIM));
+                ui.label(RichText::new(t("No matching shortcuts.")).color(theme::pal().text_dim));
             });
         }
     });

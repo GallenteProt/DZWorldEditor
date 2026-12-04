@@ -84,15 +84,15 @@ fn stamp_tile(ui: &mut egui::Ui, tex: &egui::TextureHandle, name: &str, tip: Str
     if ui.is_rect_visible(rect) {
         let p = ui.painter();
         let bg = if active {
-            theme::ACCENT_SOFT
+            theme::pal().accent_soft
         } else if resp.hovered() {
-            theme::HOVER
+            theme::pal().hover
         } else {
-            egui::Color32::from_rgb(42, 42, 44)
+            theme::pal().tile
         };
         p.rect_filled(rect, 3.0, bg);
         if active {
-            p.rect_stroke(rect, 3.0, egui::Stroke::new(1.0_f32, theme::ACCENT), egui::StrokeKind::Inside);
+            p.rect_stroke(rect, 3.0, egui::Stroke::new(1.0_f32, theme::pal().accent), egui::StrokeKind::Inside);
         }
         let art = egui::Rect::from_min_size(rect.min + egui::vec2(4.0, 4.0), egui::vec2(side, side));
         p.image(tex.id(), art, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
@@ -100,11 +100,11 @@ fn stamp_tile(ui: &mut egui::Ui, tex: &egui::TextureHandle, name: &str, tip: Str
         let mut job = egui::text::LayoutJob::simple_singleline(
             name.to_string(),
             egui::FontId::proportional(11.0),
-            if active { theme::TEXT_BRIGHT } else { theme::TEXT },
+            if active { theme::pal().text_bright } else { theme::pal().text },
         );
         job.wrap = egui::text::TextWrapping::truncate_at_width((rect.width() - 6.0).max(16.0));
         let galley = p.layout_job(job);
-        p.galley(egui::pos2(rect.center().x - galley.size().x * 0.5, rect.bottom() - 9.0 - galley.size().y * 0.5), galley, theme::TEXT);
+        p.galley(egui::pos2(rect.center().x - galley.size().x * 0.5, rect.bottom() - 9.0 - galley.size().y * 0.5), galley, theme::pal().text);
     }
     resp.on_hover_text(tip).clicked()
 }
@@ -133,7 +133,7 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
         let side = responsive_tile_side(ui.available_width());
 
         ui.add_space(4.0);
-        ui.label(egui::RichText::new(t("Forms")).font(icons::strong(12.5)).color(theme::TEXT_BRIGHT));
+        ui.label(egui::RichText::new(t("Forms")).font(icons::strong(12.5)).color(theme::pal().text_bright));
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
             for form in StampForm::ALL {
@@ -152,9 +152,9 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
         let search_id = ui.make_persistent_id("stamps_search");
         let mut query: String = ui.data(|d| d.get_temp(search_id)).unwrap_or_default();
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(t("Your stamps")).font(icons::strong(12.5)).color(theme::TEXT_BRIGHT));
+            ui.label(egui::RichText::new(t("Your stamps")).font(icons::strong(12.5)).color(theme::pal().text_bright));
             if own_count > 0 {
-                ui.label(egui::RichText::new(format!("({own_count})")).small().color(theme::TEXT_DIM));
+                ui.label(egui::RichText::new(format!("({own_count})")).small().color(theme::pal().text_dim));
             }
         });
         if own_count > 8 {
@@ -177,8 +177,8 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
         }
 
         if own_count == 0 {
-            theme::card(ui, theme::BORDER, |ui| {
-                ui.add(egui::Label::new(egui::RichText::new(t("None yet: add grey pictures (white high, black low), or keep a piece of the terrain.")).small().color(theme::TEXT_DIM)).wrap());
+            theme::card(ui, theme::pal().border, |ui| {
+                ui.add(egui::Label::new(egui::RichText::new(t("None yet: add grey pictures (white high, black low), or keep a piece of the terrain.")).small().color(theme::pal().text_dim)).wrap());
             });
         } else {
             let needle = query.trim().to_ascii_lowercase();
@@ -208,14 +208,14 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
         }
         if app.stamps.armed.is_some() {
             ui.add_space(4.0);
-            theme::card(ui, theme::WARN.gamma_multiply(0.75), |ui| {
+            theme::card(ui, theme::pal().warn.gamma_multiply(0.75), |ui| {
                 ui.horizontal(|ui| {
-                    ui.colored_label(theme::WARN, icons::STAMP);
+                    ui.colored_label(theme::pal().warn, icons::STAMP);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.add(egui::Button::new(icons::X).min_size(egui::vec2(22.0, 22.0))).on_hover_text(t("Cancel")).clicked() {
                             app.stamps.armed = None;
                         }
-                        ui.add(egui::Label::new(egui::RichText::new(t("Click on the map to lay the stamp; Esc cancels.")).small().color(theme::WARN)).wrap());
+                        ui.add(egui::Label::new(egui::RichText::new(t("Click on the map to lay the stamp; Esc cancels.")).small().color(theme::pal().warn)).wrap());
                     });
                 });
             });

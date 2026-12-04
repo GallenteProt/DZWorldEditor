@@ -746,7 +746,7 @@ impl App {
         crate::i18n::set_language(&settings.language);
         dayz_road_tool::drive::set(&settings.tools.work_drive);
         crate::icons::install(&ctx);
-        theme::apply(&ctx, settings.ui_scale);
+        theme::apply(&ctx, settings.ui_scale, &settings.theme);
         let root = settings.tools.work_drive.clone();
         let db = ModelDb::new(root.clone());
         let mut updater = Updater::default();

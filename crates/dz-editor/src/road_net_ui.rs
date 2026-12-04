@@ -927,9 +927,9 @@ pub fn outliner(app: &mut App, ui: &mut egui::Ui, filter: &str, terrain: bool) -
             }
             let row = if terrain {
                 let label = egui::RichText::new(name);
-                theme::list_row(ui, selected, crate::icons::MOUNTAINS, if on { theme::KIND_TERRAIN } else { theme::TEXT_DIM }, if on { label } else { label.weak() }, "")
+                theme::list_row(ui, selected, crate::icons::MOUNTAINS, if on { theme::pal().kind_terrain } else { theme::pal().text_dim }, if on { label } else { label.weak() }, "")
             } else {
-                theme::list_row(ui, selected, crate::icons::ROAD_HORIZON, theme::KIND_ROAD, name, &t("generated"))
+                theme::list_row(ui, selected, crate::icons::ROAD_HORIZON, theme::pal().kind_road, name, &t("generated"))
             };
             if row.clicked() {
                 open = Some(id);
@@ -1135,7 +1135,7 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
                 // The line painted where each road enters, named by the way the road leaves.
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(t("Lines where the roads enter")).small().color(theme::TEXT_DIM));
+                    ui.label(egui::RichText::new(t("Lines where the roads enter")).small().color(theme::pal().text_dim));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.small_button(t("Road catalog...")).on_hover_text(t("Add custom junction entry lines in the Road catalog.")).clicked() {
                             open_catalog = Some(RoadCatalogTab::EntryLines);
@@ -1254,7 +1254,7 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
     }
     let lay = &app.net.layout;
     ui.add_space(4.0);
-    ui.label(egui::RichText::new(tf("{0} roads, {1} junctions, {2} models", &[&lay.edges.len().to_string(), &lay.junctions.len().to_string(), &app.net.pieces.len().to_string()])).small().color(theme::TEXT_DIM));
+    ui.label(egui::RichText::new(tf("{0} roads, {1} junctions, {2} models", &[&lay.edges.len().to_string(), &lay.junctions.len().to_string(), &app.net.pieces.len().to_string()])).small().color(theme::pal().text_dim));
     ui.add_space(2.0);
     if let Some(tab) = open_catalog {
         app.net.catalog_tab = tab;
@@ -1430,7 +1430,7 @@ fn auto_signs_section(
     let mut status_msg = None;
     section(ui, &crate::icons::with(crate::icons::MAP_PIN, &t("Auto signs & signals")), false, |ui| {
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(t("Place signs and signals on junctions, switches and crossings.")).small().color(theme::TEXT_DIM));
+            ui.label(egui::RichText::new(t("Place signs and signals on junctions, switches and crossings.")).small().color(theme::pal().text_dim));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.small_button(t("Road catalog...")).on_hover_text(t("Add custom sign or signal .p3d models in the Road catalog.")).clicked() {
                     open_catalog = true;
@@ -1547,7 +1547,7 @@ fn sign_rows(ui: &mut egui::Ui, tool: &mut NetTool, root: &std::path::Path, thum
     let mut open_catalog = false;
     ui.add_space(4.0);
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(t("Signs where the roads come in")).small().color(theme::TEXT_DIM));
+        ui.label(egui::RichText::new(t("Signs where the roads come in")).small().color(theme::pal().text_dim));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui.small_button(t("Road catalog...")).on_hover_text(t("Manage custom road signs in the Road catalog.")).clicked() {
                 open_catalog = true;
@@ -1785,7 +1785,7 @@ fn rail_rows(ui: &mut egui::Ui, net: &mut RoadNet, history: &mut dz_core::edit::
     };
 
     ui.add_space(4.0);
-    ui.label(egui::RichText::new(t("Railway track")).small().color(theme::TEXT_DIM));
+    ui.label(egui::RichText::new(t("Railway track")).small().color(theme::pal().text_dim));
     choice(ui, "net_rail_ballast", &t("Ballast"), &mut cfg.ballast, false, rail::BALLASTS);
     choice(ui, "net_rail_sleepers", &t("Sleepers"), &mut cfg.sleepers, false, rail::SLEEPERS);
     choice(ui, "net_rail_finish", &t("Rails"), &mut cfg.rails, false, rail::RAIL_FINISHES);
@@ -1927,7 +1927,7 @@ fn mark_rows(ui: &mut egui::Ui, tool: &mut NetTool, root: &std::path::Path, net:
     let mut open_catalog = false;
     ui.add_space(4.0);
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(t("Markings on the road")).small().color(theme::TEXT_DIM));
+        ui.label(egui::RichText::new(t("Markings on the road")).small().color(theme::pal().text_dim));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui.small_button(t("Road catalog...")).on_hover_text(t("Manage custom road decals and markings in the Road catalog.")).clicked() {
                 open_catalog = true;

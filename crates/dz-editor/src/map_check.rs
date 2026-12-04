@@ -113,19 +113,19 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
         };
         let count = |l: Level| issues.iter().filter(|i| i.level() == l).count();
         ui.horizontal(|ui| {
-            ui.colored_label(crate::theme::ERROR, icons::with(icons::X_CIRCLE, &tf("{0} errors", &[&count(Level::Error).to_string()])));
-            ui.colored_label(crate::theme::WARN, icons::with(icons::WARNING, &tf("{0} warnings", &[&count(Level::Warning).to_string()])));
+            ui.colored_label(crate::theme::pal().error, icons::with(icons::X_CIRCLE, &tf("{0} errors", &[&count(Level::Error).to_string()])));
+            ui.colored_label(crate::theme::pal().warn, icons::with(icons::WARNING, &tf("{0} warnings", &[&count(Level::Warning).to_string()])));
             ui.checkbox(&mut app.check.show_info, tf("Notes ({0})", &[&count(Level::Info).to_string()]));
             if ui.button(icons::with(icons::ARROWS_CLOCKWISE, &t("Check again"))).clicked() { again = true; }
         });
         if let Some(play) = app.check.held_build {
             ui.horizontal(|ui| {
-                ui.colored_label(crate::theme::ERROR, t("The build waits for the errors to be fixed."));
+                ui.colored_label(crate::theme::pal().error, t("The build waits for the errors to be fixed."));
                 if ui.button(t("Build anyway")).clicked() { build_anyway = Some(play); }
             });
         }
         if issues.is_empty() {
-            ui.colored_label(crate::theme::OK, icons::with(icons::CHECK_CIRCLE, &t("Nothing found")));
+            ui.colored_label(crate::theme::pal().ok, icons::with(icons::CHECK_CIRCLE, &t("Nothing found")));
         }
         ui.separator();
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -134,9 +134,9 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
             for (k, i) in sorted.into_iter().enumerate() {
                 ui.push_id(k, |ui| ui.horizontal(|ui| {
                     let (icon, colour) = match i.level() {
-                        Level::Error => (icons::X_CIRCLE, crate::theme::ERROR),
-                        Level::Warning => (icons::WARNING, crate::theme::WARN),
-                        Level::Info => (icons::INFO, crate::theme::TEXT_DIM),
+                        Level::Error => (icons::X_CIRCLE, crate::theme::pal().error),
+                        Level::Warning => (icons::WARNING, crate::theme::pal().warn),
+                        Level::Info => (icons::INFO, crate::theme::pal().text_dim),
                     };
                     ui.colored_label(colour, icon);
                     if i.at.is_some() && ui.small_button(icons::CROSSHAIR).on_hover_text(t("Go there and select the objects")).clicked() {

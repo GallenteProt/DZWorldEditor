@@ -69,8 +69,8 @@ pub fn fields(app: &mut App, ui: &mut egui::Ui) {
     let armed = app.line.roundabout_armed;
     let label = if armed { t("Placing: click the middle (Esc stops)") } else { t("Place roundabout") };
     let w = ui.available_width();
-    let btn = egui::Button::new(egui::RichText::new(icons::with(icons::CIRCLE_DASHED, &label)).color(if armed { Color32::WHITE } else { theme::TEXT }))
-        .fill(if armed { theme::ACCENT } else { theme::SECTION })
+    let btn = egui::Button::new(egui::RichText::new(icons::with(icons::CIRCLE_DASHED, &label)).color(if armed { theme::pal().on_accent } else { theme::pal().text }))
+        .fill(if armed { theme::pal().accent } else { theme::pal().section })
         .min_size(egui::vec2(w, 24.0));
     if ui.add(btn).on_hover_text(t("Click on the map where the middle of the roundabout goes (Esc stops). Its ring is laid round from the road type's own pieces, as near the diameter as they allow.")).clicked() {
         app.line.roundabout_armed = !armed;
@@ -82,16 +82,16 @@ pub fn fields(app: &mut App, ui: &mut egui::Ui) {
         match &app.line.roundabout {
             Some((_, _, Ok(r))) => {
                 ui.add_space(4.0);
-                theme::card(ui, theme::BORDER, |ui| {
-                    ui.add(egui::Label::new(egui::RichText::new(tf("Ring Ø{0} m from {1} pieces, kinks of {2}° where they meet", &[&format!("{:.1}", r.radius * 2.0), &r.parts.len().to_string(), &format!("{:.1}", r.kink)])).small().color(theme::TEXT_DIM)).wrap());
+                theme::card(ui, theme::pal().border, |ui| {
+                    ui.add(egui::Label::new(egui::RichText::new(tf("Ring Ø{0} m from {1} pieces, kinks of {2}° where they meet", &[&format!("{:.1}", r.radius * 2.0), &r.parts.len().to_string(), &format!("{:.1}", r.kink)])).small().color(theme::pal().text_dim)).wrap());
                 });
             }
             Some((_, _, Err(e))) => {
                 ui.add_space(4.0);
-                theme::card(ui, theme::WARN.gamma_multiply(0.75), |ui| {
+                theme::card(ui, theme::pal().warn.gamma_multiply(0.75), |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        ui.colored_label(theme::WARN, icons::WARNING);
-                        ui.add(egui::Label::new(egui::RichText::new(format!("{fam}: {e}")).small().color(theme::WARN)).wrap());
+                        ui.colored_label(theme::pal().warn, icons::WARNING);
+                        ui.add(egui::Label::new(egui::RichText::new(format!("{fam}: {e}")).small().color(theme::pal().warn)).wrap());
                     });
                 });
             }

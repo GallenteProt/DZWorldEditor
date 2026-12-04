@@ -41,7 +41,7 @@ pub fn ui(app: &mut App, ctx: &egui::Context) {
     }
     if app.fullscreen && app.doc.is_some() && !app.detached {
         // The view takes the whole screen; the panels slide in over it at the edges.
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::DARK)).show(ctx, |ui| viewport::central(app, ui));
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::pal().card)).show(ctx, |ui| viewport::central(app, ui));
         edge_panels(app, ctx);
     } else {
         menu_bar(app, ctx);
@@ -71,8 +71,8 @@ fn saving_overlay(app: &App, ctx: &egui::Context) {
     let title = if p.autosave { t("Autosaving project...") } else { t("Saving project...") };
     let note = t("Writing project files, please wait...");
     let frame = egui::Frame::new()
-        .fill(theme::PANEL)
-        .stroke(egui::Stroke::new(1.5_f32, theme::ACCENT))
+        .fill(theme::pal().panel)
+        .stroke(egui::Stroke::new(1.5_f32, theme::pal().accent))
         .inner_margin(egui::Margin::symmetric(16, 10))
         .corner_radius(6.0);
     egui::Area::new(egui::Id::new("saving_project_overlay"))
@@ -84,8 +84,8 @@ fn saving_overlay(app: &App, ctx: &egui::Context) {
                 ui.horizontal(|ui| {
                     ui.spinner();
                     ui.vertical(|ui| {
-                        ui.label(RichText::new(title).strong().color(theme::TEXT_BRIGHT));
-                        ui.label(RichText::new(note).small().color(theme::TEXT_DIM));
+                        ui.label(RichText::new(title).strong().color(theme::pal().text_bright));
+                        ui.label(RichText::new(note).small().color(theme::pal().text_dim));
                     });
                 });
             });
@@ -105,7 +105,7 @@ pub fn set_fullscreen(app: &mut App, ctx: &egui::Context, on: bool) {
 fn edge_panels(app: &mut App, ctx: &egui::Context) {
     let screen = ctx.screen_rect();
     crate::layout::edge_panels(app, ctx);
-    let frame = egui::Frame::new().fill(theme::PANEL).stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_gray(60))).inner_margin(egui::Margin::same(6)).corner_radius(4.0);
+    let frame = egui::Frame::new().fill(theme::pal().panel).stroke(egui::Stroke::new(1.0_f32, theme::pal().edge)).inner_margin(egui::Margin::same(6)).corner_radius(4.0);
     // Work going on in the background, which the hidden status bar would show.
     if let Some(task) = &app.task {
         let (title, stage, progress) = (task.title.clone(), task.job.current_stage(), task.job.progress());
@@ -151,7 +151,7 @@ fn detached_view(app: &mut App, ctx: &egui::Context) {
             app.detached = false;
             return;
         }
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::DARK)).show(ctx, |ui| viewport::central(app, ui));
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::pal().card)).show(ctx, |ui| viewport::central(app, ui));
         app.handle_screenshots(ctx);
     });
 }
@@ -214,7 +214,7 @@ pub(crate) fn own_title_bar(app: &App) -> bool {
 /// by dragging it, a double click fills the screen, and its buttons are at the right.
 fn menu_bar(app: &mut App, ctx: &egui::Context) {
     let own = own_title_bar(app);
-    let panel = egui::TopBottomPanel::top("menu").frame(egui::Frame::new().fill(theme::STRIP).inner_margin(egui::Margin::symmetric(6, if own { 0 } else { 3 })));
+    let panel = egui::TopBottomPanel::top("menu").frame(egui::Frame::new().fill(theme::pal().strip).inner_margin(egui::Margin::symmetric(6, if own { 0 } else { 3 })));
     let panel = if own { panel.exact_height(34.0) } else { panel };
     panel.show(ctx, |ui| {
         if own {
@@ -294,8 +294,8 @@ fn window_buttons(ui: &mut egui::Ui) {
     let button = |ui: &mut egui::Ui, icon: &str, tip: String, close: bool| -> bool {
         let (rect, resp) = ui.allocate_exact_size(vec2(46.0, h), egui::Sense::click());
         let p = ui.painter();
-        if resp.hovered() { p.rect_filled(egui::Rect::from_x_y_ranges(rect.x_range(), full), 0.0, if close { Color32::from_rgb(196, 43, 28) } else { theme::HOVER }); }
-        p.text(rect.center(), egui::Align2::CENTER_CENTER, icon, egui::FontId::proportional(14.0), if resp.hovered() && close { Color32::WHITE } else { theme::TEXT });
+        if resp.hovered() { p.rect_filled(egui::Rect::from_x_y_ranges(rect.x_range(), full), 0.0, if close { Color32::from_rgb(196, 43, 28) } else { theme::pal().hover }); }
+        p.text(rect.center(), egui::Align2::CENTER_CENTER, icon, egui::FontId::proportional(14.0), if resp.hovered() && close { Color32::WHITE } else { theme::pal().text });
         resp.on_hover_text(tip).clicked()
     };
     ui.spacing_mut().item_spacing.x = 0.0;
@@ -460,12 +460,12 @@ pub(crate) fn menu_contents(app: &mut App, ui: &mut egui::Ui) {
     if let Some(d) = &app.doc {
         let bar = ui.min_rect();
         let mut job = egui::text::LayoutJob::default();
-        job.append(&d.world.meta.name, 0.0, egui::TextFormat { font_id: egui::FontId::proportional(12.5), color: theme::TEXT_DIM, ..Default::default() });
-        if d.history.dirty() { job.append("\u{25cf}", 6.0, egui::TextFormat { font_id: egui::FontId::proportional(10.0), color: theme::FOCUS, valign: egui::Align::Center, ..Default::default() }); }
+        job.append(&d.world.meta.name, 0.0, egui::TextFormat { font_id: egui::FontId::proportional(12.5), color: theme::pal().text_dim, ..Default::default() });
+        if d.history.dirty() { job.append("\u{25cf}", 6.0, egui::TextFormat { font_id: egui::FontId::proportional(10.0), color: theme::pal().focus, valign: egui::Align::Center, ..Default::default() }); }
         let galley = ui.painter().layout_job(job);
         let at = pos2(bar.center().x - galley.size().x * 0.5, bar.center().y - galley.size().y * 0.5);
         // Only where the menus and the buttons at the right leave room for it.
-        if ui.ctx().screen_rect().width() > 1100.0 { ui.painter().galley(at, galley, theme::TEXT_DIM); }
+        if ui.ctx().screen_rect().width() > 1100.0 { ui.painter().galley(at, galley, theme::pal().text_dim); }
     }
 }
 
@@ -492,9 +492,9 @@ fn flat_tool(ui: &mut egui::Ui, active: bool, icon: &str, label: Option<&str>, t
     let (rect, resp) = ui.allocate_exact_size(vec2((galley.size().x + 14.0).max(30.0), 30.0), egui::Sense::click());
     if ui.is_rect_visible(rect) {
         let p = ui.painter();
-        let fill = if active { theme::TOGGLE_ON } else if resp.hovered() && enabled { theme::HOVER } else { Color32::TRANSPARENT };
+        let fill = if active { theme::pal().toggle_on } else if resp.hovered() && enabled { theme::pal().hover } else { Color32::TRANSPARENT };
         p.rect_filled(rect, 4.0, fill);
-        let color = if !enabled { Color32::from_gray(90) } else if active { theme::TOGGLE_ON_TEXT } else if resp.hovered() { theme::TEXT_BRIGHT } else { theme::TEXT };
+        let color = if !enabled { theme::pal().disabled } else if active { theme::pal().toggle_on_text } else if resp.hovered() { theme::pal().text_bright } else { theme::pal().text };
         p.galley_with_override_text_color(rect.center() - galley.size() * 0.5, galley, color);
     }
     resp.on_hover_text(tip)
@@ -508,9 +508,9 @@ fn mode_button(ui: &mut egui::Ui, active: bool, icon: &str, name: Option<&str>, 
     let (rect, resp) = ui.allocate_exact_size(vec2(width, theme::TOOL_H), egui::Sense::click());
     if ui.is_rect_visible(rect) {
         let p = ui.painter();
-        let fill = if active { theme::ACCENT } else if resp.hovered() { theme::HOVER } else { Color32::TRANSPARENT };
+        let fill = if active { theme::pal().accent } else if resp.hovered() { theme::pal().hover } else { Color32::TRANSPARENT };
         p.rect_filled(rect, 4.0, fill);
-        let color = if active { Color32::WHITE } else if resp.hovered() { theme::TEXT_BRIGHT } else { Color32::from_gray(180) };
+        let color = if active { theme::pal().on_accent } else if resp.hovered() { theme::pal().text_bright } else { theme::pal().label };
         match name {
             Some(n) => {
                 p.text(pos2(rect.center().x, rect.top() + 11.0), egui::Align2::CENTER_CENTER, icon, icon_font, color);
@@ -537,7 +537,7 @@ pub const MODES: [(Mode, &str, &str, Action); 10] = [
 ];
 
 fn toolbar(app: &mut App, ctx: &egui::Context) {
-    egui::TopBottomPanel::top("toolbar").frame(egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::symmetric(8, 5)).stroke(egui::Stroke::new(1.0_f32, theme::GAP))).show(ctx, |ui| toolbar_contents(app, ui));
+    egui::TopBottomPanel::top("toolbar").frame(egui::Frame::new().fill(theme::pal().panel).inner_margin(egui::Margin::symmetric(8, 5)).stroke(egui::Stroke::new(1.0_f32, theme::pal().gap))).show(ctx, |ui| toolbar_contents(app, ui));
 }
 
 /// The toolbar, in groups as in Unreal: the file, the modes, the gizmo, snapping, the view,
@@ -599,12 +599,12 @@ pub(crate) fn toolbar_contents(app: &mut App, ui: &mut egui::Ui) {
             let ground = app.settings.align_to_ground;
             let tip = format!("{}\n{}", t("Stick to the ground"), t("Moved and turned objects tilt with the ground under them."));
             if snap_pill(ui, ground, icons::ALIGN_BOTTOM, tip.clone(), |ui| {
-                if ui.add(egui::Label::new(RichText::new(t("Ground")).color(if ground { theme::TEXT } else { theme::TEXT_DIM })).sense(egui::Sense::click())).on_hover_text(tip).clicked() { app.settings.align_to_ground = !ground; changed = true; }
+                if ui.add(egui::Label::new(RichText::new(t("Ground")).color(if ground { theme::pal().text } else { theme::pal().text_dim })).sense(egui::Sense::click())).on_hover_text(tip).clicked() { app.settings.align_to_ground = !ground; changed = true; }
             }) { app.settings.align_to_ground = !ground; changed = true; }
             let surface = app.place.snap_surface;
             let tip = format!("{}\n{}", keys.tip(Action::TogglePlaceOnSurface), t("Clicks in the 3D view place the object on the roof, floor or deck under the cursor instead of on the terrain."));
             if snap_pill(ui, surface, icons::STACK, tip.clone(), |ui| {
-                if ui.add(egui::Label::new(RichText::new(t("Surface")).color(if surface { theme::TEXT } else { theme::TEXT_DIM })).sense(egui::Sense::click())).on_hover_text(tip).clicked() { app.place.snap_surface = !surface; }
+                if ui.add(egui::Label::new(RichText::new(t("Surface")).color(if surface { theme::pal().text } else { theme::pal().text_dim })).sense(egui::Sense::click())).on_hover_text(tip).clicked() { app.place.snap_surface = !surface; }
             }) { app.place.snap_surface = !surface; }
             let snap = app.settings.object_snap;
             let tip = format!("{}
@@ -614,16 +614,16 @@ pub(crate) fn toolbar_contents(app: &mut App, ui: &mut egui::Ui) {
                 let faces = app.settings.snap_faces;
                 let name = if faces { t("Faces") } else { t("Corners") };
                 let mut text = egui::text::LayoutJob::default();
-                text.append(&name, 0.0, egui::TextFormat { font_id: egui::FontId::proportional(13.0), color: if snap { theme::TEXT } else { theme::TEXT_DIM }, ..Default::default() });
-                text.append(icons::CARET_DOWN, 4.0, egui::TextFormat { font_id: egui::FontId::proportional(10.0), color: theme::TEXT_DIM, valign: egui::Align::Center, ..Default::default() });
+                text.append(&name, 0.0, egui::TextFormat { font_id: egui::FontId::proportional(13.0), color: if snap { theme::pal().text } else { theme::pal().text_dim }, ..Default::default() });
+                text.append(icons::CARET_DOWN, 4.0, egui::TextFormat { font_id: egui::FontId::proportional(10.0), color: theme::pal().text_dim, valign: egui::Align::Center, ..Default::default() });
                 let mode_tip = format!("{}
 {}", keys.tip(Action::ToggleSnapFaces), t("Corners: a corner of the object meets a corner or a side of the next one. Faces: the object turns so its side lies flat against the side of the next one, wall against wall, and slides along it."));
                 ui.menu_button(text, |ui| {
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                     for (value, icon, label, about) in [(false, icons::CORNERS_IN, t("Corners"), t("Corners meet corners or sides")), (true, icons::ALIGN_RIGHT, t("Faces"), t("Sides lie flat against sides"))] {
                         let mut job = egui::text::LayoutJob::default();
-                        job.append(&format!("{icon}  {label}"), 0.0, egui::TextFormat { font_id: egui::FontId::proportional(13.0), color: theme::TEXT_BRIGHT, ..Default::default() });
-                        job.append(&about, 10.0, egui::TextFormat { font_id: egui::FontId::proportional(12.0), color: theme::TEXT_DIM, ..Default::default() });
+                        job.append(&format!("{icon}  {label}"), 0.0, egui::TextFormat { font_id: egui::FontId::proportional(13.0), color: theme::pal().text_bright, ..Default::default() });
+                        job.append(&about, 10.0, egui::TextFormat { font_id: egui::FontId::proportional(12.0), color: theme::pal().text_dim, ..Default::default() });
                         if ui.add(egui::SelectableLabel::new(faces == value, job)).clicked() {
                             app.settings.snap_faces = value;
                             app.settings.object_snap = true;
@@ -640,16 +640,16 @@ pub(crate) fn toolbar_contents(app: &mut App, ui: &mut egui::Ui) {
             let free = has && app.task.is_none();
             let size = vec2(0.0, 32.0);
             centred(ui, "play", |ui| if app.session.is_some() {
-                if ui.add(egui::Button::new(RichText::new(format!("{}  {}", icons::STOP, t("Stop"))).size(13.5).color(Color32::WHITE)).fill(theme::ERROR).stroke(egui::Stroke::NONE).min_size(size).corner_radius(4)).clicked() { app.stop_session(); }
-            } else if ui.add_enabled(free, egui::Button::new(RichText::new(format!("{}  {}", icons::PLAY, t("Play"))).size(13.5).strong().color(Color32::WHITE)).fill(theme::PLAY).stroke(egui::Stroke::NONE).min_size(size).corner_radius(4)).on_hover_text(format!("{}\n{}", keys.tip(Action::Play), t("Export, binarise and start the map in DayZ"))).clicked() {
+                if ui.add(egui::Button::new(RichText::new(format!("{}  {}", icons::STOP, t("Stop"))).size(13.5).color(Color32::WHITE)).fill(theme::pal().error).stroke(egui::Stroke::NONE).min_size(size).corner_radius(4)).clicked() { app.stop_session(); }
+            } else if ui.add_enabled(free, egui::Button::new(RichText::new(format!("{}  {}", icons::PLAY, t("Play"))).size(13.5).strong().color(Color32::WHITE)).fill(theme::pal().play).stroke(egui::Stroke::NONE).min_size(size).corner_radius(4)).on_hover_text(format!("{}\n{}", keys.tip(Action::Play), t("Export, binarise and start the map in DayZ"))).clicked() {
                 app.build(true);
             });
             // The key of Build, faint after its name.
             let mut text = egui::text::LayoutJob::default();
-            text.append(&format!("{}  {}", icons::HAMMER, t("Build")), 0.0, egui::TextFormat { font_id: egui::FontId::proportional(13.5), color: theme::TEXT_BRIGHT, ..Default::default() });
+            text.append(&format!("{}  {}", icons::HAMMER, t("Build")), 0.0, egui::TextFormat { font_id: egui::FontId::proportional(13.5), color: theme::pal().text_bright, ..Default::default() });
             let key = keys.text(Action::Build);
-            if !key.is_empty() { text.append(&key, 8.0, egui::TextFormat { font_id: egui::FontId::proportional(12.0), color: theme::TEXT_DIM, valign: egui::Align::Center, ..Default::default() }); }
-            let build = egui::Button::new(text).fill(Color32::from_rgb(38, 38, 38)).stroke(egui::Stroke::new(1.0_f32, Color32::from_rgb(51, 51, 51))).min_size(size).corner_radius(4);
+            if !key.is_empty() { text.append(&key, 8.0, egui::TextFormat { font_id: egui::FontId::proportional(12.0), color: theme::pal().text_dim, valign: egui::Align::Center, ..Default::default() }); }
+            let build = egui::Button::new(text).fill(theme::pal().control_fill).stroke(egui::Stroke::new(1.0_f32, theme::pal().control)).min_size(size).corner_radius(4);
             centred(ui, "build", |ui| if ui.add_enabled(free, build).on_hover_text(format!("{}\n{}", keys.tip(Action::Build), t("Export and binarise the PBO"))).clicked() { app.build(false); });
             // The views: words on a plate, the chosen one grey.
             centred(ui, "views", |ui| view_switch(app, ui, &keys));
@@ -691,22 +691,22 @@ fn centred<R>(ui: &mut egui::Ui, name: &str, add: impl FnOnce(&mut egui::Ui) -> 
 /// A thin upright line between groups of the toolbar.
 fn tool_divider(ui: &mut egui::Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(1.0, 26.0), egui::Sense::hover());
-    ui.painter().rect_filled(rect, 0.0, Color32::from_rgb(51, 51, 51));
+    ui.painter().rect_filled(rect, 0.0, theme::pal().control);
 }
 
 /// A snapping setting as a pill: its switch (an icon, tinted while on) and its value, in one
 /// outline. True when the switch was clicked.
 fn snap_pill(ui: &mut egui::Ui, on: bool, icon: &str, tip: String, value: impl FnOnce(&mut egui::Ui)) -> bool {
     let mut clicked = false;
-    egui::Frame::new().stroke(egui::Stroke::new(1.0_f32, Color32::from_rgb(44, 44, 44))).corner_radius(4).show(ui, |ui| {
+    egui::Frame::new().stroke(egui::Stroke::new(1.0_f32, theme::pal().plate_edge)).corner_radius(4).show(ui, |ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         ui.allocate_ui_with_layout(vec2(0.0, 26.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
             ui.set_min_height(26.0);
             let (rect, resp) = ui.allocate_exact_size(vec2(28.0, 26.0), egui::Sense::click());
             let p = ui.painter();
-            let fill = if on { theme::TOGGLE_ON } else if resp.hovered() { theme::HOVER } else { Color32::TRANSPARENT };
+            let fill = if on { theme::pal().toggle_on } else if resp.hovered() { theme::pal().hover } else { Color32::TRANSPARENT };
             p.rect_filled(rect, egui::CornerRadius { nw: 4, sw: 4, ne: 0, se: 0 }, fill);
-            p.text(rect.center(), egui::Align2::CENTER_CENTER, icon, egui::FontId::proportional(14.0), if on { theme::TOGGLE_ON_TEXT } else { theme::TEXT_DIM });
+            p.text(rect.center(), egui::Align2::CENTER_CENTER, icon, egui::FontId::proportional(14.0), if on { theme::pal().toggle_on_text } else { theme::pal().text_dim });
             clicked = resp.on_hover_text(tip).clicked();
             ui.add_space(6.0);
             // The value without a box of its own: the pill is its box.
@@ -722,13 +722,13 @@ fn snap_pill(ui: &mut egui::Ui, on: bool, icon: &str, tip: String, value: impl F
 
 /// The views as words on a plate: 3D, 2D and both, the chosen one on grey.
 fn view_switch(app: &mut App, ui: &mut egui::Ui, keys: &crate::keys::KeyMap) {
-    egui::Frame::new().fill(Color32::from_rgb(18, 18, 18)).stroke(egui::Stroke::new(1.0_f32, Color32::from_rgb(44, 44, 44))).corner_radius(6).inner_margin(egui::Margin::same(2)).show(ui, |ui| {
+    egui::Frame::new().fill(theme::pal().plate).stroke(egui::Stroke::new(1.0_f32, theme::pal().plate_edge)).corner_radius(6).inner_margin(egui::Margin::same(2)).show(ui, |ui| {
         ui.spacing_mut().item_spacing.x = 1.0;
         // As tight as its buttons; laid out right to left, so the last first.
         ui.allocate_ui_with_layout(vec2(0.0, 26.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
             for (v, name, action) in [(ViewMode::Split, "3D | 2D", Action::ViewSplit), (ViewMode::Top, "2D", Action::View2d), (ViewMode::Perspective, "3D", Action::View3d)] {
                 let on = app.view_mode == v;
-                let b = egui::Button::new(RichText::new(name).color(if on { theme::TEXT_BRIGHT } else { theme::TEXT_DIM })).fill(if on { Color32::from_rgb(51, 51, 51) } else { Color32::TRANSPARENT }).stroke(egui::Stroke::NONE).min_size(vec2(0.0, 26.0)).corner_radius(4);
+                let b = egui::Button::new(RichText::new(name).color(if on { theme::pal().text_bright } else { theme::pal().text_dim })).fill(if on { theme::pal().control } else { Color32::TRANSPARENT }).stroke(egui::Stroke::NONE).min_size(vec2(0.0, 26.0)).corner_radius(4);
                 if ui.add(b).on_hover_text(keys.tip(action)).clicked() { app.view_mode = v; }
             }
         });
@@ -767,12 +767,12 @@ pub fn key_hints(ui: &mut egui::Ui, rows: &[(String, String)]) {
                 ui.spacing_mut().item_spacing.x = 3.0;
                 for (n, k) in keys.split(" / ").enumerate() {
                     if n > 0 { ui.weak("/"); }
-                    egui::Frame::new().fill(Color32::from_rgb(30, 30, 30)).stroke(egui::Stroke::new(1.0f32, Color32::from_rgb(78, 78, 78))).corner_radius(3).inner_margin(egui::Margin::symmetric(4, 1)).show(ui, |ui| {
-                        ui.label(RichText::new(k).monospace().size(11.0).color(Color32::from_gray(220)));
+                    egui::Frame::new().fill(theme::pal().keycap).stroke(egui::Stroke::new(1.0f32, theme::pal().keycap_edge)).corner_radius(3).inner_margin(egui::Margin::symmetric(4, 1)).show(ui, |ui| {
+                        ui.label(RichText::new(k).monospace().size(11.0).color(theme::pal().keycap_text));
                     });
                 }
             });
-            ui.label(RichText::new(what).small().color(theme::TEXT_DIM));
+            ui.label(RichText::new(what).small().color(theme::pal().text_dim));
             ui.end_row();
         }
     });
@@ -792,13 +792,13 @@ pub fn brush_hints(app: &App, ui: &mut egui::Ui, invert: Option<&str>, smooth: b
 }
 
 fn status_bar(app: &mut App, ctx: &egui::Context) {
-    egui::TopBottomPanel::bottom("status").exact_height(24.0).frame(egui::Frame::new().fill(theme::STRIP).inner_margin(egui::Margin::symmetric(8, 0))).show(ctx, |ui| {
+    egui::TopBottomPanel::bottom("status").exact_height(24.0).frame(egui::Frame::new().fill(theme::pal().strip).inner_margin(egui::Margin::symmetric(8, 0))).show(ctx, |ui| {
         ui.horizontal_centered(|ui| {
             let mut cancel = false;
             if let Some(p) = &app.pending_save {
                 ui.spinner();
                 let msg = if p.autosave { t("Autosaving project...") } else { t("Saving project...") };
-                ui.label(RichText::new(msg).small().strong().color(theme::ACCENT));
+                ui.label(RichText::new(msg).small().strong().color(theme::pal().accent));
             } else if let Some(task) = &app.task {
                 ui.spinner();
                 ui.add(egui::ProgressBar::new(task.job.progress()).desired_width(220.0).text(format!("{}: {}", task.title, task.job.current_stage())));
@@ -819,12 +819,12 @@ fn status_bar(app: &mut App, ctx: &egui::Context) {
                 // The figures of the main view: the 3D one, or the top view when it is alone; the
                 // minimap is drawn last and would otherwise stand in for them.
                 let stats = app.renderer.lock().unwrap().view_stats[usize::from(app.view_mode == crate::app::ViewMode::Top)];
-                ui.label(RichText::new(format!("{:.1} ms  |  {} kT  |  {} DC  |  {} / {}", app.frame_ms, stats.triangles / 1000, stats.draw_calls, stats.mesh_instances, stats.impostors)).small().color(theme::TEXT_DIM))
+                ui.label(RichText::new(format!("{:.1} ms  |  {} kT  |  {} DC  |  {} / {}", app.frame_ms, stats.triangles / 1000, stats.draw_calls, stats.mesh_instances, stats.impostors)).small().color(theme::pal().text_dim))
                     .on_hover_text(tf("Drawing the view: {0} ms a frame, {1} thousand triangles, {2} draw calls, {3} models drawn in full and {4} as distant pictures.", &[&format!("{:.1}", app.frame_ms), &(stats.triangles / 1000).to_string(), &stats.draw_calls.to_string(), &stats.mesh_instances.to_string(), &stats.impostors.to_string()]));
                 if let (Some(d), Some(at)) = (&app.doc, app.saved_at) {
                     let mins = at.elapsed().as_secs() / 60;
                     let when = if mins == 0 { t("Saved just now") } else { tf("Saved {0} min ago", &[&mins.to_string()]) };
-                    let color = if d.history.dirty() { theme::TEXT_DIM } else { theme::OK };
+                    let color = if d.history.dirty() { theme::pal().text_dim } else { theme::pal().ok };
                     ui.label(RichText::new(format!("{}  {when}", icons::CHECK_CIRCLE)).small().color(color));
                     ui.add_space(8.0);
                 }
@@ -833,7 +833,7 @@ fn status_bar(app: &mut App, ctx: &egui::Context) {
                     ui.label(RichText::new(format!("{}{}  |  {} km  |  {} {}", d.world.meta.name, mark, d.world.meta.size_m() / 1000.0, d.world.objects.len(), t("objects"))).small());
                 }
                 if app.loader.pending() > 0 {
-                    ui.label(RichText::new(tf("Loading models: {0}", &[&app.loader.pending().to_string()])).small().color(theme::WARN));
+                    ui.label(RichText::new(tf("Loading models: {0}", &[&app.loader.pending().to_string()])).small().color(theme::pal().warn));
                 }
             });
         });
@@ -865,9 +865,9 @@ pub(crate) fn modes_panel(app: &mut App, ui: &mut egui::Ui) {
 /// the pointer, so the panels stay short. With key help on, it shows in full.
 pub(crate) fn about(ui: &mut egui::Ui, text: &str) {
     if hints_on() {
-        ui.label(RichText::new(text).small().color(theme::TEXT_DIM));
+        ui.label(RichText::new(text).small().color(theme::pal().text_dim));
     } else {
-        ui.add(egui::Label::new(RichText::new(format!("{}  {text}", icons::INFO)).small().color(theme::TEXT_DIM)).truncate()).on_hover_text(text);
+        ui.add(egui::Label::new(RichText::new(format!("{}  {text}", icons::INFO)).small().color(theme::pal().text_dim)).truncate()).on_hover_text(text);
     }
 }
 
@@ -882,13 +882,13 @@ fn select_mode(app: &mut App, ui: &mut egui::Ui) {
     section(ui, &icons::with(icons::CURSOR_CLICK, &t("Selection")), true, |ui| {
         let n = app.selection.len();
         let (badge_icon, badge_col, badge_stroke) = if n > 0 {
-            (icons::CHECK_CIRCLE, theme::TEXT_BRIGHT, theme::ACCENT.gamma_multiply(0.75))
+            (icons::CHECK_CIRCLE, theme::pal().text_bright, theme::pal().accent.gamma_multiply(0.75))
         } else {
-            (icons::CURSOR_CLICK, theme::TEXT_DIM, theme::BORDER)
+            (icons::CURSOR_CLICK, theme::pal().text_dim, theme::pal().border)
         };
         theme::card(ui, badge_stroke, |ui| {
             let mut job = egui::text::LayoutJob::default();
-            job.append(badge_icon, 0.0, egui::TextFormat { font_id: egui::FontId::proportional(13.5), color: if n > 0 { theme::ACCENT } else { theme::TEXT_DIM }, ..Default::default() });
+            job.append(badge_icon, 0.0, egui::TextFormat { font_id: egui::FontId::proportional(13.5), color: if n > 0 { theme::pal().accent } else { theme::pal().text_dim }, ..Default::default() });
             let text = if n == 0 { t("Nothing selected") } else { selected_text(n) };
             job.append(&text, 6.0, egui::TextFormat { font_id: icons::strong(13.0), color: badge_col, ..Default::default() });
             ui.add(egui::Label::new(job).truncate());
@@ -998,7 +998,7 @@ fn rows_section(app: &mut App, ui: &mut egui::Ui) {
                 if ui.add_enabled(objects, egui::Button::new(icons::ARROW_LINE_RIGHT).min_size(vec2(28.0, 24.0))).on_hover_text(format!("{ahead}\n{}", t("A copy of the selection goes right ahead of it, along its long side, and is selected, so pressing again lays a row."))).clicked() { app.copy_selection_along(true); }
                 if ui.add_enabled(objects, egui::Button::new(icons::ARROW_LINE_LEFT).min_size(vec2(28.0, 24.0))).on_hover_text(format!("{back}\n{}", t("A copy of the selection goes right behind it, along its long side, and is selected, so pressing again lays a row."))).clicked() { app.copy_selection_along(false); }
                 let on = app.gizmo == Gizmo::Copy;
-                let (fill, col) = if on { (theme::ACCENT, Color32::WHITE) } else { (theme::SECTION, theme::TEXT) };
+                let (fill, col) = if on { (theme::pal().accent, theme::pal().on_accent) } else { (theme::pal().section, theme::pal().text) };
                 let w = ui.available_width();
                 if ui.add(egui::Button::new(RichText::new(icons::with(icons::ARROW_FAT_LINES_RIGHT, &t("Copy in a row"))).color(col)).fill(fill).min_size(vec2(w, 24.0))).on_hover_text(format!("{}\n{}", app.settings.keys.tip(Action::GizmoCopy), t("The gizmo shows arrows at the ends of the selection: drag one out to lay copies, aside to turn the row. The green ring turns the selection about where it joins its neighbour."))).clicked() {
                     app.gizmo = if on { Gizmo::Move } else { Gizmo::Copy };
@@ -1033,8 +1033,8 @@ fn rows_section(app: &mut App, ui: &mut egui::Ui) {
         theme::row_with(ui, |ui, w| {
             ui.add_space(w);
             egui::Frame::new()
-                .fill(Color32::from_rgb(18, 18, 18))
-                .stroke(egui::Stroke::new(1.0_f32, Color32::from_rgb(44, 44, 44)))
+                .fill(theme::pal().plate)
+                .stroke(egui::Stroke::new(1.0_f32, theme::pal().plate_edge))
                 .corner_radius(4)
                 .inner_margin(egui::Margin::same(2))
                 .show(ui, |ui| {
@@ -1043,8 +1043,8 @@ fn rows_section(app: &mut App, ui: &mut egui::Ui) {
                         for a in [0.0f32, 90.0, 180.0, -90.0] {
                             let on = (app.settings.row_angle - a).abs() < 0.5
                                 || (a == 180.0 && (app.settings.row_angle + 180.0).abs() < 0.5);
-                            let b = egui::Button::new(RichText::new(format!("{a:.0}°")).small().color(if on { Color32::WHITE } else { theme::TEXT }))
-                                .fill(if on { theme::ACCENT } else { Color32::TRANSPARENT })
+                            let b = egui::Button::new(RichText::new(format!("{a:.0}°")).small().color(if on { theme::pal().on_accent } else { theme::pal().text }))
+                                .fill(if on { theme::pal().accent } else { Color32::TRANSPARENT })
                                 .stroke(egui::Stroke::NONE)
                                 .min_size(vec2(0.0, 20.0));
                             if ui.add(b).clicked() { app.settings.row_angle = a; }
@@ -1136,8 +1136,8 @@ fn sculpt_mode(app: &mut App, ui: &mut egui::Ui) {
                 if ui.add(crate::theme::ValueField::new(&mut height, -500.0..=5000.0).suffix(" m")).changed() { app.sculpt.height = Some(height); }
             });
             if app.sculpt.height.is_none() {
-                theme::card(ui, theme::BORDER, |ui| {
-                    ui.label(RichText::new(icons::with(icons::EYEDROPPER, &t("Nothing copied yet"))).small().color(theme::TEXT_DIM));
+                theme::card(ui, theme::pal().border, |ui| {
+                    ui.label(RichText::new(icons::with(icons::EYEDROPPER, &t("Nothing copied yet"))).small().color(theme::pal().text_dim));
                 });
             }
         }
@@ -1146,10 +1146,10 @@ fn sculpt_mode(app: &mut App, ui: &mut egui::Ui) {
         section(ui, &icons::with(icons::PAINT_BRUSH_BROAD, &t("Brush")), true, |ui| {
             if let Some(d) = &app.doc {
                 let any = !d.world.holes.is_empty();
-                theme::card(ui, if any { theme::ACCENT.gamma_multiply(0.7) } else { theme::BORDER }, |ui| {
+                theme::card(ui, if any { theme::pal().accent.gamma_multiply(0.7) } else { theme::pal().border }, |ui| {
                     let mut job = egui::text::LayoutJob::default();
-                    job.append(icons::GRID_FOUR, 0.0, egui::TextFormat { font_id: egui::FontId::proportional(13.5), color: if any { theme::ACCENT } else { theme::TEXT_DIM }, ..Default::default() });
-                    job.append(&tf("{0} cells", &[&d.world.holes.len().to_string()]), 6.0, egui::TextFormat { font_id: icons::strong(12.5), color: if any { theme::TEXT_BRIGHT } else { theme::TEXT_DIM }, ..Default::default() });
+                    job.append(icons::GRID_FOUR, 0.0, egui::TextFormat { font_id: egui::FontId::proportional(13.5), color: if any { theme::pal().accent } else { theme::pal().text_dim }, ..Default::default() });
+                    job.append(&tf("{0} cells", &[&d.world.holes.len().to_string()]), 6.0, egui::TextFormat { font_id: icons::strong(12.5), color: if any { theme::pal().text_bright } else { theme::pal().text_dim }, ..Default::default() });
                     ui.label(job);
                 });
                 ui.add_space(2.0);
@@ -1192,7 +1192,7 @@ fn sculpt_mode(app: &mut App, ui: &mut egui::Ui) {
                 let same = app.sculpt.resize_size == cur_size;
                 if app.sculpt.resize_confirm && !same {
                     ui.horizontal(|ui| {
-                        if ui.add(egui::Button::new(RichText::new(t("Confirm resize")).color(Color32::WHITE)).fill(theme::ACCENT)).clicked() {
+                        if ui.add(egui::Button::new(RichText::new(t("Confirm resize")).color(theme::pal().on_accent)).fill(theme::pal().accent)).clicked() {
                             let (n, sm) = (app.sculpt.resize_size, app.sculpt.resize_smooth);
                             app.resize_terrain(n, sm);
                         }
@@ -1232,9 +1232,9 @@ fn layer_list(app: &mut App, ui: &mut egui::Ui) {
                 let (rect, resp) = ui.allocate_exact_size(vec2(side + 8.0, side + 22.0), egui::Sense::click());
                 let selected = app.paint.layer == i;
                 let p = ui.painter();
-                p.rect_filled(rect, 3.0, if selected { theme::ACCENT_SOFT } else if resp.hovered() { theme::HOVER } else { Color32::from_rgb(42, 42, 44) });
+                p.rect_filled(rect, 3.0, if selected { theme::pal().accent_soft } else if resp.hovered() { theme::pal().hover } else { theme::pal().tile });
                 if selected {
-                    p.rect_stroke(rect, 3.0, egui::Stroke::new(1.0f32, theme::ACCENT), egui::StrokeKind::Inside);
+                    p.rect_stroke(rect, 3.0, egui::Stroke::new(1.0f32, theme::pal().accent), egui::StrokeKind::Inside);
                 }
                 let art = Rect::from_min_size(rect.min + vec2(4.0, 4.0), vec2(side, side));
                 match app.layer_thumbs.get(i).and_then(|t| t.as_ref()) {
@@ -1252,7 +1252,7 @@ fn layer_list(app: &mut App, ui: &mut egui::Ui) {
                 p.rect_filled(badge, 3.0, Color32::from_black_alpha(170));
                 p.text(badge.center(), egui::Align2::CENTER_CENTER, format!("L{i:02}"), egui::FontId::proportional(10.0), Color32::WHITE);
                 let short: String = if l.name.chars().count() > 11 { l.name.chars().take(10).chain(['…']).collect() } else { l.name.clone() };
-                p.text(pos2(rect.center().x, rect.bottom() - 9.0), egui::Align2::CENTER_CENTER, short, egui::FontId::proportional(11.0), theme::TEXT);
+                p.text(pos2(rect.center().x, rect.bottom() - 9.0), egui::Align2::CENTER_CENTER, short, egui::FontId::proportional(11.0), theme::pal().text);
                 let resp = resp.on_hover_text(format!("{}\n{}\n{}\n{}", l.name, l.texture, l.material, t("Right click: colour and material of the surface")));
                 if resp.clicked() {
                     chosen = Some(i);
@@ -1276,7 +1276,7 @@ fn layer_list(app: &mut App, ui: &mut egui::Ui) {
                     // popup outside the menu, and the first click in it would close both.
                     let mut title = egui::text::LayoutJob::default();
                     title.append("\u{25a0}", 0.0, egui::TextFormat { font_id: egui::FontId::proportional(14.0), color: Color32::from_rgb(l.color[0], l.color[1], l.color[2]), ..Default::default() });
-                    title.append(&t("Mask colour"), 6.0, egui::TextFormat { font_id: egui::FontId::proportional(13.0), color: theme::TEXT, ..Default::default() });
+                    title.append(&t("Mask colour"), 6.0, egui::TextFormat { font_id: egui::FontId::proportional(13.0), color: theme::pal().text, ..Default::default() });
                     ui.menu_button(title, |ui| {
                         let mut c = Color32::from_rgb(l.color[0], l.color[1], l.color[2]);
                         if egui::color_picker::color_picker_color32(ui, &mut c, egui::color_picker::Alpha::Opaque) {
@@ -1402,7 +1402,7 @@ fn paint_mode(app: &mut App, ui: &mut egui::Ui) {
         let before = colour;
         // Another layer with the same colour cannot be told apart on the mask of the map.
         let shared = colour.is_some_and(|c| app.doc.as_ref().is_some_and(|d| d.world.layers.iter().enumerate().any(|(i, l)| i != layer && l.color == c)));
-        theme::card(ui, if shared { theme::WARN.gamma_multiply(0.8) } else { theme::BORDER }, |ui| {
+        theme::card(ui, if shared { theme::pal().warn.gamma_multiply(0.8) } else { theme::pal().border }, |ui| {
             ui.horizontal(|ui| {
                 // The colour of the layer on the mask: click it to change it.
                 match colour.as_mut() {
@@ -1416,11 +1416,11 @@ fn paint_mode(app: &mut App, ui: &mut egui::Ui) {
                     ui.spacing_mut().item_spacing.y = 1.0;
                     match names.get(app.paint.layer) {
                         Some(n) => {
-                            ui.add(egui::Label::new(RichText::new(n).font(icons::strong(14.0)).color(theme::TEXT_BRIGHT)).truncate());
-                            ui.label(RichText::new(tf("Surface layer L{0}", &[&format!("{:02}", app.paint.layer)])).small().color(theme::TEXT_DIM));
-                            if shared { ui.label(RichText::new(t("Another layer has this colour")).small().color(theme::WARN)).on_hover_text(t("The mask of the map tells the surfaces apart by their colours. Give each layer a colour of its own.")); }
+                            ui.add(egui::Label::new(RichText::new(n).font(icons::strong(14.0)).color(theme::pal().text_bright)).truncate());
+                            ui.label(RichText::new(tf("Surface layer L{0}", &[&format!("{:02}", app.paint.layer)])).small().color(theme::pal().text_dim));
+                            if shared { ui.label(RichText::new(t("Another layer has this colour")).small().color(theme::pal().warn)).on_hover_text(t("The mask of the map tells the surfaces apart by their colours. Give each layer a colour of its own.")); }
                         }
-                        None => { ui.label(RichText::new(t("Choose a surface below")).color(theme::TEXT_DIM)); }
+                        None => { ui.label(RichText::new(t("Choose a surface below")).color(theme::pal().text_dim)); }
                     }
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1481,10 +1481,10 @@ fn place_mode(app: &mut App, ui: &mut egui::Ui) {
             (None, Some(m)) => (icons::CUBE, tf("Places {0}", &[m.rsplit('\\').next().unwrap_or(m)]), true),
             (None, None) => (icons::TREE_EVERGREEN, t("Choose a model in the Content Browser"), false),
         };
-        theme::card(ui, if active { theme::ACCENT.gamma_multiply(0.75) } else { theme::BORDER }, |ui| {
+        theme::card(ui, if active { theme::pal().accent.gamma_multiply(0.75) } else { theme::pal().border }, |ui| {
             let mut job = egui::text::LayoutJob::default();
-            job.append(badge_icon, 0.0, egui::TextFormat { font_id: egui::FontId::proportional(13.5), color: if active { theme::ACCENT } else { theme::TEXT_DIM }, ..Default::default() });
-            job.append(&badge_text, 6.0, egui::TextFormat { font_id: icons::strong(13.0), color: if active { theme::TEXT_BRIGHT } else { theme::TEXT_DIM }, ..Default::default() });
+            job.append(badge_icon, 0.0, egui::TextFormat { font_id: egui::FontId::proportional(13.5), color: if active { theme::pal().accent } else { theme::pal().text_dim }, ..Default::default() });
+            job.append(&badge_text, 6.0, egui::TextFormat { font_id: icons::strong(13.0), color: if active { theme::pal().text_bright } else { theme::pal().text_dim }, ..Default::default() });
             ui.add(egui::Label::new(job).truncate());
         });
         ui.add_space(2.0);
@@ -1496,11 +1496,11 @@ fn place_mode(app: &mut App, ui: &mut egui::Ui) {
         let pool = app.place.pool.len();
         if app.place.preset.is_none() && pool > 1 && app.place.model.as_ref().is_some_and(|m| app.place.pool.contains(m)) {
             ui.add_space(2.0);
-            theme::card(ui, theme::BORDER, |ui| {
+            theme::card(ui, theme::pal().border, |ui| {
                 ui.horizontal(|ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.add(egui::Button::new(t("Only one")).min_size(vec2(0.0, 22.0))).clicked() { app.place.pool.clear(); }
-                        ui.add(egui::Label::new(RichText::new(tf("One of the {0} models selected in the Content Browser is placed at random.", &[&pool.to_string()])).small().color(theme::TEXT_DIM)).wrap());
+                        ui.add(egui::Label::new(RichText::new(tf("One of the {0} models selected in the Content Browser is placed at random.", &[&pool.to_string()])).small().color(theme::pal().text_dim)).wrap());
                     });
                 });
             });
@@ -1533,10 +1533,10 @@ fn place_mode(app: &mut App, ui: &mut egui::Ui) {
             let room = 115.0 / (app.place.brush_spacing * app.place.brush_spacing).max(0.09);
             if app.place.brush_density > room {
                 ui.add_space(2.0);
-                theme::card(ui, theme::WARN.gamma_multiply(0.75), |ui| {
+                theme::card(ui, theme::pal().warn.gamma_multiply(0.75), |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        ui.colored_label(theme::WARN, icons::WARNING);
-                        ui.add(egui::Label::new(RichText::new(tf("The spacing leaves room for about {0} per 100 m²", &[&format!("{room:.1}")])).small().color(theme::WARN)).wrap());
+                        ui.colored_label(theme::pal().warn, icons::WARNING);
+                        ui.add(egui::Label::new(RichText::new(tf("The spacing leaves room for about {0} per 100 m²", &[&format!("{room:.1}")])).small().color(theme::pal().warn)).wrap());
                     });
                 });
                 ui.add_space(2.0);
@@ -1759,10 +1759,10 @@ fn shapes_mode(app: &mut App, ui: &mut egui::Ui) {
             ui.add_space(4.0);
             let n = app.shape.points.len();
             let text = if n == 0 { t("Click on the map where the shape starts.") } else { tf("{0} points · Enter or a double click finishes · Backspace takes the last back · Esc cancels", &[&n.to_string()]) };
-            theme::card(ui, if n > 0 { theme::ACCENT.gamma_multiply(0.75) } else { theme::BORDER }, |ui| {
+            theme::card(ui, if n > 0 { theme::pal().accent.gamma_multiply(0.75) } else { theme::pal().border }, |ui| {
                 let mut job = egui::text::LayoutJob::default();
-                job.append(icons::POLYGON, 0.0, egui::TextFormat { font_id: egui::FontId::proportional(13.5), color: if n > 0 { theme::ACCENT } else { theme::TEXT_DIM }, ..Default::default() });
-                job.append(&text, 6.0, egui::TextFormat { font_id: egui::FontId::proportional(12.5), color: if n > 0 { theme::TEXT_BRIGHT } else { theme::TEXT }, ..Default::default() });
+                job.append(icons::POLYGON, 0.0, egui::TextFormat { font_id: egui::FontId::proportional(13.5), color: if n > 0 { theme::pal().accent } else { theme::pal().text_dim }, ..Default::default() });
+                job.append(&text, 6.0, egui::TextFormat { font_id: egui::FontId::proportional(12.5), color: if n > 0 { theme::pal().text_bright } else { theme::pal().text }, ..Default::default() });
                 ui.add(egui::Label::new(job).wrap());
             });
             ui.add_space(2.0);
@@ -1834,7 +1834,7 @@ fn keypoints_list_ui(app: &mut App, ui: &mut egui::Ui) {
     let mut jump: Option<(f32, f32)> = None;
     egui::ScrollArea::vertical().id_salt("keypoints").max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
         for (i, name, kind, show, x, z) in items {
-            let tint = if show { theme::KIND_POINT } else { theme::TEXT_DIM };
+            let tint = if show { theme::pal().kind_point } else { theme::pal().text_dim };
             let r = theme::list_row(ui, app.shape.keypoint == Some(i), icons::MAP_PIN, tint, name.as_str(), &kind);
             if r.clicked() { app.shape.keypoint = Some(i); }
             if r.double_clicked() { jump = Some((x, z)); }
@@ -1861,7 +1861,7 @@ fn keypoint_details_ui(app: &mut App, ui: &mut egui::Ui) {
     {
         let doc = app.doc.as_mut().unwrap();
         let mut k = doc.world.keypoints[i].clone();
-        theme::details_head(ui, icons::MAP_PIN, theme::KIND_POINT, &k.name, &k.kind);
+        theme::details_head(ui, icons::MAP_PIN, theme::pal().kind_point, &k.name, &k.kind);
         ui.add_space(4.0);
         row(ui, &t("Name"), |ui| {
             ui.add_sized([ui.available_width(), 22.0], egui::TextEdit::singleline(&mut k.name));
@@ -1931,10 +1931,10 @@ fn shape_details(app: &mut App, ui: &mut egui::Ui) {
     use dz_core::shapes::ShapeKind;
     let count = app.shape.selection.len();
     if count == 0 {
-        theme::card(ui, theme::BORDER, |ui| {
+        theme::card(ui, theme::pal().border, |ui| {
             let mut job = egui::text::LayoutJob::default();
-            job.append(icons::POLYGON, 0.0, egui::TextFormat { font_id: egui::FontId::proportional(13.5), color: theme::TEXT_DIM, ..Default::default() });
-            job.append(&t("Nothing selected"), 6.0, egui::TextFormat { font_id: icons::strong(13.0), color: theme::TEXT_DIM, ..Default::default() });
+            job.append(icons::POLYGON, 0.0, egui::TextFormat { font_id: egui::FontId::proportional(13.5), color: theme::pal().text_dim, ..Default::default() });
+            job.append(&t("Nothing selected"), 6.0, egui::TextFormat { font_id: icons::strong(13.0), color: theme::pal().text_dim, ..Default::default() });
             ui.label(job);
         });
         return;
@@ -1953,10 +1953,10 @@ fn shape_details(app: &mut App, ui: &mut egui::Ui) {
     let mut remove = false;
     let mut to_line = None;
     if count > 1 {
-        theme::details_head(ui, icons::POLYGON, theme::KIND_SHAPE, &tf("{0} shapes selected", &[&count.to_string()]), names.get(target).map(String::as_str).unwrap_or(""));
+        theme::details_head(ui, icons::POLYGON, theme::pal().kind_shape, &tf("{0} shapes selected", &[&count.to_string()]), names.get(target).map(String::as_str).unwrap_or(""));
     } else {
         let kind_name = match shape.kind { ShapeKind::Point => t("Point"), ShapeKind::Polyline => t("Polyline"), ShapeKind::Polygon => t("Polygon") };
-        theme::details_head(ui, icons::POLYGON, theme::KIND_SHAPE, &kind_name, &tf("{0} points", &[&shape.points.len().to_string()]));
+        theme::details_head(ui, icons::POLYGON, theme::pal().kind_shape, &kind_name, &tf("{0} points", &[&shape.points.len().to_string()]));
         if shape.kind != ShapeKind::Point {
             let mut kind = shape.kind;
             row(ui, &t("Type"), |ui| {
@@ -1980,8 +1980,8 @@ fn shape_details(app: &mut App, ui: &mut egui::Ui) {
     if count == 1 {
         theme::subsection(ui, &tf("{0} points", &[&shape.points.len().to_string()]), shape.points.len() <= 12, |ui| {
             egui::Frame::new()
-                .fill(theme::DARK)
-                .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+                .fill(theme::pal().card)
+                .stroke(egui::Stroke::new(1.0_f32, theme::pal().border))
                 .corner_radius(4)
                 .inner_margin(egui::Margin::same(4))
                 .show(ui, |ui| {
@@ -1990,7 +1990,7 @@ fn shape_details(app: &mut App, ui: &mut egui::Ui) {
                         let marked = app.shape.vertex;
                         for (i, p) in shape.points.iter_mut().enumerate() {
                             let is_marked = marked == Some(i);
-                            let bg = if is_marked { theme::ACCENT_SOFT } else if i % 2 == 1 { theme::ROW_ALT } else { Color32::TRANSPARENT };
+                            let bg = if is_marked { theme::pal().accent_soft } else if i % 2 == 1 { theme::pal().row_alt } else { Color32::TRANSPARENT };
                             egui::Frame::new().fill(bg).corner_radius(2).inner_margin(egui::Margin::symmetric(3, 1)).show(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 4.0;
@@ -2024,7 +2024,7 @@ fn shape_details(app: &mut App, ui: &mut egui::Ui) {
         if r.clicked() { select_inside = Some(ui.input(|i| i.modifiers.shift)); }
     }
     let w = ui.available_width();
-    if ui.add(egui::Button::new(RichText::new(icons::with(icons::TRASH, &t("Delete shape"))).color(Color32::from_rgb(235, 110, 100))).min_size(vec2(w, 24.0))).clicked() { remove = true; }
+    if ui.add(egui::Button::new(RichText::new(icons::with(icons::TRASH, &t("Delete shape"))).color(theme::pal().danger)).min_size(vec2(w, 24.0))).clicked() { remove = true; }
     if changed {
         layers[first.0].shapes[first.1] = shape;
         let doc = app.doc.as_mut().unwrap();
@@ -2142,10 +2142,10 @@ pub(crate) fn routing_bridge_fields(ui: &mut egui::Ui, r: &mut dayz_road_tool::d
 fn route_details(app: &mut App, ui: &mut egui::Ui) {
     let Some(index) = app.line.selected_route.filter(|i| app.doc.as_ref().is_some_and(|d| *i < d.world.routes.len())) else {
         section(ui, &icons::with(icons::ROAD_HORIZON, &t("Selected route")), true, |ui| {
-            theme::card(ui, theme::BORDER, |ui| {
+            theme::card(ui, theme::pal().border, |ui| {
                 let mut job = egui::text::LayoutJob::default();
-                job.append(icons::ROAD_HORIZON, 0.0, egui::TextFormat { font_id: egui::FontId::proportional(13.5), color: theme::TEXT_DIM, ..Default::default() });
-                job.append(&t("Click a route on the map to edit it."), 6.0, egui::TextFormat { font_id: egui::FontId::proportional(12.5), color: theme::TEXT_DIM, ..Default::default() });
+                job.append(icons::ROAD_HORIZON, 0.0, egui::TextFormat { font_id: egui::FontId::proportional(13.5), color: theme::pal().text_dim, ..Default::default() });
+                job.append(&t("Click a route on the map to edit it."), 6.0, egui::TextFormat { font_id: egui::FontId::proportional(12.5), color: theme::pal().text_dim, ..Default::default() });
                 ui.add(egui::Label::new(job).wrap());
             });
         });
@@ -2167,7 +2167,7 @@ fn route_details(app: &mut App, ui: &mut egui::Ui) {
         });
         let mut method = route.method;
         ui.add_space(2.0);
-        ui.label(RichText::new(t("Edit as")).small().color(theme::TEXT_DIM));
+        ui.label(RichText::new(t("Edit as")).small().color(theme::pal().text_dim));
         ui.horizontal_wrapped(|ui| {
             for (m, g, n, tip) in draw_methods() {
                 ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
@@ -2196,7 +2196,7 @@ fn route_details(app: &mut App, ui: &mut egui::Ui) {
             });
         }
         let w = ui.available_width();
-        if ui.add(egui::Button::new(RichText::new(icons::with(icons::TRASH, &t("Delete route"))).color(Color32::from_rgb(235, 110, 100))).min_size(vec2(w, 24.0))).clicked() { action = 4; }
+        if ui.add(egui::Button::new(RichText::new(icons::with(icons::TRASH, &t("Delete route"))).color(theme::pal().danger)).min_size(vec2(w, 24.0))).clicked() { action = 4; }
     });
     if app.doc.as_ref().unwrap().world.routes[index].method == RoadDraw::Parts {
         section(ui, &icons::with(icons::PUZZLE_PIECE, &t("Pieces")), true, |ui| {
@@ -2217,10 +2217,10 @@ fn route_details(app: &mut App, ui: &mut egui::Ui) {
             if app.road_parts.open.is_some() {
                 parts_panel(app, ui);
             } else {
-                theme::card(ui, theme::WARN.gamma_multiply(0.75), |ui| {
+                theme::card(ui, theme::pal().warn.gamma_multiply(0.75), |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        ui.colored_label(theme::WARN, icons::WARNING);
-                        ui.add(egui::Label::new(RichText::new(t("This route keeps no pieces to go on from. Fit it again with points first.")).small().color(theme::WARN)).wrap());
+                        ui.colored_label(theme::pal().warn, icons::WARNING);
+                        ui.add(egui::Label::new(RichText::new(t("This route keeps no pieces to go on from. Fit it again with points first.")).small().color(theme::pal().warn)).wrap());
                     });
                 });
             }
@@ -2234,11 +2234,11 @@ fn route_details(app: &mut App, ui: &mut egui::Ui) {
                 let start_on = app.line.extend == Some(true);
                 let end_on = app.line.extend == Some(false);
                 let w0 = c[0].available_width();
-                if c[0].add(egui::Button::new(RichText::new(icons::with(icons::ARROW_LINE_LEFT, &t("Extend start"))).color(if start_on { Color32::WHITE } else { theme::TEXT })).fill(if start_on { theme::ACCENT } else { theme::SECTION }).min_size(vec2(w0, 24.0))).clicked() {
+                if c[0].add(egui::Button::new(RichText::new(icons::with(icons::ARROW_LINE_LEFT, &t("Extend start"))).color(if start_on { theme::pal().on_accent } else { theme::pal().text })).fill(if start_on { theme::pal().accent } else { theme::pal().section }).min_size(vec2(w0, 24.0))).clicked() {
                     app.line.extend = if start_on { None } else { Some(true) };
                 }
                 let w1 = c[1].available_width();
-                if c[1].add(egui::Button::new(RichText::new(icons::with(icons::ARROW_LINE_RIGHT, &t("Extend end"))).color(if end_on { Color32::WHITE } else { theme::TEXT })).fill(if end_on { theme::ACCENT } else { theme::SECTION }).min_size(vec2(w1, 24.0))).clicked() {
+                if c[1].add(egui::Button::new(RichText::new(icons::with(icons::ARROW_LINE_RIGHT, &t("Extend end"))).color(if end_on { theme::pal().on_accent } else { theme::pal().text })).fill(if end_on { theme::pal().accent } else { theme::pal().section }).min_size(vec2(w1, 24.0))).clicked() {
                     app.line.extend = if end_on { None } else { Some(false) };
                 }
             });
@@ -2256,8 +2256,8 @@ fn route_details(app: &mut App, ui: &mut egui::Ui) {
             let route = &mut app.doc.as_mut().unwrap().world.routes[index];
             let removable = route.points.len() > 2;
             egui::Frame::new()
-                .fill(theme::DARK)
-                .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+                .fill(theme::pal().card)
+                .stroke(egui::Stroke::new(1.0_f32, theme::pal().border))
                 .corner_radius(4)
                 .inner_margin(egui::Margin::same(4))
                 .show(ui, |ui| {
@@ -2265,7 +2265,7 @@ fn route_details(app: &mut App, ui: &mut egui::Ui) {
                         ui.spacing_mut().item_spacing.y = 2.0;
                         for (i, p) in route.points.iter_mut().enumerate() {
                             let is_marked = marked == Some(i);
-                            let bg = if is_marked { theme::ACCENT_SOFT } else if i % 2 == 1 { theme::ROW_ALT } else { Color32::TRANSPARENT };
+                            let bg = if is_marked { theme::pal().accent_soft } else if i % 2 == 1 { theme::pal().row_alt } else { Color32::TRANSPARENT };
                             egui::Frame::new().fill(bg).corner_radius(2).inner_margin(egui::Margin::symmetric(3, 1)).show(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 4.0;
@@ -2356,8 +2356,8 @@ fn crossroad_fields(app: &mut App, ui: &mut egui::Ui, index: usize) {
     ui.add_space(4.0);
     let armed = app.line.crossroad_armed;
     let w = ui.available_width();
-    let btn = egui::Button::new(RichText::new(icons::with(icons::GIT_FORK, &t("Put in a crossroad"))).color(if armed { Color32::WHITE } else { theme::TEXT }))
-        .fill(if armed { theme::ACCENT } else { theme::SECTION })
+    let btn = egui::Button::new(RichText::new(icons::with(icons::GIT_FORK, &t("Put in a crossroad"))).color(if armed { theme::pal().on_accent } else { theme::pal().text }))
+        .fill(if armed { theme::pal().accent } else { theme::pal().section })
         .min_size(vec2(w, 24.0));
     if ui.add(btn).on_hover_text(t("Click on the route where the crossroad goes; its side arm faces the side you click. The route is laid again as two roads leaving the crossroad.")).clicked() {
         app.line.crossroad_armed = !armed;
@@ -2365,10 +2365,10 @@ fn crossroad_fields(app: &mut App, ui: &mut egui::Ui, index: usize) {
     }
     if armed {
         ui.add_space(4.0);
-        theme::card(ui, theme::WARN.gamma_multiply(0.75), |ui| {
+        theme::card(ui, theme::pal().warn.gamma_multiply(0.75), |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.colored_label(theme::WARN, icons::GIT_FORK);
-                ui.add(egui::Label::new(RichText::new(t("Click on the route where the crossroad goes (Esc cancels).")).small().color(theme::WARN)).wrap());
+                ui.colored_label(theme::pal().warn, icons::GIT_FORK);
+                ui.add(egui::Label::new(RichText::new(t("Click on the route where the crossroad goes (Esc cancels).")).small().color(theme::pal().warn)).wrap());
             });
         });
     }
@@ -2394,10 +2394,10 @@ fn parts_panel(app: &mut App, ui: &mut egui::Ui) {
     let d = &app.road_parts;
     let editing = d.target.is_some();
     let stage = if editing { t("Lay pieces at the open end or take them away, then apply.") } else if d.open.is_some() { t("Choose a piece and click on the map (or press its key) to lay it.") } else if d.start.is_some() { t("Click where the road heads.") } else { t("Click where the road starts.") };
-    theme::card(ui, if d.open.is_some() { theme::ACCENT.gamma_multiply(0.75) } else { theme::BORDER }, |ui| {
+    theme::card(ui, if d.open.is_some() { theme::pal().accent.gamma_multiply(0.75) } else { theme::pal().border }, |ui| {
         let mut job = egui::text::LayoutJob::default();
-        job.append(icons::PUZZLE_PIECE, 0.0, egui::TextFormat { font_id: egui::FontId::proportional(13.5), color: if d.open.is_some() { theme::ACCENT } else { theme::TEXT_DIM }, ..Default::default() });
-        job.append(&stage, 6.0, egui::TextFormat { font_id: egui::FontId::proportional(12.5), color: if d.open.is_some() { theme::TEXT_BRIGHT } else { theme::TEXT }, ..Default::default() });
+        job.append(icons::PUZZLE_PIECE, 0.0, egui::TextFormat { font_id: egui::FontId::proportional(13.5), color: if d.open.is_some() { theme::pal().accent } else { theme::pal().text_dim }, ..Default::default() });
+        job.append(&stage, 6.0, egui::TextFormat { font_id: egui::FontId::proportional(12.5), color: if d.open.is_some() { theme::pal().text_bright } else { theme::pal().text }, ..Default::default() });
         ui.add(egui::Label::new(job).wrap());
     });
     key_hints(ui, &[
@@ -2418,16 +2418,16 @@ fn parts_panel(app: &mut App, ui: &mut egui::Ui) {
     });
     let list = crate::road_draw::choices(&app.road_catalog, &crate::road_draw::family_of(app));
     if list.is_empty() {
-        theme::card(ui, theme::WARN.gamma_multiply(0.75), |ui| {
+        theme::card(ui, theme::pal().warn.gamma_multiply(0.75), |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.colored_label(theme::WARN, icons::WARNING);
-                ui.add(egui::Label::new(RichText::new(t("No pieces of this road type are loaded")).small().color(theme::WARN)).wrap());
+                ui.colored_label(theme::pal().warn, icons::WARNING);
+                ui.add(egui::Label::new(RichText::new(t("No pieces of this road type are loaded")).small().color(theme::pal().warn)).wrap());
             });
         });
     } else {
         egui::Frame::new()
-            .fill(theme::DARK)
-            .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+            .fill(theme::pal().card)
+            .stroke(egui::Stroke::new(1.0_f32, theme::pal().border))
             .corner_radius(4)
             .inner_margin(egui::Margin::same(3))
             .show(ui, |ui| {
@@ -2437,7 +2437,7 @@ fn parts_panel(app: &mut App, ui: &mut egui::Ui) {
                         let turn = crate::road_draw::turn_of(c).abs();
                         let right = if c.category == 4 { format!("{turn:.1}°  {:.1} m", c.model.length) } else { format!("{:.1} m", c.model.length) };
                         let chosen = app.road_parts.next.as_ref() == Some(&c.path);
-                        let r = theme::list_row(ui, chosen, icons::PUZZLE_PIECE, theme::KIND_ROAD, name.as_str(), &right);
+                        let r = theme::list_row(ui, chosen, icons::PUZZLE_PIECE, theme::pal().kind_road, name.as_str(), &right);
                         if r.clicked() { app.road_parts.next = Some(c.path.clone()); }
                         if r.double_clicked() { crate::road_draw::add_piece(app); }
                     }
@@ -2446,7 +2446,7 @@ fn parts_panel(app: &mut App, ui: &mut egui::Ui) {
     }
     let laid = app.road_parts.parts.iter().filter(|p| !dayz_road_tool::roads::is_cap(p, &app.road_catalog)).count();
     ui.add_space(2.0);
-    ui.label(RichText::new(tf("{0} pieces laid", &[&laid.to_string()])).small().color(theme::TEXT_DIM));
+    ui.label(RichText::new(tf("{0} pieces laid", &[&laid.to_string()])).small().color(theme::pal().text_dim));
     theme::button_columns(ui, 2, |c| {
         let w0 = c[0].available_width();
         if c[0].add_enabled(app.road_parts.open.is_some(), egui::Button::new(icons::with(icons::PLUS, &t("Lay"))).min_size(vec2(w0, 24.0))).clicked() { crate::road_draw::add_piece(app); }
@@ -2456,7 +2456,7 @@ fn parts_panel(app: &mut App, ui: &mut egui::Ui) {
     let finish = if editing { t("Apply") } else { t("Finish the road") };
     let w = ui.available_width();
     let finish_btn = if laid > 0 {
-        egui::Button::new(RichText::new(icons::with(icons::CHECK, &finish)).color(Color32::WHITE)).fill(theme::ACCENT).stroke(egui::Stroke::NONE).min_size(vec2(w, 24.0))
+        egui::Button::new(RichText::new(icons::with(icons::CHECK, &finish)).color(theme::pal().on_accent)).fill(theme::pal().accent).stroke(egui::Stroke::NONE).min_size(vec2(w, 24.0))
     } else {
         egui::Button::new(icons::with(icons::CHECK, &finish)).min_size(vec2(w, 24.0))
     };
@@ -2477,7 +2477,7 @@ fn lines_tool_panel(app: &mut App, ui: &mut egui::Ui) {
                 LineAction::Plain => t("Line to shapes"),
                 _ => t("More"),
             };
-            let button = egui::Button::new(egui::RichText::new(format!("{label} ⏷")).color(if other { Color32::WHITE } else { theme::TEXT })).fill(if other { theme::ACCENT } else { theme::SECTION }).min_size(vec2(56.0, 50.0)).corner_radius(4);
+            let button = egui::Button::new(egui::RichText::new(format!("{label} ⏷")).color(if other { theme::pal().on_accent } else { theme::pal().text })).fill(if other { theme::pal().accent } else { theme::pal().section }).min_size(vec2(56.0, 50.0)).corner_radius(4);
             egui::menu::menu_custom_button(ui, button, |ui| {
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                 if ui.selectable_label(app.line.action == LineAction::Fence, t("Objects along a line")).on_hover_text(t("Places one model at even spacing along a clicked line, once. The Line generators do the same with more options and can be run again.")).clicked() { app.line.action = LineAction::Fence; ui.close_menu(); }
@@ -2538,10 +2538,10 @@ pub(crate) fn route_across_fields(app: &mut App, ui: &mut egui::Ui) {
 pub(crate) fn drawing_status(app: &mut App, ui: &mut egui::Ui) {
     let n = app.line.points.len();
     let text = if n == 0 { t(if app.line.action == LineAction::Road { "Click on the map where the road starts." } else { "Click on the map where the line starts." }) } else { tf("{0} points · Enter finishes · Backspace takes the last back · Esc cancels", &[&n.to_string()]) };
-    theme::card(ui, if n > 0 { theme::ACCENT.gamma_multiply(0.75) } else { theme::BORDER }, |ui| {
+    theme::card(ui, if n > 0 { theme::pal().accent.gamma_multiply(0.75) } else { theme::pal().border }, |ui| {
         let mut job = egui::text::LayoutJob::default();
-        job.append(icons::PATH, 0.0, egui::TextFormat { font_id: egui::FontId::proportional(13.5), color: if n > 0 { theme::ACCENT } else { theme::TEXT_DIM }, ..Default::default() });
-        job.append(&text, 6.0, egui::TextFormat { font_id: egui::FontId::proportional(12.5), color: if n > 0 { theme::TEXT_BRIGHT } else { theme::TEXT }, ..Default::default() });
+        job.append(icons::PATH, 0.0, egui::TextFormat { font_id: egui::FontId::proportional(13.5), color: if n > 0 { theme::pal().accent } else { theme::pal().text_dim }, ..Default::default() });
+        job.append(&text, 6.0, egui::TextFormat { font_id: egui::FontId::proportional(12.5), color: if n > 0 { theme::pal().text_bright } else { theme::pal().text }, ..Default::default() });
         ui.add(egui::Label::new(job).wrap());
     });
     ui.add_space(2.0);
@@ -2633,7 +2633,7 @@ pub(crate) fn right_panel(app: &mut App, ui: &mut egui::Ui) {
 /// once something is in it.
 pub(crate) fn outliner_section(fold: Option<bool>, salt: &str, title: String, empty: bool) -> egui::CollapsingHeader {
     let text = RichText::new(title).family(egui::FontFamily::Name(icons::STRONG.into()));
-    let text = if empty { text.color(theme::TEXT_DIM) } else { text.color(theme::TEXT_BRIGHT) };
+    let text = if empty { text.color(theme::pal().text_dim) } else { text.color(theme::pal().text_bright) };
     egui::CollapsingHeader::new(text).id_salt(("outliner", salt, empty)).default_open(!empty).open(fold)
 }
 
@@ -2739,7 +2739,7 @@ fn outliner(app: &mut App, ui: &mut egui::Ui) {
                         return;
                     }
                     let label = if *enabled { RichText::new(name.as_str()) } else { RichText::new(name.as_str()).weak() };
-                    let row = theme::list_row(ui, app.selected_modifier == Some(*id), icons::MOUNTAINS, if *enabled { theme::KIND_TERRAIN } else { theme::TEXT_DIM }, label, "");
+                    let row = theme::list_row(ui, app.selected_modifier == Some(*id), icons::MOUNTAINS, if *enabled { theme::pal().kind_terrain } else { theme::pal().text_dim }, label, "");
                     if row.clicked() { select_modifier = Some(*id); }
                     row.context_menu(|ui| {
                         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
@@ -2793,7 +2793,7 @@ fn outliner(app: &mut App, ui: &mut egui::Ui) {
                     }
                     continue;
                 }
-                let row = theme::list_row(ui, app.line.selected_route == Some(*i), icons::ROAD_HORIZON, theme::KIND_ROAD, name.as_str(), family);
+                let row = theme::list_row(ui, app.line.selected_route == Some(*i), icons::ROAD_HORIZON, theme::pal().kind_road, name.as_str(), family);
                 if row.clicked() { select_route = Some(*i); }
                 row.context_menu(|ui| {
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
@@ -2811,7 +2811,7 @@ fn outliner(app: &mut App, ui: &mut egui::Ui) {
         });
         outliner_section(fold, "Key points", icons::with(icons::MAP_PIN, &tf("Key points ({0})", &[&keypoints.len().to_string()])), keypoints.is_empty()).show(ui, |ui| {
             for (i, name) in keypoints.iter().filter(|(_, n)| n.to_ascii_lowercase().contains(&filter)) {
-                let row = theme::list_row(ui, app.shape.keypoint == Some(*i), icons::MAP_PIN, theme::KIND_POINT, name.as_str(), "");
+                let row = theme::list_row(ui, app.shape.keypoint == Some(*i), icons::MAP_PIN, theme::pal().kind_point, name.as_str(), "");
                 if row.clicked() { select_keypoint = Some(*i); }
                 row.context_menu(|ui| {
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
@@ -2839,7 +2839,7 @@ fn outliner(app: &mut App, ui: &mut egui::Ui) {
                         return;
                     }
                     let label = RichText::new(name);
-                    let row = theme::list_row(ui, active_shape == *i, icons::POLYGON, theme::KIND_SHAPE, if *visible { label } else { label.weak() }, &count.to_string());
+                    let row = theme::list_row(ui, active_shape == *i, icons::POLYGON, theme::pal().kind_shape, if *visible { label } else { label.weak() }, &count.to_string());
                     if row.clicked() { shape_action = Some(ShapeAction::Active(*i)); }
                     if let Some(p) = row.dnd_release_payload::<(usize, usize)>() { shape_move = Some((p.0, p.1, *i)); }
                     row.context_menu(|ui| { ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
@@ -2867,7 +2867,7 @@ fn outliner(app: &mut App, ui: &mut egui::Ui) {
                             for (s, kind, n) in list {
                                 let kind = match kind { dz_core::shapes::ShapeKind::Point => t("Point"), dz_core::shapes::ShapeKind::Polyline => t("Polyline"), dz_core::shapes::ShapeKind::Polygon => t("Polygon") };
                                 let selected = app.shape.selection.contains(&(*i, *s));
-                                let r = theme::list_row(ui, selected, "", theme::KIND_SHAPE, format!("{}  {kind}", s + 1), &n.to_string()).interact(egui::Sense::click_and_drag());
+                                let r = theme::list_row(ui, selected, "", theme::pal().kind_shape, format!("{}  {kind}", s + 1), &n.to_string()).interact(egui::Sense::click_and_drag());
                                 if r.clicked() { shape_pick = Some((*i, *s, ui.input(|i| i.modifiers.shift || i.modifiers.command))); }
                                 r.dnd_set_drag_payload((*i, *s));
                                 r.context_menu(|ui| {
@@ -2916,7 +2916,7 @@ fn outliner(app: &mut App, ui: &mut egui::Ui) {
                     let mut text = RichText::new(format!("{}{}", l.name, by(&l.owner)));
                     if !layer_open[i] { text = text.weak(); }
                     if !l.export { text = text.italics(); }
-                    let row = theme::list_row(ui, active == id, icons::STACK, theme::KIND_LAYER, text, &counts.get(i).copied().unwrap_or(0).to_string()).on_hover_text(t("Click: active layer (new objects go here). Ctrl+click: turn editing on or off."));
+                    let row = theme::list_row(ui, active == id, icons::STACK, theme::pal().kind_layer, text, &counts.get(i).copied().unwrap_or(0).to_string()).on_hover_text(t("Click: active layer (new objects go here). Ctrl+click: turn editing on or off."));
                     if row.clicked() {
                         layer_action = Some(if ui.input(|i| i.modifiers.command) { LayerAction::Editable(id) } else { LayerAction::Active(id) });
                     }
@@ -2948,7 +2948,7 @@ fn outliner(app: &mut App, ui: &mut egui::Ui) {
                 let name = paths[k].rsplit('\\').next().unwrap_or(&paths[k]);
                 if !filter.is_empty() && !name.contains(&filter) { continue; }
                 let lit = selected_models.contains(m);
-                let row = theme::list_row(ui, lit, icons::CUBE, theme::KIND_MODEL, name, &format!("×{count}")).on_hover_text(&paths[k]);
+                let row = theme::list_row(ui, lit, icons::CUBE, theme::pal().kind_model, name, &format!("×{count}")).on_hover_text(&paths[k]);
                 if lit && scroll && !scrolled {
                     row.scroll_to_me(Some(egui::Align::Center));
                     scrolled = true;
@@ -3117,7 +3117,7 @@ fn details(app: &mut App, ui: &mut egui::Ui) {
             placement_section(app, ui, false);
             replace_section(app, ui);
         } else if app.selection.len() > 1 {
-            theme::details_head(ui, icons::SELECTION, theme::KIND_MODEL, &selected_text(app.selection.len()), "");
+            theme::details_head(ui, icons::SELECTION, theme::pal().kind_model, &selected_text(app.selection.len()), "");
             placement_section(app, ui, true);
             replace_section(app, ui);
         } else {
@@ -3161,10 +3161,10 @@ fn map_summary(app: &App, ui: &mut egui::Ui) {
     let Some(doc) = &app.doc else { return };
     let w = &doc.world;
     ui.add_space(6.0);
-    ui.label(RichText::new(&w.meta.name).strong().color(Color32::WHITE));
+    ui.label(RichText::new(&w.meta.name).strong().color(theme::pal().text_bright));
     let km = w.meta.size_m() / 1000.0;
     egui::Grid::new("map_summary").num_columns(2).spacing(vec2(12.0, 3.0)).show(ui, |ui| {
-        let mut line = |label: String, value: String| { ui.label(RichText::new(label).color(theme::TEXT_DIM)); ui.label(value); ui.end_row(); };
+        let mut line = |label: String, value: String| { ui.label(RichText::new(label).color(theme::pal().text_dim)); ui.label(value); ui.end_row(); };
         line(t("Size"), format!("{km:.2} × {km:.2} km"));
         line(t("Objects"), w.objects.len().to_string());
         line(t("Routes"), w.routes.len().to_string());
@@ -3253,12 +3253,12 @@ fn object_details(app: &mut App, ui: &mut egui::Ui) {
     let mut free_variant = false;
     let file = path.rsplit('\\').next().unwrap_or(&path).to_string();
     let folder = path[..path.len() - file.len()].trim_end_matches('\\').to_string();
-    theme::details_head(ui, icons::CUBE, theme::KIND_MODEL, &file, &folder);
+    theme::details_head(ui, icons::CUBE, theme::pal().kind_model, &file, &folder);
     section(ui, &icons::with(icons::ARROWS_OUT_CARDINAL, &t("Transform")), true, |ui| {
         let [x, y, z] = theme::AXIS;
         done |= theme::vector_row(ui, &t("Location"), &mut [(&mut o.x, 0.1, x, "X".into()), (&mut o.elevation, 0.02, y, t("Elevation")), (&mut o.z, 0.1, z, "Z".into())]);
         done |= theme::vector_row(ui, &t("Rotation"), &mut [(&mut o.yaw, 0.5, y, t("Yaw")), (&mut o.pitch, 0.25, x, t("Pitch")), (&mut o.roll, 0.25, z, t("Roll"))]);
-        done |= theme::vector_row(ui, &t("Scale"), &mut [(&mut o.scale, 0.01, theme::TEXT_DIM, String::new())]);
+        done |= theme::vector_row(ui, &t("Scale"), &mut [(&mut o.scale, 0.01, theme::pal().text_dim, String::new())]);
         ui.add_space(2.0);
         let mut under = o.flags & FLAG_UNDERGROUND != 0;
         if ui.checkbox(&mut under, t("Underground")).changed() { o.flags ^= FLAG_UNDERGROUND; done = true; }
@@ -3273,7 +3273,7 @@ fn object_details(app: &mut App, ui: &mut egui::Ui) {
         let info = app.db.get(&path);
         if dz_core::model_info::stands_on_contacts(&info) && o.flags & FLAG_ABSOLUTE == 0 {
             ui.add_space(2.0);
-            ui.colored_label(theme::WARN, icons::with(icons::INFO, &t("Stands on the ground")))
+            ui.colored_label(theme::pal().warn, icons::with(icons::INFO, &t("Stands on the ground")))
                 .on_hover_text(t("This model has placement = slopelandcontact: the game puts its land contact points on the ground and does not use the elevation, so it cannot be raised or sunk. Its copy without land contact (_nolc) keeps the elevation it is given."));
             if let Some(free) = app.db.free_variant(&path) {
                 let name = free.rsplit('\\').next().unwrap_or(&free).trim_end_matches(".p3d").to_string();
@@ -3393,7 +3393,7 @@ pub(crate) fn bottom_panel(app: &mut App, ui: &mut egui::Ui) {
             let r = tool_button(ui, app.bottom == tab, &icons::with(icon, &t(name)));
             if tab == BottomTab::Output && errors + warnings > 0 {
                 // A mark on the button: red for errors, amber for warnings, with how many.
-                let (n, color, glyph) = if errors > 0 { (errors, theme::ERROR, icons::X_CIRCLE) } else { (warnings, theme::WARN, icons::WARNING) };
+                let (n, color, glyph) = if errors > 0 { (errors, theme::pal().error, icons::X_CIRCLE) } else { (warnings, theme::pal().warn, icons::WARNING) };
                 let text = format!("{glyph} {n}");
                 let galley = ui.painter().layout_no_wrap(text, egui::FontId::proportional(11.0), Color32::BLACK);
                 let pill = egui::Rect::from_min_size(egui::pos2(r.rect.right() - galley.size().x * 0.5 - 6.0, r.rect.top() - 7.0), vec2(galley.size().x + 8.0, 15.0));
@@ -3423,7 +3423,7 @@ pub(crate) fn bottom_panel(app: &mut App, ui: &mut egui::Ui) {
 pub(crate) fn output_log(app: &mut App, ui: &mut egui::Ui) {
     egui::ScrollArea::vertical().stick_to_bottom(true).auto_shrink([false, false]).show_rows(ui, 15.0, app.log.len(), |ui, range| {
         for l in &app.log[range] {
-            let c = match l.level { 2 => theme::ERROR, 1 => theme::WARN, _ => theme::TEXT };
+            let c = match l.level { 2 => theme::pal().error, 1 => theme::pal().warn, _ => theme::pal().text };
             ui.label(RichText::new(&l.text).monospace().color(c));
         }
     });
@@ -3439,7 +3439,7 @@ fn sign_key_row(app: &mut App, ui: &mut egui::Ui) {
             ui.weak(t("Not signed"));
         } else {
             let ok = key.is_file();
-            ui.label(RichText::new(key.display().to_string()).color(if ok { theme::TEXT } else { theme::WARN })).on_hover_text(if ok { String::new() } else { t("The file is not there") });
+            ui.label(RichText::new(key.display().to_string()).color(if ok { theme::pal().text } else { theme::pal().warn })).on_hover_text(if ok { String::new() } else { t("The file is not there") });
         }
         if ui.button(t("Choose key...")).on_hover_text(t("A private key (.biprivatekey) made with DSUtils of DayZ Tools")).clicked() {
             let start = key.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| app.settings.tools.dayz_tools.join("Bin").join("DsUtils"));
@@ -3458,7 +3458,7 @@ fn sign_key_row(app: &mut App, ui: &mut egui::Ui) {
         if public.is_file() {
             ui.weak(tf("Every PBO gets its .bisign; {0} goes into Keys of the mod for servers.", &[&public.file_name().unwrap_or_default().to_string_lossy()]));
         } else {
-            ui.colored_label(theme::WARN, tf("No {0} next to the key: servers need the public key to let the mod in.", &[&public.file_name().unwrap_or_default().to_string_lossy()]));
+            ui.colored_label(theme::pal().warn, tf("No {0} next to the key: servers need the public key to let the mod in.", &[&public.file_name().unwrap_or_default().to_string_lossy()]));
         }
     }
     if changed {
@@ -3489,7 +3489,7 @@ fn build_folders(app: &mut App, ui: &mut egui::Ui) {
             ui.checkbox(&mut b.enabled, "").on_hover_text(t("Build this folder"));
             let missing = !root.join(&b.folder).is_dir();
             let text = format!("{}.pbo  ←  {}", b.pbo_name(&id), b.folder);
-            ui.add(egui::Label::new(if missing { RichText::new(text).color(theme::WARN) } else { RichText::new(text) }).truncate()).on_hover_text(if missing { t("The folder is not on the work drive") } else { b.folder.clone() });
+            ui.add(egui::Label::new(if missing { RichText::new(text).color(theme::pal().warn) } else { RichText::new(text) }).truncate()).on_hover_text(if missing { t("The folder is not on the work drive") } else { b.folder.clone() });
             ui.checkbox(&mut b.binarize, t("Binarise")).on_hover_text(t("Off packs the files as they are, for models that are binarised already"));
             if ui.small_button("✖").on_hover_text(t("Remove from the list")).clicked() { remove = Some(i); }
         }));
@@ -3523,9 +3523,9 @@ pub(crate) fn build_tab(app: &mut App, ui: &mut egui::Ui) {
         egui::ScrollArea::vertical().id_salt("build_steps").auto_shrink([false, false]).show(ui, |ui| {
             let problems = app.settings.tools.check();
             if problems.is_empty() {
-                ui.colored_label(theme::OK, icons::with(icons::CHECK_CIRCLE, &t("DayZ Tools, game and work drive found")));
+                ui.colored_label(theme::pal().ok, icons::with(icons::CHECK_CIRCLE, &t("DayZ Tools, game and work drive found")));
             }
-            for p in problems { ui.colored_label(theme::WARN, p); }
+            for p in problems { ui.colored_label(theme::pal().warn, p); }
             ui.add_space(4.0);
             let free = app.doc.is_some() && app.task.is_none();
             // The steps in order, each with what it does; a later step does the earlier ones too.
@@ -3536,12 +3536,12 @@ pub(crate) fn build_tab(app: &mut App, ui: &mut egui::Ui) {
                     ("3. Build and play", "Builds, then starts a server with the map, and the game if chosen below.", 2),
                 ];
                 for (name, what, k) in steps {
-                    let text = if k == 2 { RichText::new(icons::with(icons::PLAY, &t(name))).color(Color32::WHITE) } else { RichText::new(t(name)) };
-                    let button = if k == 2 { egui::Button::new(text).fill(theme::ACCENT) } else { egui::Button::new(text) };
+                    let text = if k == 2 { RichText::new(icons::with(icons::PLAY, &t(name))).color(theme::pal().on_accent) } else { RichText::new(t(name)) };
+                    let button = if k == 2 { egui::Button::new(text).fill(theme::pal().accent) } else { egui::Button::new(text) };
                     if ui.add_enabled(free, button.min_size(vec2(150.0, 0.0))).clicked() {
                         match k { 0 => app.export_map(false), 1 => app.build(false), _ => app.build(true) }
                     }
-                    ui.label(RichText::new(t(what)).small().color(theme::TEXT_DIM));
+                    ui.label(RichText::new(t(what)).small().color(theme::pal().text_dim));
                     ui.end_row();
                 }
             });
@@ -3588,7 +3588,7 @@ pub(crate) fn build_tab(app: &mut App, ui: &mut egui::Ui) {
         });
         egui::ScrollArea::vertical().id_salt("b").stick_to_bottom(true).auto_shrink([false, false]).show_rows(ui, 14.0, app.log.len(), |ui, range| {
             for l in &app.log[range] {
-                let c = match l.level { 2 => theme::ERROR, 1 => theme::WARN, _ => theme::TEXT };
+                let c = match l.level { 2 => theme::pal().error, 1 => theme::pal().warn, _ => theme::pal().text };
                 ui.label(RichText::new(&l.text).small().monospace().color(c));
             }
         });
@@ -3645,7 +3645,7 @@ fn import_window(app: &mut App, ui: &mut egui::Ui, d: &mut ImportDialog, close: 
     });
     ui.weak(t("Objects of the layers stand on the chosen heightmap, and models that follow the ground (path panels, barriers) come in level when tilted by less than 10°. A built world (WRP) has them as the game shows them."));
     if plan.objects_from_wrp && plan.wrp.is_some() && plan.layers.iter().any(|l| l.import) {
-        ui.colored_label(Color32::from_rgb(235, 170, 70), t("Objects from the WRP and from layers are both chosen; the same objects would come in twice."));
+        ui.colored_label(theme::pal().warn, t("Objects from the WRP and from layers are both chosen; the same objects would come in twice."));
     }
     egui::ScrollArea::vertical().id_salt("import_layers").max_height(190.0).auto_shrink([false, true]).show(ui, |ui| {
         for l in &mut plan.layers {
@@ -3675,7 +3675,7 @@ fn import_window(app: &mut App, ui: &mut egui::Ui, d: &mut ImportDialog, close: 
         }
     });
     if chosen > 0 && plan.libraries.is_empty() {
-        ui.colored_label(Color32::from_rgb(235, 170, 70), t("Without template libraries the layers cannot be matched to models."));
+        ui.colored_label(theme::pal().warn, t("Without template libraries the layers cannot be matched to models."));
     }
     if !plan.lists.is_empty() {
         ui.strong(t("Object lists (TXT)"));
@@ -3860,16 +3860,16 @@ fn dialogs(app: &mut App, ctx: &egui::Context) {
                     ui.add_space(6.0);
                     egui::Frame::new()
                         .fill(Color32::from_rgba_unmultiplied(230, 170, 50, 22))
-                        .stroke(egui::Stroke::new(1.0_f32, theme::WARN))
+                        .stroke(egui::Stroke::new(1.0_f32, theme::pal().warn))
                         .corner_radius(4.0)
                         .inner_margin(egui::Margin::same(8))
                         .show(ui, |ui| {
-                            ui.colored_label(theme::WARN, icons::with(icons::WARNING, &t("After converting, you will no longer be able to adjust it through its original settings (such as generator, stamp, or colour correction parameters).")));
+                            ui.colored_label(theme::pal().warn, icons::with(icons::WARNING, &t("After converting, you will no longer be able to adjust it through its original settings (such as generator, stamp, or colour correction parameters).")));
                         });
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        let btn = egui::Button::new(RichText::new(icons::with(icons::PAINT_BRUSH, &t("Convert to brush"))).color(Color32::WHITE))
-                            .fill(theme::ACCENT);
+                        let btn = egui::Button::new(RichText::new(icons::with(icons::PAINT_BRUSH, &t("Convert to brush"))).color(theme::pal().on_accent))
+                            .fill(theme::pal().accent);
                         if ui.add(btn).clicked() {
                             confirmed = true;
                             close = true;
@@ -3933,7 +3933,7 @@ fn dialogs(app: &mut App, ctx: &egui::Context) {
                         let items: Vec<_> = theme::surface_items(&names, &pics, |k, _| k).into_iter().filter(|i| i.key != layer).collect();
                         theme::search_pick(ui, "delete_layer_into", &mut into_now, None, &items, &|_| None, 200.0);
                     });
-                    ui.colored_label(theme::WARN, t("The removal itself cannot be undone; earlier steps still can. The files of its texture stay on the disk."));
+                    ui.colored_label(theme::pal().warn, t("The removal itself cannot be undone; earlier steps still can. The files of its texture stay on the disk."));
                     ui.horizontal(|ui| {
                         if ui.button(icons::with(icons::TRASH, &t("Delete"))).clicked() { confirmed = true; close = true; }
                         if ui.button(t("Cancel")).clicked() { close = true; }
@@ -4040,7 +4040,7 @@ fn settings_window(app: &mut App, ctx: &egui::Context, open: &mut bool) {
                 for p in SettingsPage::ALL {
                     let (icon, name) = p.title();
                     let warn = (p == SettingsPage::Paths && path_warn) || (p == SettingsPage::Shortcuts && key_warn);
-                    let text = RichText::new(icons::with(icon, &t(name))).color(if warn { theme::WARN } else if page == p { Color32::WHITE } else { theme::TEXT });
+                    let text = RichText::new(icons::with(icon, &t(name))).color(if warn { theme::pal().warn } else if page == p { theme::pal().selected_text } else { theme::pal().text });
                     if ui.add(egui::SelectableLabel::new(page == p, text)).clicked() {
                         if page == SettingsPage::Shortcuts && p != SettingsPage::Shortcuts {
                             app.key_capture = None;
@@ -4105,8 +4105,8 @@ fn settings_paths(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(6.0);
         let problems = app.settings.tools.check();
         let detect_btn = if !problems.is_empty() {
-            egui::Button::new(RichText::new(icons::with(icons::MAGNIFYING_GLASS, &t("Detect automatically"))).color(Color32::WHITE))
-                .fill(theme::ACCENT)
+            egui::Button::new(RichText::new(icons::with(icons::MAGNIFYING_GLASS, &t("Detect automatically"))).color(theme::pal().on_accent))
+                .fill(theme::pal().accent)
                 .stroke(Stroke::NONE)
                 .min_size(egui::vec2(0.0, 24.0))
         } else {
@@ -4122,25 +4122,25 @@ fn settings_paths(app: &mut App, ui: &mut egui::Ui) {
         }
         let problems = app.settings.tools.check();
         ui.add_space(6.0);
-        let col = if problems.is_empty() { theme::OK } else { theme::WARN };
+        let col = if problems.is_empty() { theme::pal().ok } else { theme::pal().warn };
         fit_frame(
             ui,
             egui::Frame::new()
-                .fill(theme::DARK)
+                .fill(theme::pal().card)
                 .stroke(Stroke::new(1.0_f32, col.gamma_multiply(0.7)))
                 .corner_radius(4)
                 .inner_margin(egui::Margin::symmetric(8, 6)),
             |ui| {
                 if problems.is_empty() {
                     ui.horizontal(|ui| {
-                        ui.colored_label(theme::OK, icons::CHECK_CIRCLE);
-                        ui.colored_label(theme::OK, t("All paths found."));
+                        ui.colored_label(theme::pal().ok, icons::CHECK_CIRCLE);
+                        ui.colored_label(theme::pal().ok, t("All paths found."));
                     });
                 } else {
                     for p in problems {
                         ui.horizontal_wrapped(|ui| {
-                            ui.colored_label(theme::WARN, icons::WARNING);
-                            ui.colored_label(theme::WARN, p);
+                            ui.colored_label(theme::pal().warn, icons::WARNING);
+                            ui.colored_label(theme::pal().warn, p);
                         });
                     }
                 }
@@ -4161,9 +4161,10 @@ fn settings_display(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
             });
             if let Some(c) = pick { app.sync_language(&c); }
         });
-        let before = app.settings.ui_scale;
+        let before = (app.settings.ui_scale, app.settings.theme.clone());
         row(ui, &t("Interface scale"), |ui| { ui.add(crate::theme::ValueField::new(&mut app.settings.ui_scale, 0.75..=2.0)); });
-        if before != app.settings.ui_scale { theme::apply(ctx, app.settings.ui_scale); }
+        theme_rows(&mut app.settings.theme, ui);
+        if before != (app.settings.ui_scale, app.settings.theme.clone()) { theme::apply(ctx, app.settings.ui_scale, &app.settings.theme); }
         let hints = format!("{} ({})", t("Show key help"), app.settings.keys.text(crate::keys::Action::ToggleHints));
         if theme::check_row(ui, &mut app.settings.own_title_bar, t("Own title bar"))
             .on_hover_text(t("The menus sit in the title bar, which the editor draws itself. Off, Windows draws its usual title bar."))
@@ -4188,6 +4189,37 @@ fn settings_display(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     });
 }
 
+/// The choice of the theme, its own colours and the accent.
+fn theme_rows(look: &mut crate::palette::ThemeSettings, ui: &mut egui::Ui) {
+    use crate::palette::{windows_look, THEMES};
+    row(ui, &t("Theme"), |ui| {
+        let name = THEMES.iter().find(|(key, _)| *key == look.name).map_or(THEMES[0].1, |th| th.1);
+        egui::ComboBox::from_id_salt("theme").width(ui.available_width().min(220.0)).selected_text(t(name)).show_ui(ui, |ui| {
+            for (key, name) in THEMES {
+                if ui.selectable_label(look.name == key, t(name)).clicked() {
+                    look.choose(key, windows_look());
+                }
+            }
+        });
+    });
+    if look.name == "custom" {
+        row(ui, &t("Background"), |ui| { ui.color_edit_button_srgb(&mut look.background); });
+        row(ui, &t("Text colour"), |ui| { ui.color_edit_button_srgb(&mut look.text); })
+    }
+    row(ui, &t("Accent colour"), |ui| {
+        let choices = [("theme", t("Of the theme")), ("windows", t("Of Windows")), ("own", t("Own"))].map(|(key, name)| (key.to_string(), name, String::new()));
+        let before = look.accent_from.clone();
+        if theme::segmented(ui, &mut look.accent_from, &choices) && before != "own" && look.accent_from == "own" {
+            // Starts from the accent that was in use.
+            let a = theme::pal().accent;
+            look.accent = [a.r(), a.g(), a.b()];
+        }
+        if look.accent_from == "own" {
+            ui.color_edit_button_srgb(&mut look.accent);
+        }
+    });
+}
+
 fn settings_graphics(app: &mut App, ui: &mut egui::Ui) {
     section(ui, &icons::with(icons::SPARKLE, &t("Quality")), true, |ui| {
         let mut current = app.settings.graphics_preset();
@@ -4203,7 +4235,7 @@ fn settings_graphics(app: &mut App, ui: &mut egui::Ui) {
                     }
                 }
                 if current.is_none() {
-                    ui.label(RichText::new(t("Custom")).small().color(theme::TEXT_DIM));
+                    ui.label(RichText::new(t("Custom")).small().color(theme::pal().text_dim));
                 }
             });
         });
@@ -4224,7 +4256,7 @@ fn settings_graphics(app: &mut App, ui: &mut egui::Ui) {
                 (r.full_detail_dist, r.no_detail_dist)
             }).unwrap_or((10.0, 65.0));
             ui.horizontal_wrapped(|ui| {
-                ui.colored_label(Color32::from_rgb(235, 180, 90), tf("Currently overridden by Map config ({0}–{1} m).", &[&format!("{full:.0}"), &format!("{no:.0}")]));
+                ui.colored_label(theme::pal().warn, tf("Currently overridden by Map config ({0}–{1} m).", &[&format!("{full:.0}"), &format!("{no:.0}")]));
                 if ui.small_button(t("Use Editor slider")).clicked() {
                     app.settings.terrain_look_source = crate::settings::PreviewSource::Editor;
                     app.settings.save();
@@ -4293,12 +4325,12 @@ fn settings_backups(app: &mut App, ui: &mut egui::Ui) {
         fit_frame(
             ui,
             egui::Frame::new()
-                .fill(theme::DARK)
-                .stroke(Stroke::new(1.0_f32, theme::BORDER))
+                .fill(theme::pal().card)
+                .stroke(Stroke::new(1.0_f32, theme::pal().border))
                 .corner_radius(4)
                 .inner_margin(egui::Margin::symmetric(8, 6)),
             |ui| {
-                ui.add(egui::Label::new(RichText::new(shown).monospace().color(theme::TEXT_BRIGHT)).truncate());
+                ui.add(egui::Label::new(RichText::new(shown).monospace().color(theme::pal().text_bright)).truncate());
             },
         );
         ui.add_space(4.0);
@@ -4375,7 +4407,7 @@ fn map_config_window(app: &mut App, ctx: &egui::Context, open: &mut bool) {
         .show(ctx, open, |ui| {
         ui.horizontal_wrapped(|ui| {
             if all_cfg_preview {
-                ui.colored_label(Color32::from_rgb(120, 210, 145), t("3D view is previewing all Map config settings live."));
+                ui.colored_label(theme::pal().ok, t("3D view is previewing all Map config settings live."));
                 if ui.small_button(t("Back to Editor preview")).clicked() {
                     preview_action = Some(false);
                 }
@@ -4644,7 +4676,7 @@ fn map_config_window(app: &mut App, ctx: &egui::Context, open: &mut bool) {
             if copied { ui.ctx().copy_text(text.clone()); }
             let braces = text.matches('{').count() as i64 - text.matches('}').count() as i64;
             if braces != 0 {
-                ui.colored_label(Color32::from_rgb(235, 110, 90), tf("The braces do not pair up ({0}); check the extra lines.", &[&braces.to_string()]));
+                ui.colored_label(theme::pal().danger, tf("The braces do not pair up ({0}); check the extra lines.", &[&braces.to_string()]));
             }
             egui::ScrollArea::both().id_salt("cfg_preview").auto_shrink([false, false]).show(ui, |ui| {
                 ui.add(egui::TextEdit::multiline(&mut text).code_editor().interactive(false).desired_width(f32::INFINITY));
@@ -4721,7 +4753,7 @@ fn draw_surface_swatch(ui: &mut egui::Ui, size: f32, thumb: Option<egui::Texture
     match thumb {
         Some(tex) => {
             ui.painter().image(tex, rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
-            ui.painter().rect_stroke(rect, 2.0, Stroke::new(1.0_f32, theme::BORDER), egui::StrokeKind::Inside);
+            ui.painter().rect_stroke(rect, 2.0, Stroke::new(1.0_f32, theme::pal().border), egui::StrokeKind::Inside);
         }
         None => {
             ui.painter().rect_filled(rect, 2.0, Color32::from_rgb(color[0], color[1], color[2]));
@@ -4765,13 +4797,13 @@ fn project_window(app: &mut App, ctx: &egui::Context, open: &mut bool) {
                         icons::with(icon, &t(name))
                     };
                     let color = if p == ProjectPage::TileSurfaces && tile_limit.needs_check {
-                        theme::WARN
+                        theme::pal().warn
                     } else if p == ProjectPage::TileSurfaces && !tile_limit.issues.is_empty() {
-                        theme::ERROR
+                        theme::pal().error
                     } else if page == p {
-                        Color32::WHITE
+                        theme::pal().selected_text
                     } else {
-                        theme::TEXT
+                        theme::pal().text
                     };
                     if ui.add(egui::SelectableLabel::new(page == p, RichText::new(label).color(color))).clicked() {
                         page = p;
@@ -4806,13 +4838,13 @@ fn project_window(app: &mut App, ctx: &egui::Context, open: &mut bool) {
                                 fit_frame(
                                     ui,
                                     egui::Frame::new()
-                                        .fill(theme::DARK)
-                                        .stroke(Stroke::new(1.0_f32, theme::BORDER))
+                                        .fill(theme::pal().card)
+                                        .stroke(Stroke::new(1.0_f32, theme::pal().border))
                                         .corner_radius(4)
                                         .inner_margin(egui::Margin::symmetric(10, 8)),
                                     |ui| {
-                                        ui.label(RichText::new(tf("Terrain {0} × {0}, cell {1} m, map {2} m", &[&m.terrain_size.to_string(), &m.terrain_cell.to_string(), &m.size_m().to_string()])).color(theme::TEXT_BRIGHT));
-                                        ui.label(RichText::new(tf("Land grid {0}, cell {1} m, {2} tiles per side", &[&m.land_size().to_string(), &m.land_cell().to_string(), &m.tiles().to_string()])).color(theme::TEXT_DIM));
+                                        ui.label(RichText::new(tf("Terrain {0} × {0}, cell {1} m, map {2} m", &[&m.terrain_size.to_string(), &m.terrain_cell.to_string(), &m.size_m().to_string()])).color(theme::pal().text_bright));
+                                        ui.label(RichText::new(tf("Land grid {0}, cell {1} m, {2} tiles per side", &[&m.land_size().to_string(), &m.land_cell().to_string(), &m.tiles().to_string()])).color(theme::pal().text_dim));
                                     },
                                 );
                             });
@@ -4857,8 +4889,8 @@ fn project_window(app: &mut App, ctx: &egui::Context, open: &mut bool) {
                                 ui.add_space(4.0);
                                 ui.horizontal(|ui| {
                                     let check_btn = if tile_limit.needs_check {
-                                        egui::Button::new(RichText::new(icons::with(icons::MAGNIFYING_GLASS, &t("Check tiles"))).color(Color32::WHITE))
-                                            .fill(theme::ACCENT)
+                                        egui::Button::new(RichText::new(icons::with(icons::MAGNIFYING_GLASS, &t("Check tiles"))).color(theme::pal().on_accent))
+                                            .fill(theme::pal().accent)
                                             .stroke(Stroke::NONE)
                                             .min_size(egui::vec2(0.0, 24.0))
                                     } else {
@@ -4872,9 +4904,9 @@ fn project_window(app: &mut App, ctx: &egui::Context, open: &mut bool) {
                                         let on = tile_limit.show_pixels;
                                         let eye_btn = egui::Button::new(
                                             RichText::new(icons::with(icons::EYE, &t("Highlight excess pixels")))
-                                                .color(if on { theme::TOGGLE_ON_TEXT } else { theme::TEXT }),
+                                                .color(if on { theme::pal().toggle_on_text } else { theme::pal().text }),
                                         )
-                                        .fill(if on { theme::TOGGLE_ON } else { theme::SECTION })
+                                        .fill(if on { theme::pal().toggle_on } else { theme::pal().section })
                                         .min_size(egui::vec2(0.0, 24.0));
                                         if ui.add(eye_btn).clicked() {
                                             tile_limit.show_pixels = !tile_limit.show_pixels;
@@ -4886,15 +4918,15 @@ fn project_window(app: &mut App, ctx: &egui::Context, open: &mut bool) {
                                 });
                                 // Status banner card
                                 let banner: Option<(Color32, &str, String)> = if tile_limit.needs_check {
-                                    Some((theme::WARN, icons::WARNING, t("Surface limit changed. Run Check tiles to find tiles over the limit.")))
+                                    Some((theme::pal().warn, icons::WARNING, t("Surface limit changed. Run Check tiles to find tiles over the limit.")))
                                 } else if !tile_limit.issues.is_empty() {
                                     let total_px: u64 = tile_limit.issues.iter().map(|i| i.excess_pixels as u64).sum();
-                                    Some((theme::ERROR, icons::WARNING_CIRCLE, tf("{0} tiles over the limit ({1} excess pixels)", &[&tile_limit.issues.len().to_string(), &total_px.to_string()])))
+                                    Some((theme::pal().error, icons::WARNING_CIRCLE, tf("{0} tiles over the limit ({1} excess pixels)", &[&tile_limit.issues.len().to_string(), &total_px.to_string()])))
                                 } else if let Some(rep) = tile_limit.last_report {
                                     if rep.remaining_over == 0 {
-                                        Some((theme::OK, icons::CHECK_CIRCLE, tf("Fixed {0} tiles ({1} pixels changed).", &[&rep.tiles_fixed.to_string(), &rep.pixels_changed.to_string()])))
+                                        Some((theme::pal().ok, icons::CHECK_CIRCLE, tf("Fixed {0} tiles ({1} pixels changed).", &[&rep.tiles_fixed.to_string(), &rep.pixels_changed.to_string()])))
                                     } else {
-                                        Some((theme::WARN, icons::WARNING, tf("Fixed {0} tiles ({1} pixels changed), {2} tiles still over the limit.", &[&rep.tiles_fixed.to_string(), &rep.pixels_changed.to_string(), &rep.remaining_over.to_string()])))
+                                        Some((theme::pal().warn, icons::WARNING, tf("Fixed {0} tiles ({1} pixels changed), {2} tiles still over the limit.", &[&rep.tiles_fixed.to_string(), &rep.pixels_changed.to_string(), &rep.remaining_over.to_string()])))
                                     }
                                 } else {
                                     None
@@ -4904,7 +4936,7 @@ fn project_window(app: &mut App, ctx: &egui::Context, open: &mut bool) {
                                     fit_frame(
                                         ui,
                                         egui::Frame::new()
-                                            .fill(theme::DARK)
+                                            .fill(theme::pal().card)
                                             .stroke(Stroke::new(1.0_f32, col.gamma_multiply(0.7)))
                                             .corner_radius(4)
                                             .inner_margin(egui::Margin::symmetric(8, 6)),
@@ -4931,8 +4963,8 @@ fn project_window(app: &mut App, ctx: &egui::Context, open: &mut bool) {
                                     ui.horizontal_top(|ui| {
                                         // Left pane: scrollable tile list with alternating rows.
                                         egui::Frame::new()
-                                            .fill(theme::DARK)
-                                            .stroke(Stroke::new(1.0_f32, theme::BORDER))
+                                            .fill(theme::pal().card)
+                                            .stroke(Stroke::new(1.0_f32, theme::pal().border))
                                             .corner_radius(4)
                                             .inner_margin(egui::Margin::same(4))
                                             .show(ui, |ui| {
@@ -4943,23 +4975,23 @@ fn project_window(app: &mut App, ctx: &egui::Context, open: &mut bool) {
                                                     ui.spacing_mut().item_spacing.y = 1.0;
                                                     for (idx, issue) in tile_limit.issues.iter().enumerate() {
                                                         let is_sel = tile_limit.selected == Some((issue.col, issue.row));
-                                                        let bg = if is_sel { theme::ACCENT_SOFT } else if idx % 2 == 1 { theme::ROW_ALT } else { Color32::TRANSPARENT };
+                                                        let bg = if is_sel { theme::pal().accent_soft } else if idx % 2 == 1 { theme::pal().row_alt } else { Color32::TRANSPARENT };
                                                         fit_frame(ui, egui::Frame::new().fill(bg).corner_radius(2).inner_margin(egui::Margin::symmetric(4, 2)), |ui| {
                                                             ui.horizontal(|ui| {
-                                                                if ui.add(egui::Button::new(RichText::new(icons::CROSSHAIR).color(if is_sel { Color32::WHITE } else { theme::TEXT_DIM })).frame(false))
+                                                                if ui.add(egui::Button::new(RichText::new(icons::CROSSHAIR).color(if is_sel { theme::pal().selected_text } else { theme::pal().text_dim })).frame(false))
                                                                     .on_hover_text(t("Go to the excess pixels on this tile"))
                                                                     .clicked()
                                                                 {
                                                                     fly_target = Some((issue.col, issue.row, issue.focus_px));
                                                                 }
                                                                 let name = format!("{:03}_{:03}", issue.col, issue.row);
-                                                                let r = ui.add(egui::Label::new(RichText::new(name).monospace().color(if is_sel { Color32::WHITE } else { theme::TEXT_BRIGHT })).sense(egui::Sense::click()));
+                                                                let r = ui.add(egui::Label::new(RichText::new(name).monospace().color(if is_sel { theme::pal().selected_text } else { theme::pal().text_bright })).sense(egui::Sense::click()));
                                                                 if r.clicked() {
                                                                     tile_limit.selected = Some((issue.col, issue.row));
                                                                 }
                                                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                                                     let right_txt = format!("({}/{})  {} px", issue.surfaces.len(), limit, issue.excess_pixels);
-                                                                    let r2 = ui.add(egui::Label::new(RichText::new(right_txt).small().monospace().color(if is_sel { Color32::from_rgb(190, 215, 245) } else { theme::TEXT_DIM })).sense(egui::Sense::click()));
+                                                                    let r2 = ui.add(egui::Label::new(RichText::new(right_txt).small().monospace().color(if is_sel { theme::pal().selected_note } else { theme::pal().text_dim })).sense(egui::Sense::click()));
                                                                     if r2.clicked() {
                                                                         tile_limit.selected = Some((issue.col, issue.row));
                                                                     }
@@ -4972,8 +5004,8 @@ fn project_window(app: &mut App, ctx: &egui::Context, open: &mut bool) {
                                             });
                                         // Right pane: surfaces on the selected tile.
                                         egui::Frame::new()
-                                            .fill(theme::DARK)
-                                            .stroke(Stroke::new(1.0_f32, theme::BORDER))
+                                            .fill(theme::pal().card)
+                                            .stroke(Stroke::new(1.0_f32, theme::pal().border))
                                             .corner_radius(4)
                                             .inner_margin(egui::Margin::same(6))
                                             .show(ui, |ui| {
@@ -4985,7 +5017,7 @@ fn project_window(app: &mut App, ctx: &egui::Context, open: &mut bool) {
                                                     .cloned();
                                                 if let Some(issue) = chosen_issue {
                                                     let tile_name = format!("{:03}_{:03}", issue.col, issue.row);
-                                                    ui.label(RichText::new(tf("Tile {0} surfaces", &[&tile_name])).font(icons::strong(12.5)).color(theme::TEXT_BRIGHT));
+                                                    ui.label(RichText::new(tf("Tile {0} surfaces", &[&tile_name])).font(icons::strong(12.5)).color(theme::pal().text_bright));
                                                     ui.add_space(4.0);
                                                     egui::ScrollArea::vertical().id_salt("tile_selected_surfaces").max_height(166.0).auto_shrink([false, false]).show(ui, |ui| {
                                                         ui.spacing_mut().item_spacing.y = 1.0;
@@ -4995,27 +5027,27 @@ fn project_window(app: &mut App, ctx: &egui::Context, open: &mut bool) {
                                                             let is_excess = issue.excess_layers.contains(&layer);
                                                             let is_prot = tile_limit.options.protected.contains(&layer);
                                                             let is_rem = tile_limit.options.remove_first.contains(&layer);
-                                                            let bg = if idx % 2 == 1 { theme::ROW_ALT } else { Color32::TRANSPARENT };
+                                                            let bg = if idx % 2 == 1 { theme::pal().row_alt } else { Color32::TRANSPARENT };
                                                             fit_frame(ui, egui::Frame::new().fill(bg).corner_radius(2).inner_margin(egui::Margin::symmetric(4, 3)), |ui| {
                                                                 ui.horizontal(|ui| {
                                                                     draw_surface_swatch(ui, 16.0, thumb, lcol);
-                                                                    ui.add(egui::Label::new(RichText::new(lname).color(if is_excess { theme::TEXT_BRIGHT } else { theme::TEXT })).truncate());
-                                                                    ui.label(RichText::new(format!("{count} px")).small().monospace().color(theme::TEXT_DIM));
+                                                                    ui.add(egui::Label::new(RichText::new(lname).color(if is_excess { theme::pal().text_bright } else { theme::pal().text })).truncate());
+                                                                    ui.label(RichText::new(format!("{count} px")).small().monospace().color(theme::pal().text_dim));
                                                                     if is_excess {
-                                                                        ui.colored_label(theme::ERROR, RichText::new(t("to remove")).small());
+                                                                        ui.colored_label(theme::pal().error, RichText::new(t("to remove")).small());
                                                                     } else if is_prot {
-                                                                        ui.colored_label(theme::OK, RichText::new(t("protected")).small());
+                                                                        ui.colored_label(theme::pal().ok, RichText::new(t("protected")).small());
                                                                     }
                                                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                                        let rem_btn = egui::Button::new(RichText::new(icons::TRASH).color(if is_rem { Color32::WHITE } else { theme::TEXT_DIM }))
-                                                                            .fill(if is_rem { theme::ERROR } else { theme::SECTION })
+                                                                        let rem_btn = egui::Button::new(RichText::new(icons::TRASH).color(if is_rem { Color32::WHITE } else { theme::pal().text_dim }))
+                                                                            .fill(if is_rem { theme::pal().error } else { theme::pal().section })
                                                                             .min_size(egui::vec2(22.0, 20.0));
                                                                         if ui.add(rem_btn).on_hover_text(t("Remove first")).clicked() {
                                                                             tile_limit.options.protected.retain(|&x| x != layer);
                                                                             if is_rem { tile_limit.options.remove_first.retain(|&x| x != layer); } else { tile_limit.options.remove_first.push(layer); }
                                                                         }
-                                                                        let prot_btn = egui::Button::new(RichText::new(icons::SHIELD_CHECK).color(if is_prot { Color32::WHITE } else { theme::TEXT_DIM }))
-                                                                            .fill(if is_prot { theme::OK } else { theme::SECTION })
+                                                                        let prot_btn = egui::Button::new(RichText::new(icons::SHIELD_CHECK).color(if is_prot { Color32::WHITE } else { theme::pal().text_dim }))
+                                                                            .fill(if is_prot { theme::pal().ok } else { theme::pal().section })
                                                                             .min_size(egui::vec2(22.0, 20.0));
                                                                         if ui.add(prot_btn).on_hover_text(t("Protect")).clicked() {
                                                                             tile_limit.options.remove_first.retain(|&x| x != layer);
@@ -5088,8 +5120,8 @@ fn project_window(app: &mut App, ctx: &egui::Context, open: &mut bool) {
                                     fit_frame(
                                         ui,
                                         egui::Frame::new()
-                                            .fill(theme::DARK)
-                                            .stroke(Stroke::new(1.0_f32, theme::BORDER))
+                                            .fill(theme::pal().card)
+                                            .stroke(Stroke::new(1.0_f32, theme::pal().border))
                                             .corner_radius(4)
                                             .inner_margin(egui::Margin::same(4)),
                                         |ui| {
@@ -5105,7 +5137,7 @@ fn project_window(app: &mut App, ctx: &egui::Context, open: &mut bool) {
                                                     } else {
                                                         LayerRule::Auto
                                                     };
-                                                    let bg = if idx % 2 == 1 { theme::ROW_ALT } else { Color32::TRANSPARENT };
+                                                    let bg = if idx % 2 == 1 { theme::pal().row_alt } else { Color32::TRANSPARENT };
                                                     fit_frame(ui, egui::Frame::new().fill(bg).corner_radius(2).inner_margin(egui::Margin::symmetric(6, 2)), |ui| {
                                                         ui.horizontal(|ui| {
                                                             draw_surface_swatch(ui, 16.0, thumb, *lcol);
@@ -5147,9 +5179,9 @@ fn project_window(app: &mut App, ctx: &egui::Context, open: &mut bool) {
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     let btn = egui::Button::new(
                                         RichText::new(icons::with(icons::WRENCH, &fix_label))
-                                            .color(if single_ready { Color32::WHITE } else { theme::TEXT_DIM }),
+                                            .color(if single_ready { theme::pal().on_accent } else { theme::pal().text_dim }),
                                     )
-                                    .fill(if single_ready { theme::ACCENT } else { theme::SECTION })
+                                    .fill(if single_ready { theme::pal().accent } else { theme::pal().section })
                                     .stroke(Stroke::NONE)
                                     .min_size(egui::vec2(140.0, 26.0));
                                     let resp = ui.add_enabled(single_ready, btn);

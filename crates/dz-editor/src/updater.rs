@@ -357,7 +357,7 @@ impl Updater {
                         button = button.on_hover_text(e.as_str());
                         if self.manual {
                             ui.colored_label(
-                                egui::Color32::from_rgb(230, 120, 110),
+                                crate::theme::pal().danger,
                                 t("Could not check for updates"),
                             )
                             .on_hover_text(e.as_str());
@@ -423,7 +423,7 @@ impl Updater {
                 });
                 ui.separator();
                 if let Some(e) = &self.error {
-                    ui.colored_label(egui::Color32::from_rgb(230, 120, 110), e.as_str());
+                    ui.colored_label(crate::theme::pal().danger, e.as_str());
                 }
                 ui.horizontal(|ui| match &self.state {
                     State::Available(_) => {

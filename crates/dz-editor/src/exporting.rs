@@ -3,7 +3,7 @@ use crate::app::{App, Dialog, Finish};
 use crate::i18n::{t, tf};
 use crate::icons;
 use crate::theme::{self, check_row, details_head, row, section, segmented, ValueField};
-use eframe::egui::{self, Color32, RichText, Stroke};
+use eframe::egui::{self, RichText, Stroke};
 use dz_core::export_files::*;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -136,7 +136,7 @@ fn part(ui: &mut egui::Ui, only: Option<Part>, me: Part, on: &mut bool, enabled:
         Some(p) if p != me => return,
         Some(_) => {
             egui::Frame::new().inner_margin(egui::Margin { left: 8, right: 8, top: 8, bottom: 4 }).show(ui, |ui| {
-                details_head(ui, me.icon(), theme::ACCENT, &me.title(), hint);
+                details_head(ui, me.icon(), theme::pal().accent, &me.title(), hint);
             });
             ui.add_enabled_ui(enabled, |ui| {
                 section(ui, &icons::with(me.icon(), &me.title()), true, body);
@@ -150,8 +150,8 @@ fn part(ui: &mut egui::Ui, only: Option<Part>, me: Part, on: &mut bool, enabled:
         let mut off = false;
         let active = if enabled { &mut *on } else { &mut off };
         egui::Frame::new()
-            .fill(theme::PANEL)
-            .stroke(Stroke::new(1.0_f32, theme::BORDER))
+            .fill(theme::pal().panel)
+            .stroke(Stroke::new(1.0_f32, theme::pal().border))
             .corner_radius(4.0)
             .inner_margin(egui::Margin::symmetric(8, 6))
             .show(ui, |ui| {
@@ -162,7 +162,7 @@ fn part(ui: &mut egui::Ui, only: Option<Part>, me: Part, on: &mut bool, enabled:
                 if *active && enabled {
                     ui.add_space(4.0);
                     egui::Frame::new()
-                        .fill(theme::BG)
+                        .fill(theme::pal().bg)
                         .corner_radius(3.0)
                         .inner_margin(egui::Margin::symmetric(8, 6))
                         .show(ui, |ui| {
@@ -219,7 +219,7 @@ pub fn window(app: &mut App, ctx: &egui::Context, only: Option<Part>, open: &mut
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .frame(egui::Frame::window(&ctx.style()).inner_margin(egui::Margin::ZERO))
         .show(ctx, |ui| {
-            egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+            egui::Frame::new().fill(theme::pal().bg).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
                 egui::ScrollArea::vertical().max_height(ctx.screen_rect().height() * 0.68).show(ui, |ui| {
                     part(ui, only, Part::Heightmap, &mut s.heightmap_on, true, &t("The terrain as an ESRI ASCII grid, as Terrain Builder and GIS tools read it."), |ui| {
                         let h = &mut s.heightmap;
@@ -406,8 +406,8 @@ pub fn window(app: &mut App, ctx: &egui::Context, only: Option<Part>, open: &mut
 
             // Footer bar matching the editor's native panels
             egui::Frame::new()
-                .fill(theme::PANEL)
-                .stroke(Stroke::new(1.0_f32, theme::BORDER))
+                .fill(theme::pal().panel)
+                .stroke(Stroke::new(1.0_f32, theme::pal().border))
                 .inner_margin(egui::Margin::same(10))
                 .show(ui, |ui| {
                     row(ui, &t("Folder"), |ui| {
@@ -422,8 +422,8 @@ pub fn window(app: &mut App, ctx: &egui::Context, only: Option<Part>, open: &mut
                     ui.add_space(6.0);
                     let ready = (only.is_some() || s.any()) && !s.folder.trim().is_empty();
                     ui.horizontal(|ui| {
-                        let btn = egui::Button::new(RichText::new(icons::with(icons::EXPORT, &t("Export"))).color(Color32::WHITE))
-                            .fill(theme::ACCENT)
+                        let btn = egui::Button::new(RichText::new(icons::with(icons::EXPORT, &t("Export"))).color(theme::pal().on_accent))
+                            .fill(theme::pal().accent)
                             .min_size(egui::vec2(110.0, 26.0));
                         if ui.add_enabled(ready, btn).clicked() {
                             close = true;

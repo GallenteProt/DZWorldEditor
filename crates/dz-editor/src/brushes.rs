@@ -149,7 +149,7 @@ pub fn tip_row(ui: &mut egui::Ui, brushes: &mut Vec<CustomBrush>, shape: &mut Br
             }
         }
         let add_tip = tf("Add your own brushes: grey pictures, white works fully, black not at all. They are copied to {0}", &[&folder().display().to_string()]);
-        if crate::theme::choice(ui, false, add_tip, |p, r, _| { p.text(r.center(), egui::Align2::CENTER_CENTER, crate::icons::PLUS, egui::FontId::proportional(14.0), crate::theme::TEXT); }).clicked() {
+        if crate::theme::choice(ui, false, add_tip, |p, r, _| { p.text(r.center(), egui::Align2::CENTER_CENTER, crate::icons::PLUS, egui::FontId::proportional(14.0), crate::theme::pal().text); }).clicked() {
             if let Some(files) = rfd::FileDialog::new().set_title(t("Choose brush pictures")).add_filter(t("Pictures"), &EXTENSIONS).pick_files() {
                 let (last, problems) = add(brushes, files);
                 if last.is_some() {

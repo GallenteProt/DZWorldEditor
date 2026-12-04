@@ -175,6 +175,13 @@ display and graphics, backups, experimental features and **Shortcuts**. **Keyboa
 opens the shortcuts window directly; both let you search, spot conflicts, change every key and set
 which modifier keys the brushes use.
 
+The colours of the editor are in **Settings > Display**. **Theme** is *Dark* (the default),
+*Light*, *Midnight*, *Olive*, *Like Windows* (light or dark as Windows is set) or *Own colours*,
+where you choose the **Background** and the **Text colour** and the rest is made from them.
+**Accent colour** (what is chosen or active) is the theme's, the one of Windows, or your own.
+A text or accent colour that could not be seen on the background is made lighter or darker. What
+is drawn on the map (gizmos, outlines, labels) keeps its colours in every theme.
+
 ### Build
 
 * **Export files for the PBO**, or **with Terrain Builder sources** as well.

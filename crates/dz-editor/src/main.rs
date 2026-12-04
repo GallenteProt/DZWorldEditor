@@ -22,6 +22,7 @@ mod material_ui;
 mod mission_ui;
 mod models;
 mod occlusion;
+mod palette;
 mod panels;
 mod real_terrain_ui;
 mod render;
@@ -59,6 +60,7 @@ impl eframe::App for Host {
         dayz_road_tool::drive::set(&self.app.settings.tools.work_drive);
         self.app.tick();
         panels::ui(&mut self.app, ctx);
+        theme::follow_windows(ctx, &self.app.settings.theme);
         viewport::run_script(&mut self.app, ctx);
         self.app.handle_screenshots(ctx);
     }

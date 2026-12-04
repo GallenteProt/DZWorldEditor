@@ -3836,7 +3836,7 @@ fn draw_overlays(app: &App, ui: &egui::Ui, v: &View, resp: &egui::Response) {
         }
     }
     if let Some((a, b, _)) = app.shape.boxing {
-        painter.rect(Rect::from_two_pos(a, b), 0.0, Color32::from_rgba_unmultiplied(0, 112, 224, 40), Stroke::new(1.0_f32, theme::ACCENT), egui::StrokeKind::Inside);
+        painter.rect(Rect::from_two_pos(a, b), 0.0, crate::palette::tint(theme::pal().accent, 40), Stroke::new(1.0_f32, theme::pal().accent), egui::StrokeKind::Inside);
     }
     if app.mode == Mode::Shapes && !app.shape.points.is_empty() {
         let col = Color32::from_rgb(255, 120, 40);
@@ -4088,7 +4088,7 @@ fn draw_overlays(app: &App, ui: &egui::Ui, v: &View, resp: &egui::Response) {
     }
     if let Some((a, b, op)) = app.box_select {
         // A box that takes objects out is drawn red.
-        let (line, fill) = if op == BoxOp::Remove { (Color32::from_rgb(230, 80, 70), Color32::from_rgba_unmultiplied(224, 60, 50, 40)) } else { (theme::ACCENT, Color32::from_rgba_unmultiplied(0, 112, 224, 40)) };
+        let (line, fill) = if op == BoxOp::Remove { (Color32::from_rgb(230, 80, 70), Color32::from_rgba_unmultiplied(224, 60, 50, 40)) } else { (theme::pal().accent, crate::palette::tint(theme::pal().accent, 40)) };
         if app.lasso_points.len() >= 2 {
             // The outline drawn so far, closed back to where it began.
             let mut pts = app.lasso_points.clone();
@@ -4186,7 +4186,7 @@ fn fence_openings(app: &App, painter: &egui::Painter, v: &View, ctx: &egui::Cont
         for (k, o) in f.openings.iter().enumerate() {
             let Some(c) = at(gen::point_along(line, o.at)) else { continue };
             let waiting = app.pick_opening == Some((g.id, k));
-            painter.circle_filled(c, if waiting { 9.0 } else { 7.0 }, if waiting { theme::ACCENT } else { color });
+            painter.circle_filled(c, if waiting { 9.0 } else { 7.0 }, if waiting { theme::pal().accent } else { color });
             painter.text(c + vec2(0.0, -12.0), egui::Align2::CENTER_BOTTOM, if o.gate { t("Gate") } else { t("Wicket") }, egui::FontId::proportional(12.0), Color32::WHITE);
         }
     }
@@ -4207,7 +4207,7 @@ fn fence_openings(app: &App, painter: &egui::Painter, v: &View, ctx: &egui::Cont
         }
         if let Some((off, q)) = best.filter(|b| b.0 < 30.0) {
             if let Some(c) = at(q) {
-                painter.circle_stroke(c, 10.0, Stroke::new(2.5_f32, theme::ACCENT));
+                painter.circle_stroke(c, 10.0, Stroke::new(2.5_f32, theme::pal().accent));
                 painter.text(c + vec2(14.0, 0.0), egui::Align2::LEFT_CENTER, format!("{off:.1} m"), egui::FontId::proportional(11.0), Color32::WHITE);
             }
         }
@@ -4226,7 +4226,9 @@ fn view_header(app: &mut App, ui: &mut egui::Ui, rect: Rect, top: bool) {
             ui.selectable_value(shading, s, t(s.name()));
         }
     });
-    child.label(egui::RichText::new(if top { t("Top") } else { t("Perspective") }).color(Color32::WHITE).background_color(Color32::from_black_alpha(100)));
+    // The name of the view lies on the backing of the controls, which is dark or light with the theme.
+    let (name, plate) = if theme::pal().dark { (Color32::WHITE, Color32::from_black_alpha(100)) } else { (theme::pal().text_bright, Color32::TRANSPARENT) };
+    child.label(egui::RichText::new(if top { t("Top") } else { t("Perspective") }).color(name).background_color(plate));
     if top {
         top_view_menu(app, &mut child);
     }
@@ -4241,7 +4243,7 @@ fn view_header(app: &mut App, ui: &mut egui::Ui, rect: Rect, top: bool) {
     }
     let used = child.min_rect();
     let back = Rect::from_min_max(rect.min + vec2(2.0, 2.0), pos2((used.right() + 6.0).min(rect.right() - 2.0), rect.top() + 32.0));
-    ui.painter().set(backing, egui::Shape::rect_filled(back, 3.0, Color32::from_black_alpha(150)));
+    ui.painter().set(backing, egui::Shape::rect_filled(back, 3.0, theme::pal().overlay));
     let cur_shading = if top { app.shading2 } else { app.shading3 };
     let legend = match cur_shading {
         Shading::Slope => Some(t("Slope: <20° cars · 20–42° foot · >42° steep")),
@@ -4511,7 +4513,7 @@ fn camera_menu(app: &mut App, ui: &mut egui::Ui) {
             PreviewSource::MapConfig => {
                 if let Some(r) = &resolved {
                     if !r.has_ocean {
-                        ui.colored_label(Color32::from_rgb(235, 180, 90), t("Ocean is turned off in Map config (hasOcean = 0)."));
+                        ui.colored_label(theme::pal().warn, t("Ocean is turned off in Map config (hasOcean = 0)."));
                     } else {
                         ui.weak(tf("MaxWave {0} m · amp {1} · freq {2} · oct {3}", &[
                             &format!("{:.2}", r.max_wave),
@@ -5174,7 +5176,7 @@ fn draw_view(app: &mut App, ui: &mut egui::Ui, rect: Rect, top: bool) {
     if egui::DragAndDrop::has_any_payload(&ctx) {
         let painter = ui.painter_at(rect);
         let over = resp.contains_pointer();
-        painter.rect_stroke(rect.shrink(1.0), 0.0, Stroke::new(if over { 3.0_f32 } else { 1.5 }, if over { theme::ACCENT } else { Color32::from_rgba_unmultiplied(0, 112, 224, 150) }), egui::StrokeKind::Inside);
+        painter.rect_stroke(rect.shrink(1.0), 0.0, Stroke::new(if over { 3.0_f32 } else { 1.5 }, if over { theme::pal().accent } else { crate::palette::tint(theme::pal().accent, 150) }), egui::StrokeKind::Inside);
         let at = ctx.pointer_latest_pos().filter(|_| over).and_then(|m| {
             let d = app.doc.as_ref()?;
             let (o, dir) = v.ray(m);
@@ -5536,7 +5538,7 @@ fn shortcuts(app: &mut App, ctx: &egui::Context) {
 fn welcome(app: &mut App, ui: &mut egui::Ui) {
     ui.vertical_centered(|ui| {
         ui.add_space(ui.available_height() * 0.22);
-        ui.heading(egui::RichText::new("DZ World Editor").size(30.0).color(Color32::WHITE));
+        ui.heading(egui::RichText::new("DZ World Editor").size(30.0).color(theme::pal().text_bright));
         ui.label(t("DayZ terrain editor"));
         ui.add_space(18.0);
         let size = vec2(280.0, 30.0);
@@ -5564,7 +5566,7 @@ fn welcome(app: &mut App, ui: &mut egui::Ui) {
                             app.open_project(d.clone());
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.add(egui::Button::new(egui::RichText::new(crate::icons::X).small().color(theme::TEXT_DIM)).frame(false))
+                            if ui.add(egui::Button::new(egui::RichText::new(crate::icons::X).small().color(theme::pal().text_dim)).frame(false))
                                 .on_hover_text(t("Remove from recent projects"))
                                 .clicked()
                             {
@@ -5613,7 +5615,7 @@ pub fn central(app: &mut App, ui: &mut egui::Ui) {
     }
     let error = app.renderer.lock().unwrap().error.clone();
     if let Some(e) = error {
-        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, e, egui::FontId::monospace(11.0), theme::ERROR);
+        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, e, egui::FontId::monospace(11.0), theme::pal().error);
     }
 }
 
@@ -5780,7 +5782,7 @@ fn minimap(app: &mut App, ui: &mut egui::Ui, view: Rect) {
         app.settings.save();
     }
     let lit = gr.hovered() || gr.dragged();
-    let gc = if lit { theme::ACCENT } else { Color32::from_gray(200) };
+    let gc = if lit { theme::pal().accent } else { Color32::from_gray(200) };
     for k in 0..3 {
         let o = 3.0 + k as f32 * 4.0;
         painter.line_segment([pos2(grip.right() - o, grip.top() + 1.0), pos2(grip.right() - 1.0, grip.top() + o)], Stroke::new(1.2_f32, gc));
@@ -5793,7 +5795,7 @@ fn minimap(app: &mut App, ui: &mut egui::Ui, view: Rect) {
     for (k, (label, tip)) in [("+", t("Zoom in")), ("\u{2212}", t("Zoom out")), ("\u{27F2}", t("The whole map"))].into_iter().enumerate() {
         let b = Rect::from_min_size(pos2(rect.right() - 20.0, rect.top() + 18.0 + k as f32 * 20.0), vec2(18.0, 18.0));
         let br = ui.interact(b, ui.id().with(("minimap_button", k)), Sense::click()).on_hover_text(tip);
-        painter.rect_filled(b, 3.0, if br.hovered() { theme::ACCENT } else { Color32::from_black_alpha(170) });
+        painter.rect_filled(b, 3.0, if br.hovered() { theme::pal().accent } else { Color32::from_black_alpha(170) });
         painter.text(b.center(), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(13.0), Color32::WHITE);
         if br.clicked() {
             match k {
@@ -5869,7 +5871,7 @@ fn split_view(app: &mut App, ui: &mut egui::Ui, rect: Rect) -> (Rect, Rect) {
         app.settings.save();
     }
     let lit = r.hovered() || r.dragged();
-    ui.painter().rect_filled(bar, 0.0, if lit { theme::ACCENT } else { Color32::from_gray(40) });
+    ui.painter().rect_filled(bar, 0.0, if lit { theme::pal().accent } else { theme::pal().gap });
     (first, second)
 }
 
@@ -6023,6 +6025,16 @@ pub fn run_script(app: &mut App, ctx: &egui::Context) {
         }
         "shadowrange" if nums.len() == 1 => app.settings.lighting.shadow_range = nums[0],
         "lang" => app.sync_language(&arg),
+        // theme name: dark, light, midnight, olive, windows or custom; accent r g b.
+        "theme" => {
+            app.settings.theme.choose(&arg, crate::palette::windows_look());
+            theme::apply(ctx, app.settings.ui_scale, &app.settings.theme);
+        }
+        "accent" if nums.len() == 3 => {
+            app.settings.theme.accent_from = "own".into();
+            app.settings.theme.accent = [nums[0] as u8, nums[1] as u8, nums[2] as u8];
+            theme::apply(ctx, app.settings.ui_scale, &app.settings.theme);
+        }
         "bottom" => app.bottom = if arg == "output" { crate::app::BottomTab::Output } else if arg == "build" { crate::app::BottomTab::Build } else { crate::app::BottomTab::Content },
         "sculpt" if nums.len() >= 2 => {
             let brush = Brush { radius: 200.0, falloff: 0.7, strength: 30.0 };

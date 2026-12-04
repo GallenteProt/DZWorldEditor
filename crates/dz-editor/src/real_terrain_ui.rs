@@ -248,8 +248,8 @@ impl RealPlace {
         }
         let map = (size_m / self.view_mpp) as f32;
         let square = egui::Rect::from_center_size(rect.center(), egui::vec2(map, map));
-        painter.rect_filled(square, 0.0, Color32::from_rgba_unmultiplied(0, 112, 224, 24));
-        painter.rect_stroke(square, 0.0, Stroke::new(2.0_f32, crate::theme::ACCENT), egui::StrokeKind::Middle);
+        painter.rect_filled(square, 0.0, crate::palette::tint(crate::theme::pal().accent, 24));
+        painter.rect_stroke(square, 0.0, Stroke::new(2.0_f32, crate::theme::pal().accent), egui::StrokeKind::Middle);
         if self.loading.is_some() {
             painter.text(rect.left_bottom() + egui::vec2(6.0, -6.0), egui::Align2::LEFT_BOTTOM, t("Loading..."), egui::FontId::proportional(12.0), Color32::from_gray(220));
         }
@@ -374,7 +374,7 @@ pub fn ui(ui: &mut egui::Ui, p: &mut NewProject, families: &[String]) {
                 let px = (size_m / place.mpp as f64).round();
                 let gb = px * px * 3.0 / 1e9;
                 if gb > 0.75 {
-                    ui.colored_label(crate::theme::WARN, tf("A large picture: it needs about {0} GB of memory.", &[&format!("{gb:.1}")]));
+                    ui.colored_label(crate::theme::pal().warn, tf("A large picture: it needs about {0} GB of memory.", &[&format!("{gb:.1}")]));
                 }
             });
             ui.checkbox(&mut place.heights, t("Heights")).on_hover_text(t("From the AWS Terrain Tiles: about 30 m detail (SRTM) in most places, finer in some countries."));
@@ -404,7 +404,7 @@ pub fn ui(ui: &mut egui::Ui, p: &mut NewProject, families: &[String]) {
             let height = if place.heights { height } else { 0 };
             ui.weak(tf("About {0} tiles to download.", &[&(sat + height).to_string()]));
             if let Some(e) = &place.error {
-                ui.colored_label(crate::theme::WARN, e);
+                ui.colored_label(crate::theme::pal().warn, e);
             }
         }));
     });
@@ -431,7 +431,7 @@ fn built_ui(ui: &mut egui::Ui, place: &mut RealPlace, families: &[String]) {
         return;
     }
     if families.is_empty() {
-        ui.colored_label(crate::theme::WARN, t("The road types of the game are not read yet: is the work drive set?"));
+        ui.colored_label(crate::theme::pal().warn, t("The road types of the game are not read yet: is the work drive set?"));
         return;
     }
     if place.roads.families.iter().all(|f| f.is_none()) {

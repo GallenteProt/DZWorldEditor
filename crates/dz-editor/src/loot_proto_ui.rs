@@ -435,7 +435,7 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
             if split_resp.dragged() {
                 app.loot_proto.panel_width = (app.loot_proto.panel_width + split_resp.drag_delta().x).clamp(260.0, max_left);
             }
-            let bar_col = if split_resp.hovered() || split_resp.dragged() { theme::ACCENT } else { theme::BORDER };
+            let bar_col = if split_resp.hovered() || split_resp.dragged() { theme::pal().accent } else { theme::pal().border };
             ui.painter().rect_filled(split_rect.shrink2(Vec2::new(2.0, 0.0)), 0.0, bar_col);
 
             // Right column: 3D GPU preview
@@ -1296,8 +1296,8 @@ fn draw_preview_panel(
         } else {
             t("RMB + WASD/QE: fly · Wheel: zoom/speed · MMB: pan · Click: select")
         };
-        ui.add(egui::Label::new(egui::RichText::new(hint).small().color(theme::TEXT_DIM)).truncate());
-        ui.add(egui::Label::new(egui::RichText::new(&st.model).small().color(theme::TEXT_DIM)).truncate());
+        ui.add(egui::Label::new(egui::RichText::new(hint).small().color(theme::pal().text_dim)).truncate());
+        ui.add(egui::Label::new(egui::RichText::new(&st.model).small().color(theme::pal().text_dim)).truncate());
     });
 }
 
@@ -1320,7 +1320,7 @@ fn draw_editor_panel(
     // Scrollable inspector body styled with theme.rs Details widgets
     let mut body_ui = ui.new_child(egui::UiBuilder::new().max_rect(body_rect).layout(egui::Layout::top_down(egui::Align::Min)));
     body_ui.set_clip_rect(body_rect.intersect(ui.clip_rect()));
-    egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin::ZERO).show(&mut body_ui, |ui| {
+    egui::Frame::new().fill(theme::pal().bg).inner_margin(egui::Margin::ZERO).show(&mut body_ui, |ui| {
         ui.set_min_height(body_h);
         ui.set_max_height(body_h);
         egui::ScrollArea::vertical()
@@ -1335,7 +1335,7 @@ fn draw_editor_panel(
                         } else {
                             t("Not yet in mapgroupproto.xml — edit and save to add it.")
                         };
-                        details_head(ui, icons::HOUSE, theme::KIND_MODEL, &st.group.name, &subtitle);
+                        details_head(ui, icons::HOUSE, theme::pal().kind_model, &st.group.name, &subtitle);
                     });
 
                     // ---- Prototype / Group section ----
@@ -1386,10 +1386,10 @@ fn draw_editor_panel(
                                 let count = st.group.containers[i].points.len();
                                 let active = st.selected_container == i;
                                 let text = egui::RichText::new(format!("● {name} ({count})"))
-                                    .color(if active { Color32::WHITE } else { col });
+                                    .color(if active { theme::pal().selected_text } else { col });
                                 let btn = egui::Button::new(text)
-                                    .fill(if active { theme::TOGGLE_ON } else { theme::SECTION })
-                                    .stroke(Stroke::new(1.0_f32, if active { col } else { theme::BORDER }));
+                                    .fill(if active { theme::pal().toggle_on } else { theme::pal().section })
+                                    .stroke(Stroke::new(1.0_f32, if active { col } else { theme::pal().border }));
                                 if ui.add(btn).clicked() {
                                     st.selected_container = i;
                                     st.selected_point = (!st.group.containers[i].points.is_empty()).then_some(0);
@@ -1493,8 +1493,8 @@ fn draw_editor_panel(
 
                             ui.add_space(4.0);
                             egui::Frame::new()
-                                .fill(theme::DARK)
-                                .stroke(Stroke::new(1.0_f32, theme::BORDER))
+                                .fill(theme::pal().card)
+                                .stroke(Stroke::new(1.0_f32, theme::pal().border))
                                 .corner_radius(3)
                                 .inner_margin(egui::Margin::same(2))
                                 .show(ui, |ui| {
@@ -1616,8 +1616,8 @@ fn draw_editor_panel(
                         if !st.group.dispatch.is_empty() {
                             ui.add_space(4.0);
                             egui::Frame::new()
-                                .fill(theme::PANEL)
-                                .stroke(Stroke::new(1.0_f32, theme::BORDER))
+                                .fill(theme::pal().panel)
+                                .stroke(Stroke::new(1.0_f32, theme::pal().border))
                                 .corner_radius(3.0)
                                 .inner_margin(egui::Margin::same(2))
                                 .show(ui, |ui| {
@@ -1653,10 +1653,10 @@ fn draw_editor_panel(
                                 match dispatch_resolved.get(di).and_then(|o| o.as_deref()) {
                                     Some(p) => {
                                         let file = p.rsplit('\\').next().unwrap_or(p);
-                                        ui.colored_label(Color32::from_rgb(120, 215, 145), format!("{}  {file}", icons::CHECK));
+                                        ui.colored_label(theme::pal().ok, format!("{}  {file}", icons::CHECK));
                                     }
                                     None if !pr.kind.trim().is_empty() => {
-                                        ui.colored_label(theme::WARN, t("Model not found in CfgVehicles"));
+                                        ui.colored_label(theme::pal().warn, t("Model not found in CfgVehicles"));
                                     }
                                     None => {}
                                 }
@@ -1705,11 +1705,11 @@ fn draw_editor_panel(
     // Fixed bottom save/close bar pinned to the bottom of the left column
     let mut footer_ui = ui.new_child(egui::UiBuilder::new().max_rect(footer_rect).layout(egui::Layout::top_down(egui::Align::Min)));
     footer_ui.set_clip_rect(footer_rect.intersect(ui.clip_rect()));
-    egui::Frame::new().fill(theme::PANEL).stroke(Stroke::new(1.0_f32, theme::BORDER)).inner_margin(egui::Margin::symmetric(8, 6)).show(&mut footer_ui, |ui| {
+    egui::Frame::new().fill(theme::pal().panel).stroke(Stroke::new(1.0_f32, theme::pal().border)).inner_margin(egui::Margin::symmetric(8, 6)).show(&mut footer_ui, |ui| {
         ui.set_min_width(footer_rect.width() - 16.0);
         ui.horizontal(|ui| {
-            let save_btn = egui::Button::new(egui::RichText::new(icons::with(icons::FLOPPY_DISK, &t("Save to mapgroupproto.xml"))).color(Color32::WHITE))
-                .fill(theme::ACCENT);
+            let save_btn = egui::Button::new(egui::RichText::new(icons::with(icons::FLOPPY_DISK, &t("Save to mapgroupproto.xml"))).color(theme::pal().on_accent))
+                .fill(theme::pal().accent);
             if ui.add(save_btn).clicked() {
                 *save_requested = true;
             }
