@@ -990,9 +990,9 @@ fn lines<'a>(net: &'a RoadNet, styles: &HashMap<String, RoadStyle>) -> Lines<'a>
                 .min_by(|&a, &b| dot(list[a].out, list[m].out).total_cmp(&dot(list[b].out, list[m].out)))
         };
         let main = (0..list.len()).max_by(|&a, &b| {
-            let key = |k: usize| (half(edges[list[k].edge]), partner(k).is_some());
+            let key = |k: usize| (junction::paved(&edges[list[k].edge].family), partner(k).is_some(), half(edges[list[k].edge]));
             let (ka, kb) = (key(a), key(b));
-            ka.0.total_cmp(&kb.0).then(ka.1.cmp(&kb.1)).then_with(|| (edges[list[b].edge].id, list[b].starts).cmp(&(edges[list[a].edge].id, list[a].starts)))
+            ka.0.cmp(&kb.0).then(ka.1.cmp(&kb.1)).then_with(|| ka.2.total_cmp(&kb.2)).then_with(|| (edges[list[b].edge].id, list[b].starts).cmp(&(edges[list[a].edge].id, list[a].starts)))
         });
         // All from one side: the two on the outside make one road round the others.
         let outer = || {
@@ -1274,9 +1274,9 @@ fn junction(node: &NetNode, list: &[Arm], edges: &[&NetEdge], shapes: &mut [Edge
         Some((m, t)) => (m, Some(t)),
         None => {
             let main = (0..n).max_by(|&a, &b| {
-                let key = |k: usize| (out_arms[k].width, partner(k).is_some());
+                let key = |k: usize| (junction::paved(&out_arms[k].family), partner(k).is_some(), out_arms[k].width);
                 let (ka, kb) = (key(a), key(b));
-                ka.0.total_cmp(&kb.0).then(ka.1.cmp(&kb.1)).then_with(|| b.cmp(&a))
+                ka.0.cmp(&kb.0).then(ka.1.cmp(&kb.1)).then_with(|| ka.2.total_cmp(&kb.2)).then_with(|| b.cmp(&a))
             })?;
             (main, partner(main))
         }
@@ -1838,14 +1838,12 @@ mod tests {
         let pieces = pieces(&n, &styles, Some(&textures), &Default::default(), "Map");
         let junction = pieces.iter().find(|p| p.model.lod(LOD_MEMORY).is_none()).expect("a junction");
         let visual = junction.model.lod(0.0).unwrap();
-        // The game's road textures at their own scale, and textures made only for the road ends,
-        // the corners and the paving under them.
+        // A single unified composite texture per junction (`j_<hash>_ca.paa`), with rotated normal
+        // and specular maps referenced by its own material.
         let names: BTreeSet<&str> = visual.faces.iter().map(|f| f.texture.as_str()).collect();
-        assert!(names.contains(styles["asf2"].texture.as_str()) && names.contains(styles["asf3"].texture.as_str()), "{names:?}");
         let folder = "map\\generated_roads\\";
-        for kind in ["e_", "c_", "p_"] {
-            assert!(junction.textures.iter().any(|(p, _)| p.starts_with(&format!("{folder}{kind}")) && p.ends_with("_ca.paa")), "{kind}");
-        }
+        assert_eq!(names.len(), 1, "{names:?}");
+        assert!(junction.textures.iter().any(|(p, _)| p.starts_with(&format!("{folder}j_")) && p.ends_with("_ca.paa")), "{:?}", junction.textures.iter().map(|t| &t.0).collect::<Vec<_>>());
         // Its lines are a model of their own, over all roads.
         let lines = pieces.iter().find(|p| p.over_roads).expect("the stop line");
         assert!(lines.textures.iter().any(|(p, _)| p.contains("\\m_") || p.contains("\\a_")));
