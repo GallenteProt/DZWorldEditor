@@ -172,7 +172,7 @@ impl RoadNet {
         let close: BTreeSet<u64> = self.edges.iter().filter(|e| reach(e)).flat_map(|e| [e.a, e.b]).collect();
         let edges: Vec<_> = self.edges.iter().filter(|e| close.contains(&e.a) || close.contains(&e.b)).cloned().collect();
         let used: BTreeSet<u64> = edges.iter().flat_map(|e| [e.a, e.b]).collect();
-        RoadNet { nodes: self.nodes.iter().filter(|n| used.contains(&n.id)).cloned().collect(), edges, next_id: self.next_id }
+        RoadNet { nodes: self.nodes.iter().filter(|n| used.contains(&n.id)).cloned().collect(), edges, next_id: self.next_id, custom_markings: self.custom_markings.clone(), custom_entry_lines: self.custom_entry_lines.clone(), custom_signs: self.custom_signs.clone() }
     }
 
     /// Puts a point into `path` wherever it crosses a road on the ground, so they join there.

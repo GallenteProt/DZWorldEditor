@@ -765,6 +765,79 @@ pub struct RoadPart {
     pub path: String,
 }
 
+/// A custom road type defined in the Road catalog, usable in both classic routes (with its
+/// parts) and generated roads (with its own width, texture, material and surface).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct CustomRoad {
+    /// Family name as road lists show it (e.g. `my_highway`).
+    pub family: String,
+    /// Whole width in metres, shoulders included.
+    pub width: f32,
+    /// Colour texture path on the work drive (`mymod\roads\data\road_ca.paa`) or `project:<name>`.
+    pub texture: String,
+    /// Material path on the work drive (`.rvmat`); empty uses the default for paved or unpaved.
+    pub material: String,
+    /// Roadway surface (`dz\surfaces\data\roadway\*_ext.tga`), setting footsteps and grip.
+    pub roadway: String,
+    /// In-game map kind (`main road`, `road`, `track`).
+    pub map: String,
+    /// Length of road one repeat of the texture covers, m.
+    pub period: f32,
+    /// Whether the road is paved (asphalt/concrete) rather than gravel or dirt.
+    pub paved: bool,
+}
+
+impl Default for CustomRoad {
+    fn default() -> Self {
+        Self::from_preset("", "asf2")
+    }
+}
+
+impl CustomRoad {
+    /// Starts a custom road with the look of a built-in road type (`asf1`, `asf2`, `asf3`,
+    /// `city`, `grav`, `mud`).
+    pub fn from_preset(family: &str, preset: &str) -> Self {
+        let s = crate::road_net::RoadStyle::builtin(preset);
+        Self {
+            family: family.to_string(),
+            width: s.width,
+            texture: s.texture,
+            material: s.material,
+            roadway: s.roadway,
+            map: s.map,
+            period: s.period,
+            paved: s.paved,
+        }
+    }
+
+    pub fn from_style(family: &str, s: &crate::road_net::RoadStyle) -> Self {
+        Self {
+            family: family.to_string(),
+            width: s.width,
+            texture: s.texture.clone(),
+            material: s.material.clone(),
+            roadway: s.roadway.clone(),
+            map: s.map.clone(),
+            period: s.period,
+            paved: s.paved,
+        }
+    }
+
+    pub fn to_style(&self) -> crate::road_net::RoadStyle {
+        let fallback = crate::road_net::RoadStyle::builtin(if self.paved { "asf2" } else { "grav" });
+        crate::road_net::RoadStyle {
+            width: if self.width > 0.5 { self.width } else { fallback.width },
+            texture: if self.texture.trim().is_empty() { fallback.texture } else { self.texture.trim().to_string() },
+            material: if self.material.trim().is_empty() { fallback.material } else { self.material.trim().to_string() },
+            roadway: if self.roadway.trim().is_empty() { fallback.roadway } else { self.roadway.trim().to_string() },
+            map: if self.map.trim().is_empty() { fallback.map } else { self.map.trim().to_string() },
+            period: if self.period > 0.2 { self.period } else { fallback.period },
+            paved: self.paved,
+        }
+    }
+}
+
 /// The driving surface of a bridge: level, from one bank to the other.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 pub struct BridgeDeck {
@@ -1031,6 +1104,8 @@ pub struct World {
     pub road_removed: std::collections::BTreeSet<String>,
     /// Road parts added to the catalog.
     pub road_added: Vec<RoadPart>,
+    /// Custom road types defined in the Road catalog.
+    pub custom_roads: Vec<CustomRoad>,
     /// Terrain Builder project whose road types are used for new roads.
     pub road_project: Option<std::path::PathBuf>,
     /// Terrain Builder template libraries (`.tml`) read into the project.
@@ -1106,6 +1181,7 @@ impl World {
             generators: Vec::new(),
             road_removed: Default::default(),
             road_added: Vec::new(),
+            custom_roads: Vec::new(),
             road_project: None, template_libraries: Vec::new(),
             routes: Vec::new(),
             road_net: Default::default(), pictures: Default::default(),
@@ -1116,7 +1192,7 @@ impl World {
     }
     pub fn from_parts(meta: WorldMeta, base: Heightmap, mask: MaskMap, layers: Vec<SurfaceLayer>, satellite: Option<RgbImage>, objects: ObjectStore, modifiers: Vec<TerrainModifier>) -> Self {
         let next_modifier = modifiers.iter().map(|m| m.id).max().unwrap_or(0) + 1;
-        let mut w = Self { tunnel_holes: Default::default(), road_beds: Vec::new(), height: base.clone(), base, meta, mask, layers, satellite, sat: Default::default(), mask_mods: Default::default(), objects, modifiers, holes: Default::default(), holes_rev: 0, keypoints: Vec::new(), mission: None, object_layers: default_object_layers(), active_layer: 0, shape_layers: Vec::new(), active_shape_layer: 0, generators: Vec::new(), road_removed: Default::default(), road_added: Vec::new(), road_project: None, template_libraries: Vec::new(), routes: Vec::new(), road_net: Default::default(), pictures: Default::default(), authors: None, team_me: String::new(), team_unlocked: Default::default(), next_modifier };
+        let mut w = Self { tunnel_holes: Default::default(), road_beds: Vec::new(), height: base.clone(), base, meta, mask, layers, satellite, sat: Default::default(), mask_mods: Default::default(), objects, modifiers, holes: Default::default(), holes_rev: 0, keypoints: Vec::new(), mission: None, object_layers: default_object_layers(), active_layer: 0, shape_layers: Vec::new(), active_shape_layer: 0, generators: Vec::new(), road_removed: Default::default(), road_added: Vec::new(), custom_roads: Vec::new(), road_project: None, template_libraries: Vec::new(), routes: Vec::new(), road_net: Default::default(), pictures: Default::default(), authors: None, team_me: String::new(), team_unlocked: Default::default(), next_modifier };
         w.recompose(None);
         w
     }
@@ -1146,7 +1222,7 @@ impl World {
         World {
             tunnel_holes: Default::default(), road_beds: Vec::new(),
             meta: self.meta.clone(), base: self.ground().into_owned(), height: self.height.clone(), mask: self.mask.clone(),
-            layers: self.layers.clone(), satellite: None, sat: Default::default(), mask_mods: Default::default(), objects, modifiers: Vec::new(), holes: Default::default(), holes_rev: 0, keypoints: Vec::new(), mission: None, object_layers: self.object_layers.clone(), active_layer: self.active_layer, shape_layers: Vec::new(), active_shape_layer: 0, generators: Vec::new(), road_removed: Default::default(), road_added: Vec::new(), road_project: None, template_libraries: Vec::new(), routes: Vec::new(), road_net: Default::default(), pictures: Default::default(), authors: None, team_me: self.team_me.clone(), team_unlocked: self.team_unlocked.clone(), next_modifier: self.next_modifier,
+            layers: self.layers.clone(), satellite: None, sat: Default::default(), mask_mods: Default::default(), objects, modifiers: Vec::new(), holes: Default::default(), holes_rev: 0, keypoints: Vec::new(), mission: None, object_layers: self.object_layers.clone(), active_layer: self.active_layer, shape_layers: Vec::new(), active_shape_layer: 0, generators: Vec::new(), road_removed: Default::default(), road_added: Vec::new(), custom_roads: Vec::new(), road_project: None, template_libraries: Vec::new(), routes: Vec::new(), road_net: Default::default(), pictures: Default::default(), authors: None, team_me: self.team_me.clone(), team_unlocked: self.team_unlocked.clone(), next_modifier: self.next_modifier,
         }
     }
     #[inline]

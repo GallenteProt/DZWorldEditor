@@ -5415,7 +5415,7 @@ fn shortcuts(app: &mut App, ctx: &egui::Context) {
         if !undo_drawn_point(app) { app.undo(); }
     }
     if k(Action::Redo) { app.redo(); }
-    if k(Action::Save) { app.save(None); }
+    if k(Action::Save) { app.request_save(None, false); }
     if k(Action::SaveAs) { app.save_as(); }
     if k(Action::Open) { app.pick_and_open(); }
     if k(Action::NewProject) { app.dialog = crate::panels::new_project_dialog(); }

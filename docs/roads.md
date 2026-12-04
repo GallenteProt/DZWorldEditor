@@ -57,8 +57,13 @@ road follows any curve and roads meet at any angle.
   seam, while gravel and dirt roads spill organically onto the asphalt edge with wheel tracks. One
   continuous outer shoulder runs round every rounded corner, matching the roads on both sides.
   The junction looks the same in the game as in the editor.
-* For each junction, choose the line painted where each road enters: none, a stop line (P-12),
-  a give-way line of triangles (P-13) or of blocks (P-14). It covers the incoming lane (the right
+* **Road catalog** (right-click any road in the Content Browser, or click **Road catalog...** while editing a road or junction):
+  * **Roads**: add new custom road types (or customize an existing road type's generated look: width, texture repeat, paved/unpaved, in-game map kind, roadway surface, texture from `P:` or an imported picture, and `.rvmat` material) as well as manage classic 3D road parts. Custom roads work directly in **Generated roads** (including junctions, bridges, tunnels, terrain grading and Build) and in **Classic roads** once 3D parts are added.
+  * **Road decals & markings**: manage custom road decals (imported pictures or `.p3d`/`.paa`/image files from `P:`) and browse existing game road decals on `P:` with live thumbnails.
+  * **Junction lines**: add custom junction entry lines from pictures or work drive textures with configurable thickness and tiling.
+  * **Road signs**: manage custom `.p3d` road sign models (from `P:` or the Content Browser) and browse all game traffic signs with 3D model thumbnails.
+* For each junction, choose the line painted where each road enters from a visual picker with previews: none, a stop line (P-12),
+  a give-way line of triangles (P-13), blocks (P-14), or any custom line added in the **Road catalog**. It covers the incoming lane (the right
   half, as traffic keeps right) from the middle line to the edge of the paving where it lies, also
   where the rounded corner makes the road wider, and lies along the edge of the road it enters,
   also when the roads meet at an angle. **Distance from the edge** moves it back from that edge, **Angle** turns it,
@@ -72,9 +77,11 @@ road follows any curve and roads meet at any angle.
   off the junction's paving, facing the driver. **Before the line** moves it back along the road
   (it follows the road's bends), **Beside the road** further out, **Turn** turns it. Signs move with
   the roads and go into the map at Build as objects of their models.
-* **Markings on the road**: select a road and add markings anywhere along it: arrows (straight on,
-  left, right, straight on or left, straight on or right), a pedestrian crossing (P-10), a solid
-  (P-2) or dashed (P-1) line, or a picture of one's own (a PAA, PNG, JPG, TGA or BMP file).
+* **Markings on the road**: select a road and add markings anywhere along it from a visual picker with
+  live previews: built-in arrows (straight on, left, right, straight on or left, straight on or right),
+  a pedestrian crossing (P-10), a solid (P-2) or dashed (P-1) line, custom decals from the **Road
+  catalog**, existing game decals on `P:` (`dz\structures\roads\decals`), any `.p3d`/`.paa`/image
+  file from the work drive, or a picture of one's own (PAA, PNG, JPG, TGA or BMP).
   **Along the road** and **From the middle** place it (to the right is positive, as the road was
   drawn), **Angle** turns it, **Width** and **Length** size it (a width of 0 is the road's paved
   width). Markings bend with the road. A crossing that is made wider and a dashed line that is made
@@ -119,25 +126,42 @@ road follows any curve and roads meet at any angle.
 * After a change the editor makes the models again in the background, so editing goes on
   without waiting: the views show the new ones as soon as they are ready. Only what changed is
   painted again; moving a line or a sign paints nothing.
-* **Build (F7)** writes the models and the textures made for their junctions and markings
+* **End pieces**: free road ends (where a road stops without meeting another) automatically get a
+  fading end cap whose centre line and paving taper cleanly into the terrain, just like the game's
+  `*_6konec` parts, for both vanilla and custom road types.
+* **Railways (`Rail_Track*`)**: choosing `Rail_Track` (wooden sleepers), `Rail_TrackE` (concrete
+  sleepers) or `Rail_TrackSmall` (narrow gauge) generates full 3D railway track models—ballast
+  embankment, sleepers, twin steel rails, walkable gravel roadway and collision—using the game's
+  own textures. Rail junctions act as continuous switches, road–rail crossings taper down to road
+  level with crossing deck planks, and railway bridges and tunnels carry sleepers and rails across
+  their decks and floors.
+* **Auto signs & signals**: open the **Auto signs & signals** section in the Generated Roads panel
+  to automatically place priority and give-way/stop signs (with matching entry lines) at road
+  junctions, traffic lights (`Misc_TrafficLights`) at larger paved intersections, railway signals
+  (`Rail_Signals`) at track switches, and crossing signs, optional barriers and 80 / 160 / 240 m
+  advance markers at road–rail crossings. Every slot uses a visual 3D preview picker covering
+  built-in presets, vanilla signs on `P:\` and custom `.p3d` models added in **Road catalog > Road
+  signs**.
+* **Terrain Builder export**: exporting objects (`File > Export files`) or ticking **Write Terrain
+  Builder source files** in Build includes generated roads, bridges, tunnels, railways and signs in
+  the `.txt` object list and writes a `.tml` template library ready to import into Terrain Builder.
+* **Build (F7)** writes the models and the textures made for their junctions, end pieces and markings
   (corners, paving, fading road ends, paint and pictures, each with a material that makes the light
   fall on them as on the roads) into `P:\<map>\generated_roads`,
   `generated_bridges` and `generated_tunnels`, and puts the models into the map, like the game's
   road parts: they lie on the terrain. Each of these folders becomes a PBO of its own. The game
   cannot use a PBO over 2 GB, so a folder that would get near that goes on in another one
   (`generated_roads_2`...).
-* **Where the textures come from.** Roads between junctions, signs, bridges and the walls of tunnels
-  use the game's own files, named by their path; nothing is copied. The textures of junctions and
-  markings, and of the ground round tunnels, are made from the game's textures and materials
-  (Bohemia Interactive's, under the DayZ Public License): they are changed (cut, scaled, mirrored,
-  evened out, given edges that fade out) and packed into your map. Build writes `NOTICE.txt` beside
-  them, with the textures they come from, what was changed and the licence, and packs it into the
-  map too. The licence allows this for DayZ only and not for commercial purposes, and asks that the
-  changed textures stay under it: when you publish the map, say so in its description too (for
-  example, "Road junction textures are made from DayZ textures by Bohemia Interactive, changed,
-  under the DayZ Public License"), do not sell the map or access to it, and do not put terms on
-  these textures that the licence does not allow.
-
-Not there yet: end pieces and Terrain Builder export of these roads.
+* **Where the textures come from.** Roads between junctions, railways, signs, bridges and the walls
+  of tunnels use the game's own files, named by their path; nothing is copied. The textures of
+  junctions, end pieces and markings, and of the ground round tunnels, are made from the game's
+  textures and materials (Bohemia Interactive's, under the DayZ Public License): they are changed
+  (cut, scaled, mirrored, evened out, given edges that fade out) and packed into your map. Build
+  writes `NOTICE.txt` beside them, with the textures they come from, what was changed and the
+  licence, and packs it into the map too. The licence allows this for DayZ only and not for
+  commercial purposes, and asks that the changed textures stay under it: when you publish the map,
+  say so in its description too (for example, "Road junction textures are made from DayZ textures
+  by Bohemia Interactive, changed, under the DayZ Public License"), do not sell the map or access
+  to it, and do not put terms on these textures that the licence does not allow.
 
 [Back to the guide](guide.md)

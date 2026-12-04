@@ -12,7 +12,7 @@
 //! out for the views and again at Build, beside the holes painted by hand.
 
 use super::junction::{self, Textures};
-use super::structure::{hump, material, opaque_band, penetration, road_surface, roadway, runs, steps, up, v_add, v_len, v_mul, v_sub, Builder, Ground, RoadLook, Row, Run, Skin, KERB, LIFT, V};
+use super::structure::{hump, material, penetration, road_surface, roadway, runs, steps, up, v_add, v_len, v_mul, v_sub, Builder, Ground, RoadLook, Row, Run, Skin, KERB, LIFT, V};
 use super::{add, cross, left, mul, sub, Layout, Piece, RoadNet, RoadStyle, P};
 use crate::holes::Holes;
 use crate::world::World;
@@ -449,7 +449,7 @@ pub fn underground_triggers(net: &RoadNet, lay: &Layout, ground: &Ground) -> Vec
 /// Returns the number of generated triggers written.
 pub fn sync_mission_triggers(w: &World, root: Option<&Path>, mission: &mut crate::mission::Mission) -> usize {
     let generated = if has_underground_triggers(&w.road_net) {
-        let lay = super::layout(&w.road_net, &super::styles(root, &w.road_net));
+        let lay = super::layout(&w.road_net, &super::styles_for(root, w));
         let ground = Ground::around(&w.road_net, &lay, &w.height);
         underground_triggers(&w.road_net, &lay, &ground)
     } else {
@@ -496,7 +496,7 @@ pub fn holes(net: &RoadNet, lay: &Layout, ground: &Ground) -> Holes {
 pub fn all_holes(w: &World, root: Option<&Path>) -> Holes {
     let mut out = w.holes.clone();
     if w.road_net.edges.iter().any(|e| e.tunnel.is_some()) {
-        let lay = super::layout(&w.road_net, &super::styles(root, &w.road_net));
+        let lay = super::layout(&w.road_net, &super::styles_for(root, w));
         out.extend(holes(&w.road_net, &lay, &Ground::around(&w.road_net, &lay, &w.height)));
     }
     out
@@ -533,8 +533,9 @@ fn tube(net: &RoadNet, styles: &HashMap<String, RoadStyle>, textures: Option<&Te
     for (k, part) in run.parts.iter().enumerate() {
         let Some(edge) = net.edge(lay.edges[part.shape].edge) else { continue };
         let style = styles.get(&edge.family).unwrap_or(&fallback);
+        let is_rail = super::rail::is_rail(&edge.family);
         let half = lay.edges[part.shape].half;
-        let band = opaque_band(&edge.family);
+        let band = if is_rail { None } else { super::structure::opaque_band_style(&edge.family, style) };
         let road_inside = band.and_then(|_| {
             let (tex, img, normal) = textures?.opaque_road(style, &folder)?;
             if !extra_textures.iter().any(|(n, _)| n == &tex) {
@@ -542,17 +543,22 @@ fn tube(net: &RoadNet, styles: &HashMap<String, RoadStyle>, textures: Option<&Te
             }
             Some(out.road_interior(&tex, &normal))
         });
+        let rail_spec = is_rail.then(|| super::rail::RailSpec::for_edge(edge));
+        let rail_ballast = rail_spec.as_ref().map(|spec| super::rail::RailSkins::new(&mut out, spec, true).ballast);
         let rows: Vec<Row> = run.stations(lay, k).into_iter().map(|t| Row { t, left: left(run.at(lay, t).1), road: half * (1.0 - 2.0 * band.unwrap_or(0.1)), whole: half + s.half - width }).collect();
         let look = RoadLook {
             road: band.map(|u| (style, u)),
             road_inside,
-            bare: concrete,
+            bare: rail_ballast.unwrap_or(concrete),
             kerb: concrete,
-            surface: if band.is_some() { road_surface(style, true) } else { "concrete_int".into() },
+            surface: if is_rail { "gravel_large_int".into() } else if band.is_some() { road_surface(style, true) } else { "concrete_int".into() },
             kerb_surface: "concrete_int".into(),
             indoors: Some(s.tube),
         };
         roadway(&mut out, run, lay, ground, &rows, k, &look);
+        if let Some(spec) = &rail_spec {
+            super::rail::lay_on_deck(&mut out, spec, run, lay, ground, k, Some(s.tube));
+        }
     }
     let (from, to) = s.tube;
     if from > 0.0 {
@@ -630,16 +636,54 @@ fn tube(net: &RoadNet, styles: &HashMap<String, RoadStyle>, textures: Option<&Te
             k = e;
         }
     }
-    // Lamps down the middle of the ceiling.
+    // Structural concrete/masonry ribs every ~8 m inside the tunnel to break up long flat walls.
+    if to - from > 10.0 {
+        let rib_w = 0.28;
+        let rib_in = 0.12;
+        let inner_rib: Vec<P> = {
+            let n = s.inner.len();
+            let mut r = Vec::with_capacity(n);
+            for k in 0..n {
+                let p = s.inner[k];
+                let d_len = p[0].hypot(p[1] - 1.0).max(1e-6);
+                let nx = -p[0] / d_len;
+                let ny = -(p[1] - 1.0) / d_len;
+                r.push([p[0] + nx * rib_in, p[1] + ny * rib_in]);
+            }
+            r
+        };
+        let rib_count = ((to - from) / 8.0).floor() as usize;
+        for i in 1..rib_count {
+            let at = from + (to - from) * i as f64 / rib_count as f64;
+            let (t0, t1) = (at - rib_w * 0.5, at + rib_w * 0.5);
+            let h = s.heading(at);
+            let centre = s.point(at, [0.0, 1.0]);
+            for k in 1..s.inner.len() {
+                let (a0, a1) = (s.point(t0, inner_rib[k - 1]), s.point(t1, inner_rib[k - 1]));
+                let (b0, b1) = (s.point(t0, inner_rib[k]), s.point(t1, inner_rib[k]));
+                let (o0, o1) = (s.point(t0, s.inner[k - 1]), s.point(t1, s.inner[k - 1]));
+                let (p0, p1) = (s.point(t0, s.inner[k]), s.point(t1, s.inner[k]));
+                let c = v_mul(v_add(a0, b1), 0.5);
+                out.face(at, lining, &[a0, a1, b1, b0], &[[t0, -vi[k - 1]], [t1, -vi[k - 1]], [t1, -vi[k]], [t0, -vi[k]]], v_sub(centre, c), true);
+                out.face(at, lining, &[o0, a0, b0, p0], &[[0.0, -vi[k - 1]], [rib_in, -vi[k - 1]], [rib_in, -vi[k]], [0.0, -vi[k]]], v_mul(h, -1.0), true);
+                out.face(at, lining, &[a1, o1, p1, b1], &[[0.0, -vi[k - 1]], [rib_in, -vi[k - 1]], [rib_in, -vi[k]], [0.0, -vi[k]]], h, true);
+            }
+        }
+    }
+    // Lamps down the middle of the ceiling in dark steel fixture housings.
     if t.lamps >= 1.0 {
         let lamp = out.glow();
+        let housing = out.skin_interior(material("steel_green", ""));
         let y = s.inner.iter().map(|p| p[1]).fold(f64::MIN, f64::max);
         let n = ((to - from) / t.lamps as f64).floor().max(1.0);
         for k in 0..n as usize {
             let at = from + (to - from) * (k as f64 + 0.5) / n;
             let end = |o: f64, h: f64| s.point((at + o).clamp(from, to), [0.0, y - h]);
-            out.beam(at, concrete, end(-0.75, 0.05), end(0.75, 0.05), 0.34, 0.12, true);
-            out.beam(at, lamp, end(-0.7, 0.12), end(0.7, 0.12), 0.2, 0.06, true);
+            // Mounting stem brackets + steel reflector body + glowing diffuser tube.
+            out.beam(at, housing, end(-0.52, 0.0), end(-0.52, 0.08), 0.14, 0.08, true);
+            out.beam(at, housing, end(0.52, 0.0), end(0.52, 0.08), 0.14, 0.08, true);
+            out.beam(at, housing, end(-0.80, 0.09), end(0.80, 0.09), 0.36, 0.08, true);
+            out.beam(at, lamp, end(-0.72, 0.14), end(0.72, 0.14), 0.20, 0.05, true);
         }
     }
     for (at, dir) in [(from, -1.0), (to, 1.0)] {
@@ -689,7 +733,7 @@ fn approach(net: &RoadNet, styles: &HashMap<String, RoadStyle>, map_id: &str, s:
 
     for &idx in &s.approaches {
         let shape = &s.lay.edges[idx];
-        let Some(edge) = net.edge(shape.edge).filter(|e| e.bridge.is_none() && e.tunnel.is_none()) else { continue };
+        let Some(edge) = net.edge(shape.edge).filter(|e| e.bridge.is_none() && e.tunnel.is_none() && !super::rail::is_rail(&e.family)) else { continue };
         let style = styles.get(&edge.family).unwrap_or(&fallback);
         let dense = steps(shape.from, shape.to, 1.0);
         if dense.len() < 2 {
@@ -950,6 +994,43 @@ fn portal(out: &mut Builder, s: &Site, t: &Tunnel, skin: Skin, at: f64, dir: f64
         out.face(at, skin, &[place(d, -0.1), place(c, -0.1), place(c, 0.02), place(d, 0.02)], &[[v, 0.0], [v + long, 0.0], [v + long, 0.12], [v, 0.12]], v_sub(m, centre), true);
         out.face(at, skin, &[place(a, -0.1), place(b, -0.1), place(b, 0.02), place(a, 0.02)], &[[v, 0.0], [v + long, 0.0], [v + long, 0.12], [v, 0.12]], v_sub(centre, m), true);
         v += long;
+    }
+    // Projecting keystone at the crown of the portal ring + flanking buttress pilasters on wall portals.
+    let crown_y = s.inner.iter().map(|p| p[1]).fold(f64::MIN, f64::max);
+    let key_box = {
+        let c = |d: f64, depth: f64, y: f64| place([d, y], depth);
+        [
+            c(-0.34, -0.18, crown_y - 0.04),
+            c(0.34, -0.18, crown_y - 0.04),
+            c(0.34, 0.02, crown_y - 0.04),
+            c(-0.34, 0.02, crown_y - 0.04),
+            c(-0.42, -0.18, crown_y + 0.56),
+            c(0.42, -0.18, crown_y + 0.56),
+            c(0.42, 0.02, crown_y + 0.56),
+            c(-0.42, 0.02, crown_y + 0.56),
+        ]
+    };
+    out.solid(at, skin, &key_box, 0, true);
+    if t.portal != "frame" {
+        let p_high = outline.iter().map(|p| p[1]).fold(f64::MIN, f64::max);
+        let pil_h = if t.portal == "stepped" { p_high * 0.74 } else { p_high };
+        for side in [-1.0, 1.0] {
+            let d0 = side * (s.half + LINING + 0.35);
+            let d1 = side * (s.half + LINING + 0.95);
+            let (lo_d, hi_d) = (d0.min(d1), d0.max(d1));
+            let c = |d: f64, depth: f64, y: f64| place([d, y], depth);
+            let pil = [
+                c(lo_d, -0.22, foot),
+                c(hi_d, -0.22, foot),
+                c(hi_d, 0.04, foot),
+                c(lo_d, 0.04, foot),
+                c(lo_d, -0.22, pil_h),
+                c(hi_d, -0.22, pil_h),
+                c(hi_d, 0.04, pil_h),
+                c(lo_d, 0.04, pil_h),
+            ];
+            out.solid(at, skin, &pil, 1, true);
+        }
     }
     // Solid beside the opening and over it.
     let w = outline.iter().map(|p| p[0]).fold(0.0, f64::max);

@@ -50,7 +50,7 @@ impl Roads {
         if w.road_net.edges.is_empty() {
             return None;
         }
-        let styles = road_net::styles(Some(root), &w.road_net);
+        let styles = road_net::styles_for(Some(root), w);
         let lay = road_net::layout(&w.road_net, &styles);
         Some(Roads {
             round: structure::Ground::of(w, &lay),

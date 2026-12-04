@@ -566,6 +566,7 @@ pub enum GeneratorKind {
     GridArea(crate::landscape::GridAreaGen),
     Trench(crate::landscape::TrenchGen),
     Trail(crate::landscape::TrailGen),
+    BendLine(crate::landscape::BendLineGen),
 }
 
 /// What a generator needs to be pointed at.
@@ -584,7 +585,7 @@ impl GeneratorKind {
     pub fn target_kind(&self) -> TargetKind {
         match self {
             GeneratorKind::Forest(_) | GeneratorKind::SurfacePaint { .. } | GeneratorKind::Scatter(_) | GeneratorKind::Area(_) | GeneratorKind::Pond(_) | GeneratorKind::Coast(_) | GeneratorKind::Cliffs(_) | GeneratorKind::Fields(_) | GeneratorKind::Orchard(_) | GeneratorKind::Wetland(_) | GeneratorKind::GridArea(_) => TargetKind::Area,
-            GeneratorKind::Roadside(_) | GeneratorKind::Wrecks(_) | GeneratorKind::TreeAlley(_) | GeneratorKind::Roadblock(_) => TargetKind::Line,
+            GeneratorKind::Roadside(_) | GeneratorKind::Wrecks(_) | GeneratorKind::TreeAlley(_) | GeneratorKind::Roadblock(_) | GeneratorKind::BendLine(_) => TargetKind::Line,
             GeneratorKind::Dressing(_) => TargetKind::Area,
             GeneratorKind::Settlement(_) => TargetKind::Point,
             GeneratorKind::Fence(_) | GeneratorKind::PowerLine(_) | GeneratorKind::River(_) | GeneratorKind::Line(_) | GeneratorKind::LineTerrain(_) | GeneratorKind::Trench(_) | GeneratorKind::Trail(_) => TargetKind::Line,
@@ -604,6 +605,7 @@ impl GeneratorKind {
                 | GeneratorKind::GridArea(_)
                 | GeneratorKind::Trench(_)
                 | GeneratorKind::Trail(_)
+                | GeneratorKind::BendLine(_)
         ) || matches!(self, GeneratorKind::Terrain(t) if t.kind.is_extended())
     }
     /// Name of the built-in generator this one derives from.
@@ -648,6 +650,7 @@ impl GeneratorKind {
             GeneratorKind::GridArea(_) => "Grid area",
             GeneratorKind::Trench(_) => "Trenches",
             GeneratorKind::Trail(_) => "Tourist trail",
+            GeneratorKind::BendLine(_) => "Objects on bends",
         }
     }
 }
@@ -1435,6 +1438,7 @@ pub fn built_in_generators() -> Vec<GeneratorPreset> {
         make(40, "Container yard", GeneratorKind::GridArea(crate::landscape::GridAreaGen::containers())),
         make(41, "Trenches", GeneratorKind::Trench(Default::default())),
         make(42, "Tourist trail", GeneratorKind::Trail(Default::default())),
+        make(43, "Objects on bends", GeneratorKind::BendLine(Default::default())),
     ]
 }
 
@@ -2068,8 +2072,8 @@ mod tests {
     #[test]
     fn built_ins_cover_every_kind() {
         let names: Vec<&str> = built_in_generators().iter().map(|g| g.kind.type_name()).collect();
-        assert_eq!(names.len(), 42);
-        assert!(names.contains(&"River") && names.contains(&"Area: Random") && names.contains(&"Terrain shape") && names.contains(&"Line: Nodes Objects") && names.contains(&"Orchard") && names.contains(&"Tree alley") && names.contains(&"Wetland and marsh") && names.contains(&"Roadblock and checkpoint") && names.contains(&"Grid area") && names.contains(&"Trenches") && names.contains(&"Tourist trail"));
+        assert_eq!(names.len(), 43);
+        assert!(names.contains(&"River") && names.contains(&"Area: Random") && names.contains(&"Terrain shape") && names.contains(&"Line: Nodes Objects") && names.contains(&"Orchard") && names.contains(&"Tree alley") && names.contains(&"Wetland and marsh") && names.contains(&"Roadblock and checkpoint") && names.contains(&"Grid area") && names.contains(&"Trenches") && names.contains(&"Tourist trail") && names.contains(&"Objects on bends"));
     }
 
     #[test]

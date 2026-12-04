@@ -1166,6 +1166,47 @@ fn kind_ui(ui: &mut egui::Ui, kind: &mut GeneratorKind, cx: &KindContext) -> boo
             ui.checkbox(&mut g.add_map_board, t("Start map board"));
             row(ui, &t("Seed"), |ui| { ui.add(egui::DragValue::new(&mut g.seed)); });
         }
+        GeneratorKind::BendLine(g) => {
+            use dz_core::landscape::BendSide;
+            ui.weak(t("Places objects along curved sections of a road or line only (for example guardrails on bends). Drop it on a road, a line, or the map."));
+            preset_pick(ui, &mut g.preset, cx);
+            if g.preset.is_none() {
+                model_field(ui, t("Model"), &mut g.model, cx);
+            }
+            group(ui, "bend_ends", t("Start and end pieces"), false, |ui| {
+                model_field(ui, t("First object"), &mut g.start_model, cx);
+                model_field(ui, t("Last object"), &mut g.end_model, cx);
+            });
+            row(ui, &t("Side of the bend"), |ui| {
+                let label = |s: BendSide| match s {
+                    BendSide::Outer => t("Outer side of bend"),
+                    BendSide::Inner => t("Inner side of bend"),
+                    BendSide::Both => t("Both sides"),
+                };
+                egui::ComboBox::from_id_salt("bend_side")
+                    .selected_text(label(g.side))
+                    .show_ui(ui, |ui| {
+                        for s in [BendSide::Outer, BendSide::Inner, BendSide::Both] {
+                            ui.selectable_value(&mut g.side, s, label(s));
+                        }
+                    });
+            });
+            number(ui, t("From the middle m"), &mut g.offset, 0.0..=30.0);
+            number(ui, t("Max curve radius m"), &mut g.max_radius, 5.0..=1000.0);
+            ui.weak(t("Bends tighter than this radius get objects; straighter stretches are skipped."));
+            number(ui, t("Min bend angle °"), &mut g.min_angle, 0.0..=180.0);
+            number(ui, t("Min bend length m"), &mut g.min_length, 0.0..=100.0);
+            number(ui, t("Extend ends m"), &mut g.extend, 0.0..=50.0);
+            number(ui, t("Merge gaps m"), &mut g.merge_gap, 0.0..=100.0);
+            number(ui, t("Spacing"), &mut g.spacing, -5.0..=100.0);
+            ui.weak(t("Gap between the pieces. 0 makes them touch, negative values overlap them."));
+            number(ui, t("Turn"), &mut g.yaw_offset, -180.0..=180.0);
+            number(ui, t("Vertical offset m"), &mut g.sink, -2.0..=2.0);
+            ui.checkbox(&mut g.face_road, t("Face the road on both sides"));
+            ui.checkbox(&mut g.follow_slope, t("Follow the slope"));
+            follow_row(ui, &mut g.follow);
+            row(ui, &t("Seed"), |ui| { ui.add(egui::DragValue::new(&mut g.seed)); });
+        }
         GeneratorKind::Wrecks(g) => {
             ui.weak(t("Places with wrecks along roads: a jam of cars in a lane, a crash, or a car left on the verge, with stains under them; and cracks, patches and tyre marks on the road. Drop it on a road, or on the map for all roads."));
             number(ui, t("Places per km"), &mut g.scenes_per_km, 0.0..=20.0);
@@ -1271,6 +1312,7 @@ pub(crate) fn kind_look(kind: &GeneratorKind) -> (&'static str, Color32) {
         GeneratorKind::GridArea(_) => ("G", Color32::from_rgb(112, 108, 92)),
         GeneratorKind::Trench(_) => ("Z", Color32::from_rgb(104, 86, 62)),
         GeneratorKind::Trail(_) => ("T", Color32::from_rgb(138, 104, 62)),
+        GeneratorKind::BendLine(_) => ("B", Color32::from_rgb(84, 110, 128)),
     }
 }
 
@@ -1323,11 +1365,12 @@ pub(crate) fn preview_of(app: &App, kind: &GeneratorKind) -> Preview {
         GeneratorKind::GridArea(g) => first_of(&g.objects),
         GeneratorKind::Trench(_) => Some(r"dz\structures\military\misc\Misc_BagFence_3m.p3d".to_string()),
         GeneratorKind::Trail(g) => Some(g.marker_color.pole_model().to_string()),
+        GeneratorKind::BendLine(g) => g.preset.and_then(|id| app.object_preset(id)).and_then(|p| p.items.first().map(|m| m.0.clone())).or_else(|| Some(g.model.clone()).filter(|m| !m.is_empty())),
         _ => None,
     };
     match model {
         Some(m) => Preview::Model(ObjectStore::normalize_path(&m)),
-        None if matches!(kind, GeneratorKind::Forest(_) | GeneratorKind::Scatter(_) | GeneratorKind::Settlement(_) | GeneratorKind::Fence(_) | GeneratorKind::PowerLine(_) | GeneratorKind::Area(_) | GeneratorKind::Line(_) | GeneratorKind::Cliffs(_) | GeneratorKind::Coast(_) | GeneratorKind::Fields(_) | GeneratorKind::Roadside(_) | GeneratorKind::Wrecks(_) | GeneratorKind::Dressing(_) | GeneratorKind::Orchard(_) | GeneratorKind::TreeAlley(_) | GeneratorKind::Wetland(_) | GeneratorKind::Roadblock(_) | GeneratorKind::GridArea(_) | GeneratorKind::Trench(_) | GeneratorKind::Trail(_)) => Preview::Nothing,
+        None if matches!(kind, GeneratorKind::Forest(_) | GeneratorKind::Scatter(_) | GeneratorKind::Settlement(_) | GeneratorKind::Fence(_) | GeneratorKind::PowerLine(_) | GeneratorKind::Area(_) | GeneratorKind::Line(_) | GeneratorKind::Cliffs(_) | GeneratorKind::Coast(_) | GeneratorKind::Fields(_) | GeneratorKind::Roadside(_) | GeneratorKind::Wrecks(_) | GeneratorKind::Dressing(_) | GeneratorKind::Orchard(_) | GeneratorKind::TreeAlley(_) | GeneratorKind::Wetland(_) | GeneratorKind::Roadblock(_) | GeneratorKind::GridArea(_) | GeneratorKind::Trench(_) | GeneratorKind::Trail(_) | GeneratorKind::BendLine(_)) => Preview::Nothing,
         None => {
             let key = match kind {
                 GeneratorKind::Terrain(p) => format!("terrain {p:?}"),
@@ -2072,7 +2115,7 @@ pub(crate) fn resolve_target(app: &App, kind: &GeneratorKind, drop: Option<Dropp
         (TargetKind::Point, _, None) => { let s = doc.world.meta.size_m(); GenTarget::Point([s * 0.5, s * 0.5]) }
         (TargetKind::Area | TargetKind::Map | TargetKind::Any, _, _) => GenTarget::Map,
         // Those that dress roads follow all roads of their kind on the whole map.
-        (TargetKind::Line, _, _) if matches!(kind, GeneratorKind::Roadside(_) | GeneratorKind::Wrecks(_) | GeneratorKind::TreeAlley(_) | GeneratorKind::Roadblock(_)) => GenTarget::Map,
+        (TargetKind::Line, _, _) if matches!(kind, GeneratorKind::Roadside(_) | GeneratorKind::Wrecks(_) | GeneratorKind::TreeAlley(_) | GeneratorKind::Roadblock(_) | GeneratorKind::BendLine(_)) => GenTarget::Map,
         (TargetKind::Line, _, _) => return Err(t("Drop this generator on a line or a road, or select one first")),
     })
 }
@@ -2126,6 +2169,7 @@ fn add_kind(app: &mut App, kind: GeneratorKind, name: String, drop: Option<Dropp
         GeneratorKind::Area(g) => !g.objects.models.is_empty() || g.objects.preset.is_some(),
         GeneratorKind::Line(g) => !g.objects.models.is_empty() || g.objects.preset.is_some(),
         GeneratorKind::Fence(g) => !g.model.is_empty() || g.preset.is_some(),
+        GeneratorKind::BendLine(g) => !g.model.is_empty() || g.preset.is_some(),
         _ => true,
     };
     doc.world.generators.push(GeneratorInstance { id, name, kind, target, objects: Vec::new(), modifier: None, mask_modifier: None, removed: Vec::new() });
@@ -2644,6 +2688,26 @@ pub fn run_generator(app: &mut App, id: u64) {
                 }) as Finish)
             });
         }
+        GeneratorKind::BendLine(mut g) => {
+            g.resolved = g.preset.and_then(|pid| presets.iter().find(|p| p.id == pid)).map(|p| p.items.clone()).unwrap_or_default();
+            if g.resolved.is_empty() && g.model.trim().is_empty() {
+                app.warn(t("Choose at least one model"));
+                return;
+            }
+            let lines = if g_target_is_map(&g_target) { roads_of(world, g.follow) } else { lines };
+            if lines.is_empty() {
+                app.warn(t("There are no roads to follow"));
+                return;
+            }
+            let roads: Vec<Vec<[f32; 2]>> = world.road_lines().into_iter().flat_map(|r| r.on_ground).collect();
+            app.spawn(label.clone(), move |_| {
+                let objects = dz_core::landscape::bend_line_objects(&mut lite, &db, &g, &lines, &roads)?;
+                let models = model_list(&lite);
+                Ok(Box::new(move |a: &mut App| {
+                    store_generated(a, id, models, objects);
+                }) as Finish)
+            });
+        }
     }
 }
 
@@ -2935,74 +2999,759 @@ pub fn place_preset(app: &mut App, id: u64, x: f32, z: f32) {
     (app.place.random_yaw, app.place.align, app.place.scale_min, app.place.scale_max) = saved;
 }
 
-/// Editing which models a road type is built from; saved in the Terrain Builder project.
+/// Road catalog: manage custom roads (for both classic routes and generated roads), classic 3D
+/// road parts, custom road decals/markings, and custom junction entry lines.
 pub fn road_catalog_window(app: &mut App, ctx: &egui::Context, open: &mut bool) {
+    use crate::road_net_ui::RoadCatalogTab;
     let title = t("Road catalog");
     crate::theme::PopupWindow::new(egui::Id::new("road_catalog"), &title)
-        .default_size([520.0, 480.0])
-        .min_size([380.0, 300.0])
+        .default_size([660.0, 560.0])
+        .min_size([460.0, 360.0])
         .show(ctx, open, |ui| {
-        let families = app.road_families.clone();
-        row(ui, &t("Road type"), |ui| {
-            egui::ComboBox::from_id_salt("cat_family").selected_text(app.line.family.clone()).show_ui(ui, |ui| {
-                for f in families { ui.selectable_value(&mut app.line.family, f.clone(), f); }
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut app.net.catalog_tab, RoadCatalogTab::Roads, t("Roads"));
+                ui.selectable_value(&mut app.net.catalog_tab, RoadCatalogTab::Decals, t("Road decals & markings"));
+                ui.selectable_value(&mut app.net.catalog_tab, RoadCatalogTab::EntryLines, t("Junction lines"));
+                ui.selectable_value(&mut app.net.catalog_tab, RoadCatalogTab::Signs, t("Road signs"));
             });
-        });
-        let family = app.line.family.clone();
-        let mut remove: Option<String> = None;
-        let mut dropped: Option<(u32, String)> = None;
-        let mut add: Option<u32> = None;
-        egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
-            for (category, name) in [(3u32, "Straight parts"), (4, "Curves"), (6, "Road ends")] {
-                let frame = egui::Frame::group(ui.style()).show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        ui.strong(t(name));
-                        if ui.small_button(format!("+ {}", t("Add selected model"))).clicked() { add = Some(category); }
-                    });
-                    for c in app.road_catalog.iter().filter(|c| c.family == family && c.category == category) {
-                        ui.horizontal(|ui| {
-                            if ui.small_button("✖").clicked() { remove = Some(c.path.clone()); }
-                            ui.label(c.path.rsplit(['\\', '/']).next().unwrap_or(&c.path));
-                        });
-                    }
-                }).response;
-                crate::theme::drop_zone(&frame, crate::theme::dragging_models(&frame.ctx));
-                for p in crate::theme::dropped_models(&frame) { dropped = Some((category, (*p).clone())); }
+            ui.separator();
+            match app.net.catalog_tab {
+                RoadCatalogTab::Roads => road_catalog_roads_tab(app, ctx, ui),
+                RoadCatalogTab::Decals => road_catalog_decals_tab(app, ctx, ui),
+                RoadCatalogTab::EntryLines => road_catalog_entry_lines_tab(app, ctx, ui),
+                RoadCatalogTab::Signs => road_catalog_signs_tab(app, ui),
             }
         });
-        ui.separator();
-        ui.horizontal(|ui| {
-            let base = app.doc.as_ref().and_then(|d| d.world.road_project.clone());
-            ui.add_enabled_ui(base.is_some(), |ui| {
-                if ui.button(t("Save to TV4P...")).clicked() { if let Some(b) = base.clone() { save_catalog(app, b); } }
-                if ui.button(t("Reload from TV4P")).clicked() { if let Some(b) = base { app.load_road_types(b); } }
+}
+
+fn road_catalog_roads_tab(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
+    let root = app.settings.tools.work_drive.clone();
+    // Create a new custom road family (works in generated roads right away, and in classic routes
+    // once 3D parts are added below).
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.horizontal_wrapped(|ui| {
+            ui.strong(t("New custom road"));
+            ui.add(egui::TextEdit::singleline(&mut app.net.catalog_new_name).hint_text(t("Road name (e.g. my_highway)")).desired_width(170.0));
+            if app.net.catalog_new_preset.is_empty() {
+                app.net.catalog_new_preset = "asf2".into();
+            }
+            let preset_label = app.net.catalog_new_preset.clone();
+            egui::ComboBox::from_id_salt("cat_new_preset").selected_text(preset_label).width(80.0).show_ui(ui, |ui| {
+                for p in ["asf1", "asf2", "asf3", "city", "grav", "mud"] {
+                    ui.selectable_value(&mut app.net.catalog_new_preset, p.to_string(), p);
+                }
             });
+            let clean: String = app.net.catalog_new_name.trim().chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
+            let can_add = !clean.is_empty() && app.doc.is_some();
+            if ui.add_enabled(can_add, egui::Button::new(format!("+ {}", t("Create")))).clicked() {
+                if let Some(d) = &mut app.doc {
+                    if !d.world.custom_roads.iter().any(|c| c.family.eq_ignore_ascii_case(&clean)) {
+                        d.world.custom_roads.push(dz_core::world::CustomRoad::from_preset(&clean, &app.net.catalog_new_preset));
+                        d.history.revision += 1;
+                    }
+                }
+                app.line.family = clean.clone();
+                app.net.family = clean;
+                app.net.catalog_new_name.clear();
+                app.sync_road_families();
+            }
         });
-        if let (Some(c), Some(m)) = (add, app.place.model.clone()) { dropped = Some((c, m)); }
-        if let Some(path) = remove {
-            let file = path.rsplit(['\\', '/']).next().unwrap_or(&path).to_ascii_lowercase();
-            if let Some(d) = &mut app.doc {
-                d.world.road_added.retain(|a| a.path != path);
-                d.world.road_removed.insert(file);
-                d.history.revision += 1;
-                let (removed, added) = (d.world.road_removed.clone(), d.world.road_added.clone());
-                let mut catalog = (*app.road_catalog).clone();
-                gen::apply_catalog_edits(&mut catalog, &removed, &added, &dayz_road_tool::drive::roads_folder());
-                app.road_catalog = Arc::new(catalog);
+    });
+    ui.add_space(4.0);
+
+    let families = app.road_families.clone();
+    let mut delete_custom = false;
+    let mut create_override = false;
+    let is_custom = app.doc.as_ref().is_some_and(|d| d.world.custom_roads.iter().any(|c| c.family.eq_ignore_ascii_case(&app.line.family)));
+    row(ui, &t("Road type"), |ui| {
+        ui.horizontal(|ui| {
+            egui::ComboBox::from_id_salt("cat_family").selected_text(app.line.family.clone()).show_ui(ui, |ui| {
+                for f in families {
+                    ui.selectable_value(&mut app.line.family, f.clone(), f);
+                }
+            });
+            if app.doc.is_some() {
+                if is_custom {
+                    if ui.small_button(crate::icons::TRASH).on_hover_text(t("Delete custom road")).clicked() {
+                        delete_custom = true;
+                    }
+                } else if !app.line.family.is_empty() {
+                    if ui.small_button(t("Customize look")).on_hover_text(t("Edit this road type's width, texture and surface for generated roads.")).clicked() {
+                        create_override = true;
+                    }
+                }
+            }
+        });
+    });
+    let family = app.line.family.clone();
+    if delete_custom {
+        if let Some(d) = &mut app.doc {
+            d.world.custom_roads.retain(|c| !c.family.eq_ignore_ascii_case(&family));
+            d.history.revision += 1;
+        }
+        app.sync_road_families();
+        return;
+    }
+    if create_override {
+        if let Some(d) = &mut app.doc {
+            let style = dz_core::road_net::RoadStyle::of_world(Some(&root), &d.world.custom_roads, &d.world.road_added, &family);
+            d.world.custom_roads.push(dz_core::world::CustomRoad::from_style(&family, &style));
+            d.history.revision += 1;
+        }
+        app.sync_road_families();
+    }
+
+    let mut remove: Option<String> = None;
+    let mut dropped: Option<(u32, String)> = None;
+    let mut add: Option<u32> = None;
+    let mut custom_changed = false;
+
+    egui::ScrollArea::vertical().max_height(410.0).show(ui, |ui| {
+        // Generated road look editor (when this road type has a custom definition).
+        let custom_idx = app.doc.as_ref().and_then(|d| d.world.custom_roads.iter().position(|c| c.family.eq_ignore_ascii_case(&family)));
+        if let Some(idx) = custom_idx {
+            let straight_path = app.road_catalog.iter().find(|c| c.family.eq_ignore_ascii_case(&family) && c.category == 3).map(|c| c.path.clone());
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.strong(t("Generated road look"));
+                    if let Some(sp) = straight_path.as_deref() {
+                        if ui.small_button(t("Read look from straight part")).clicked() {
+                            let full = if std::path::Path::new(sp).is_absolute() { std::path::PathBuf::from(sp) } else { root.join(sp.trim_start_matches(['\\', '/'])) };
+                            if let Some(style) = std::fs::read(&full).ok().and_then(|b| forest_core::mlod::Model::read(&b).ok()).and_then(|m| dz_core::road_net::RoadStyle::from_model(&m)) {
+                                if let Some(d) = &mut app.doc {
+                                    d.world.custom_roads[idx] = dz_core::world::CustomRoad::from_style(&family, &style);
+                                    custom_changed = true;
+                                }
+                            }
+                        }
+                    }
+                });
+                let mut browse_tex = false;
+                let mut import_tex = false;
+                let mut browse_mat = false;
+                let tex_preview = app.doc.as_ref().and_then(|d| {
+                    let c = d.world.custom_roads.get(idx)?;
+                    crate::road_net_ui::thumb_for(&mut app.net, ctx, &root, &d.world.pictures, &c.texture)
+                });
+                if let Some(d) = &mut app.doc {
+                    let c = &mut d.world.custom_roads[idx];
+                    let before = c.clone();
+                    row(ui, &t("Width m"), |ui| {
+                        ui.add(crate::theme::ValueField::new(&mut c.width, 1.0..=40.0));
+                    });
+                    row(ui, &t("Texture repeat m"), |ui| {
+                        ui.add(crate::theme::ValueField::new(&mut c.period, 0.5..=100.0));
+                    });
+                    row(ui, &t("Paved"), |ui| {
+                        ui.checkbox(&mut c.paved, t("Paved (asphalt / concrete)"));
+                    });
+                    row(ui, &t("In-game map"), |ui| {
+                        egui::ComboBox::from_id_salt("cat_map_kind").selected_text(c.map.clone()).show_ui(ui, |ui| {
+                            for m in ["main road", "road", "track"] {
+                                ui.selectable_value(&mut c.map, m.to_string(), m);
+                            }
+                        });
+                    });
+                    row(ui, &t("Roadway surface"), |ui| {
+                        let shown = c.roadway.rsplit(['\\', '/']).next().unwrap_or(&c.roadway).to_string();
+                        egui::ComboBox::from_id_salt("cat_roadway").selected_text(shown).show_ui(ui, |ui| {
+                            for (label, path) in [
+                                ("Asphalt", "dz\\surfaces\\data\\roadway\\asphalt_ext.tga"),
+                                ("Concrete", "dz\\surfaces\\data\\roadway\\concrete_ext.tga"),
+                                ("Dirt", "dz\\surfaces\\data\\roadway\\dirt_ext.tga"),
+                                ("Gravel", "dz\\surfaces\\data\\roadway\\gravel_ext.tga"),
+                            ] {
+                                ui.selectable_value(&mut c.roadway, path.to_string(), label);
+                            }
+                        });
+                    });
+                    row(ui, &t("Texture"), |ui| {
+                        let avail = ui.available_width();
+                        ui.allocate_ui_with_layout(egui::vec2(avail, 24.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button(t("Import...")).clicked() {
+                                import_tex = true;
+                            }
+                            if ui.small_button(t("Browse P:...")).clicked() {
+                                browse_tex = true;
+                            }
+                            let img_room = if tex_preview.is_some() { 30.0 } else { 0.0 };
+                            let field_w = (ui.available_width() - img_room - 6.0).max(40.0);
+                            ui.add(egui::TextEdit::singleline(&mut c.texture).desired_width(field_w));
+                            if let Some(tid) = tex_preview {
+                                ui.image((tid, egui::vec2(22.0, 22.0)));
+                            }
+                        });
+                    });
+                    row(ui, &t("Material (.rvmat)"), |ui| {
+                        let avail = ui.available_width();
+                        ui.allocate_ui_with_layout(egui::vec2(avail, 24.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button(t("Browse P:...")).clicked() {
+                                browse_mat = true;
+                            }
+                            let field_w = (ui.available_width() - 6.0).max(40.0);
+                            ui.add(egui::TextEdit::singleline(&mut c.material).desired_width(field_w));
+                        });
+                    });
+                    if *c != before {
+                        custom_changed = true;
+                    }
+                }
+                if browse_tex {
+                    let mut dlg = rfd::FileDialog::new().add_filter(t("Textures"), &dz_core::pictures::EXTENSIONS);
+                    if root.is_dir() {
+                        dlg = dlg.set_directory(&root);
+                    }
+                    if let Some(file) = dlg.pick_file() {
+                        let rel = file.strip_prefix(&root).unwrap_or(&file).to_string_lossy().replace('/', "\\");
+                        if let Some(d) = &mut app.doc {
+                            d.world.custom_roads[idx].texture = rel;
+                            custom_changed = true;
+                        }
+                    }
+                }
+                if import_tex {
+                    if let Some(file) = rfd::FileDialog::new().add_filter(t("Pictures"), &dz_core::pictures::EXTENSIONS).pick_file() {
+                        if let Some(d) = &mut app.doc {
+                            match dz_core::pictures::import(&mut d.world.pictures, &file) {
+                                Ok(kind) => {
+                                    d.world.custom_roads[idx].texture = kind;
+                                    custom_changed = true;
+                                }
+                                Err(e) => app.error(format!("{e:#}")),
+                            }
+                        }
+                    }
+                }
+                if browse_mat {
+                    let mut dlg = rfd::FileDialog::new().add_filter("RVMAT", &["rvmat"]);
+                    if root.is_dir() {
+                        dlg = dlg.set_directory(&root);
+                    }
+                    if let Some(file) = dlg.pick_file() {
+                        let rel = file.strip_prefix(&root).unwrap_or(&file).to_string_lossy().replace('/', "\\");
+                        if let Some(d) = &mut app.doc {
+                            d.world.custom_roads[idx].material = rel;
+                            custom_changed = true;
+                        }
+                    }
+                }
+            });
+            ui.add_space(4.0);
+        }
+
+        // Classic road 3D parts (for Classic roads and TV4P).
+        for (category, name) in [(3u32, "Straight parts"), (4, "Curves"), (6, "Road ends")] {
+            let frame = egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.strong(t(name));
+                    if ui.small_button(format!("+ {}", t("Add selected model"))).clicked() {
+                        add = Some(category);
+                    }
+                });
+                for c in app.road_catalog.iter().filter(|c| c.family == family && c.category == category) {
+                    ui.horizontal(|ui| {
+                        if ui.small_button("✖").clicked() {
+                            remove = Some(c.path.clone());
+                        }
+                        ui.label(c.path.rsplit(['\\', '/']).next().unwrap_or(&c.path));
+                    });
+                }
+            }).response;
+            crate::theme::drop_zone(&frame, crate::theme::dragging_models(&frame.ctx));
+            for p in crate::theme::dropped_models(&frame) {
+                dropped = Some((category, (*p).clone()));
             }
         }
-        if let Some((category, path)) = dropped {
-            let full = dayz_road_tool::drive::work_drive().join(&path).to_string_lossy().to_string();
-            let file = path.rsplit('\\').next().unwrap_or(&path).to_ascii_lowercase();
+    });
+    ui.separator();
+    ui.horizontal(|ui| {
+        let base = app.doc.as_ref().and_then(|d| d.world.road_project.clone());
+        ui.add_enabled_ui(base.is_some(), |ui| {
+            if ui.button(t("Save to TV4P...")).clicked() {
+                if let Some(b) = base.clone() {
+                    save_catalog(app, b);
+                }
+            }
+            if ui.button(t("Reload from TV4P")).clicked() {
+                if let Some(b) = base {
+                    app.load_road_types(b);
+                }
+            }
+        });
+    });
+    if custom_changed {
+        if let Some(d) = &mut app.doc {
+            d.history.revision += 1;
+        }
+        app.sync_road_families();
+    }
+    if let (Some(c), Some(m)) = (add, app.place.model.clone()) {
+        dropped = Some((c, m));
+    }
+    if let Some(path) = remove {
+        let file = path.rsplit(['\\', '/']).next().unwrap_or(&path).to_ascii_lowercase();
+        if let Some(d) = &mut app.doc {
+            d.world.road_added.retain(|a| a.path != path);
+            d.world.road_removed.insert(file);
+            d.history.revision += 1;
+            let (removed, added) = (d.world.road_removed.clone(), d.world.road_added.clone());
+            let mut catalog = (*app.road_catalog).clone();
+            gen::apply_catalog_edits(&mut catalog, &removed, &added, &dayz_road_tool::drive::roads_folder());
+            app.road_catalog = Arc::new(catalog);
+        }
+        app.sync_road_families();
+    }
+    if let Some((category, path)) = dropped {
+        let full = dayz_road_tool::drive::work_drive().join(&path).to_string_lossy().to_string();
+        let file = path.rsplit('\\').next().unwrap_or(&path).to_ascii_lowercase();
+        if let Some(d) = &mut app.doc {
+            d.world.road_removed.remove(&file);
+            d.world.road_added.push(dz_core::world::RoadPart { family, category, path: full });
+            d.history.revision += 1;
+            let (removed, added) = (d.world.road_removed.clone(), d.world.road_added.clone());
+            let mut catalog = (*app.road_catalog).clone();
+            gen::apply_catalog_edits(&mut catalog, &removed, &added, &dayz_road_tool::drive::roads_folder());
+            app.road_catalog = Arc::new(catalog);
+        }
+        app.sync_road_families();
+    }
+}
+
+fn road_catalog_decals_tab(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
+    let root = app.settings.tools.work_drive.clone();
+    if app.doc.is_none() {
+        ui.weak(t("Open a project to manage custom road decals."));
+        return;
+    }
+    let picked_model = app.browser.selected.iter().find_map(|p| match p {
+        crate::asset_browser::Pick::Model(m) => Some(m.clone()),
+        _ => None,
+    });
+    ui.horizontal_wrapped(|ui| {
+        if ui.button(format!("+ {}", t("Import picture..."))).clicked() {
+            if let Some(file) = rfd::FileDialog::new().add_filter(t("Pictures"), &dz_core::pictures::EXTENSIONS).pick_file() {
+                if let Some(d) = &mut app.doc {
+                    match dz_core::pictures::import(&mut d.world.pictures, &file) {
+                        Ok(source) => {
+                            let (w, h) = dz_core::pictures::name_in(&source).and_then(|n| dz_core::pictures::decode(n, d.world.pictures.get(n)?)).map_or((1, 1), |i| i.dimensions());
+                            let name = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| dz_core::pictures::shown_name(&source));
+                            let before = d.world.road_net.clone();
+                            d.world.road_net.custom_markings.push(dz_core::road_net::CustomMarking {
+                                name,
+                                source,
+                                width: 2.0,
+                                length: ((2.0 * h as f32 / w.max(1) as f32) * 10.0).round() / 10.0,
+                            });
+                            d.history.push(t("Road catalog"), dz_core::edit::Change::RoadNet(before));
+                        }
+                        Err(e) => app.error(format!("{e:#}")),
+                    }
+                }
+            }
+        }
+        if ui.button(format!("+ {}", t("From work drive file..."))).on_hover_text(t("Pick an existing .p3d decal or .paa/.tga/.png texture from the work drive.")).clicked() {
+            let mut dlg = rfd::FileDialog::new().add_filter(t("Decals and textures"), &["p3d", "paa", "png", "tga", "jpg", "jpeg", "bmp"]);
+            if root.is_dir() {
+                let decals_dir = root.join("dz\\structures\\roads\\decals");
+                dlg = dlg.set_directory(if decals_dir.is_dir() { decals_dir } else { root.clone() });
+            }
+            if let Some(file) = dlg.pick_file() {
+                if let Some(dec) = dz_core::road_net::marks::decal_from_file(&root, &file) {
+                    if let Some(d) = &mut app.doc {
+                        let before = d.world.road_net.clone();
+                        d.world.road_net.custom_markings.push(dz_core::road_net::CustomMarking {
+                            name: dec.name,
+                            source: dec.texture,
+                            width: dec.width,
+                            length: dec.length,
+                        });
+                        d.history.push(t("Road catalog"), dz_core::edit::Change::RoadNet(before));
+                    }
+                } else {
+                    app.warn(t("Could not read a texture from that file"));
+                }
+            }
+        }
+        if ui.add_enabled(picked_model.is_some(), egui::Button::new(format!("+ {}", t("Add selected model")))).clicked() {
+            if let Some(m) = picked_model {
+                let file = root.join(m.trim_start_matches(['\\', '/']));
+                if let Some(dec) = dz_core::road_net::marks::decal_from_file(&root, &file) {
+                    if let Some(d) = &mut app.doc {
+                        let before = d.world.road_net.clone();
+                        d.world.road_net.custom_markings.push(dz_core::road_net::CustomMarking {
+                            name: dec.name,
+                            source: dec.texture,
+                            width: dec.width,
+                            length: dec.length,
+                        });
+                        d.history.push(t("Road catalog"), dz_core::edit::Change::RoadNet(before));
+                    }
+                } else {
+                    app.warn(t("Could not read a texture from that file"));
+                }
+            }
+        }
+    });
+    ui.add_space(4.0);
+
+    let pictures = app.doc.as_ref().map(|d| d.world.pictures.clone()).unwrap_or_default();
+    let mut remove = None;
+    let mut edited = false;
+    egui::ScrollArea::vertical().id_salt("cat_decals_scroll").max_height(430.0).show(ui, |ui| {
+        ui.strong(t("Custom decals in this project"));
+        let count = app.doc.as_ref().map_or(0, |d| d.world.road_net.custom_markings.len());
+        if count == 0 {
+            ui.weak(t("None yet. Import a picture, pick a work drive file, or add a game decal below."));
+        }
+        let sources: Vec<String> = app.doc.as_ref().map(|d| d.world.road_net.custom_markings.iter().map(|m| m.source.clone()).collect()).unwrap_or_default();
+        let thumbs: Vec<Option<egui::TextureId>> = sources.iter().map(|s| crate::road_net_ui::thumb_for(&mut app.net, ctx, &root, &pictures, s)).collect();
+        if let Some(d) = &mut app.doc {
+            for (k, m) in d.world.road_net.custom_markings.iter_mut().enumerate() {
+                let before = m.clone();
+                egui::Frame::group(ui.style()).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        if let Some(tid) = thumbs.get(k).copied().flatten() {
+                            ui.image((tid, egui::vec2(44.0, 44.0)));
+                        }
+                        ui.vertical(|ui| {
+                            ui.horizontal(|ui| {
+                                ui.add(egui::TextEdit::singleline(&mut m.name).desired_width(180.0));
+                                ui.label(t("W"));
+                                ui.add(egui::DragValue::new(&mut m.width).range(0.0..=40.0).speed(0.1).suffix(" m"));
+                                ui.label(t("L"));
+                                ui.add(egui::DragValue::new(&mut m.length).range(0.1..=200.0).speed(0.1).suffix(" m"));
+                                if ui.small_button(crate::icons::TRASH).on_hover_text(t("Delete")).clicked() {
+                                    remove = Some(k);
+                                }
+                            });
+                            ui.weak(dz_core::pictures::shown_name(&m.source));
+                        });
+                    });
+                });
+                if *m != before {
+                    edited = true;
+                }
+            }
+        }
+        if let Some(k) = remove {
             if let Some(d) = &mut app.doc {
-                d.world.road_removed.remove(&file);
-                d.world.road_added.push(dz_core::world::RoadPart { family, category, path: full });
+                let before = d.world.road_net.clone();
+                d.world.road_net.custom_markings.remove(k);
+                d.history.push(t("Road catalog"), dz_core::edit::Change::RoadNet(before));
+            }
+        } else if edited {
+            if let Some(d) = &mut app.doc {
                 d.history.revision += 1;
-                let (removed, added) = (d.world.road_removed.clone(), d.world.road_added.clone());
-                let mut catalog = (*app.road_catalog).clone();
-                gen::apply_catalog_edits(&mut catalog, &removed, &added, &dayz_road_tool::drive::roads_folder());
-                app.road_catalog = Arc::new(catalog);
+            }
+        }
+
+        ui.add_space(8.0);
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.strong(t("Game road decals (P:)"));
+            ui.add(egui::TextEdit::singleline(&mut app.net.catalog_decal_filter).hint_text(t("Search")).desired_width(180.0));
+        });
+        let filter = app.net.catalog_decal_filter.to_ascii_lowercase();
+        let game_decals = crate::road_net_ui::ensure_game_decals(&mut app.net, &root).to_vec();
+        let mut add_game: Option<dz_core::road_net::marks::GameDecal> = None;
+        for dec in &game_decals {
+            if !filter.is_empty() && !dec.name.to_ascii_lowercase().contains(&filter) && !dec.texture.to_ascii_lowercase().contains(&filter) {
+                continue;
+            }
+            let tid = crate::road_net_ui::thumb_for(&mut app.net, ctx, &root, &pictures, &dec.texture);
+            ui.horizontal(|ui| {
+                if let Some(tid) = tid {
+                    let r = ui.image((tid, egui::vec2(34.0, 34.0)));
+                    r.on_hover_ui_at_pointer(|ui| {
+                        ui.image((tid, egui::vec2(160.0, 160.0)));
+                        ui.label(&dec.name);
+                    });
+                }
+                ui.vertical(|ui| {
+                    ui.label(&dec.name);
+                    ui.add(egui::Label::new(egui::RichText::new(format!("{:.1} × {:.1} m · {}", dec.width, dec.length, dec.texture)).small().color(crate::theme::TEXT_DIM)).truncate());
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button(format!("+ {}", t("Add"))).clicked() {
+                        add_game = Some(dec.clone());
+                    }
+                });
+            });
+        }
+        if let Some(dec) = add_game {
+            if let Some(d) = &mut app.doc {
+                let before = d.world.road_net.clone();
+                d.world.road_net.custom_markings.push(dz_core::road_net::CustomMarking {
+                    name: dec.name,
+                    source: dec.texture,
+                    width: dec.width,
+                    length: dec.length,
+                });
+                d.history.push(t("Road catalog"), dz_core::edit::Change::RoadNet(before));
+            }
+        }
+    });
+}
+
+fn road_catalog_entry_lines_tab(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
+    let root = app.settings.tools.work_drive.clone();
+    if app.doc.is_none() {
+        ui.weak(t("Open a project to manage custom junction lines."));
+        return;
+    }
+    ui.horizontal_wrapped(|ui| {
+        if ui.button(format!("+ {}", t("Import picture..."))).clicked() {
+            if let Some(file) = rfd::FileDialog::new().add_filter(t("Pictures"), &dz_core::pictures::EXTENSIONS).pick_file() {
+                if let Some(d) = &mut app.doc {
+                    match dz_core::pictures::import(&mut d.world.pictures, &file) {
+                        Ok(source) => {
+                            let name = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| dz_core::pictures::shown_name(&source));
+                            let id = format!("line_{:08x}", dz_core::library::new_id() as u32);
+                            let before = d.world.road_net.clone();
+                            d.world.road_net.custom_entry_lines.push(dz_core::road_net::CustomEntryLine {
+                                id,
+                                name,
+                                source,
+                                thick: 0.5,
+                                tile: true,
+                            });
+                            d.history.push(t("Road catalog"), dz_core::edit::Change::RoadNet(before));
+                        }
+                        Err(e) => app.error(format!("{e:#}")),
+                    }
+                }
+            }
+        }
+        if ui.button(format!("+ {}", t("From work drive file..."))).on_hover_text(t("Pick an existing .p3d decal or .paa/.tga/.png texture from the work drive.")).clicked() {
+            let mut dlg = rfd::FileDialog::new().add_filter(t("Decals and textures"), &["paa", "png", "tga", "jpg", "jpeg", "bmp", "p3d"]);
+            if root.is_dir() {
+                let decals_dir = root.join("dz\\structures\\roads\\decals");
+                dlg = dlg.set_directory(if decals_dir.is_dir() { decals_dir } else { root.clone() });
+            }
+            if let Some(file) = dlg.pick_file() {
+                if let Some(dec) = dz_core::road_net::marks::decal_from_file(&root, &file) {
+                    if let Some(d) = &mut app.doc {
+                        let id = format!("line_{:08x}", dz_core::library::new_id() as u32);
+                        let before = d.world.road_net.clone();
+                        d.world.road_net.custom_entry_lines.push(dz_core::road_net::CustomEntryLine {
+                            id,
+                            name: dec.name,
+                            source: dec.texture,
+                            thick: 0.5,
+                            tile: true,
+                        });
+                        d.history.push(t("Road catalog"), dz_core::edit::Change::RoadNet(before));
+                    }
+                } else {
+                    app.warn(t("Could not read a texture from that file"));
+                }
+            }
+        }
+    });
+    ui.weak(t("Custom lines appear in the junction entry line picker (when editing a junction node)."));
+    ui.add_space(4.0);
+
+    let pictures = app.doc.as_ref().map(|d| d.world.pictures.clone()).unwrap_or_default();
+    let sources: Vec<String> = app.doc.as_ref().map(|d| d.world.road_net.custom_entry_lines.iter().map(|l| l.source.clone()).collect()).unwrap_or_default();
+    let thumbs: Vec<Option<egui::TextureId>> = sources.iter().map(|s| crate::road_net_ui::thumb_for(&mut app.net, ctx, &root, &pictures, s)).collect();
+    let mut remove = None;
+    let mut edited = false;
+    egui::ScrollArea::vertical().id_salt("cat_lines_scroll").max_height(400.0).show(ui, |ui| {
+        if sources.is_empty() {
+            ui.weak(t("No custom junction lines yet."));
+        }
+        if let Some(d) = &mut app.doc {
+            for (k, l) in d.world.road_net.custom_entry_lines.iter_mut().enumerate() {
+                let before = l.clone();
+                egui::Frame::group(ui.style()).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        if let Some(tid) = thumbs.get(k).copied().flatten() {
+                            let r = ui.image((tid, egui::vec2(44.0, 44.0)));
+                            r.on_hover_ui_at_pointer(|ui| {
+                                ui.image((tid, egui::vec2(160.0, 160.0)));
+                                ui.label(&l.name);
+                            });
+                        }
+                        ui.vertical(|ui| {
+                            ui.horizontal(|ui| {
+                                ui.add(egui::TextEdit::singleline(&mut l.name).desired_width(180.0));
+                                ui.label(t("Thickness m"));
+                                ui.add(egui::DragValue::new(&mut l.thick).range(0.1..=5.0).speed(0.05).suffix(" m"));
+                                ui.checkbox(&mut l.tile, t("Tile along lane"));
+                                if ui.small_button(crate::icons::TRASH).on_hover_text(t("Delete")).clicked() {
+                                    remove = Some(k);
+                                }
+                            });
+                            ui.weak(dz_core::pictures::shown_name(&l.source));
+                        });
+                    });
+                });
+                if *l != before {
+                    edited = true;
+                }
+            }
+        }
+    });
+    if let Some(k) = remove {
+        if let Some(d) = &mut app.doc {
+            let before = d.world.road_net.clone();
+            let removed_id = d.world.road_net.custom_entry_lines.remove(k).id;
+            for e in &mut d.world.road_net.edges {
+                if e.custom_mark_a == removed_id {
+                    e.custom_mark_a.clear();
+                }
+                if e.custom_mark_b == removed_id {
+                    e.custom_mark_b.clear();
+                }
+            }
+            d.history.push(t("Road catalog"), dz_core::edit::Change::RoadNet(before));
+        }
+    } else if edited {
+        if let Some(d) = &mut app.doc {
+            d.history.revision += 1;
+        }
+        app.net.invalidate_styles();
+    }
+}
+
+fn road_catalog_signs_tab(app: &mut App, ui: &mut egui::Ui) {
+    let root = app.settings.tools.work_drive.clone();
+    if app.doc.is_none() {
+        ui.weak(t("Open a project to manage custom road signs."));
+        return;
+    }
+    let picked_model = app.browser.selected.iter().find_map(|p| match p {
+        crate::asset_browser::Pick::Model(m) => Some(m.clone()),
+        _ => None,
+    });
+    ui.horizontal_wrapped(|ui| {
+        if ui.button(format!("+ {}", t("From work drive file..."))).on_hover_text(t("Pick any .p3d sign model from the work drive and add it to the list.")).clicked() {
+            let mut dlg = rfd::FileDialog::new().add_filter("P3D", &["p3d"]);
+            if root.is_dir() {
+                let signs_dir = root.join("dz\\structures\\signs\\traffic");
+                dlg = dlg.set_directory(if signs_dir.is_dir() { signs_dir } else { root.clone() });
+            }
+            if let Some(file) = dlg.pick_file() {
+                if let Some(s) = dz_core::road_net::signs::sign_from_file(&root, &file) {
+                    if let Some(d) = &mut app.doc {
+                        let before = d.world.road_net.clone();
+                        if !d.world.road_net.custom_signs.iter().any(|x| x.model.eq_ignore_ascii_case(&s.model)) {
+                            d.world.road_net.custom_signs.push(dz_core::road_net::CustomSign { name: s.name, model: s.model });
+                            d.history.push(t("Road catalog"), dz_core::edit::Change::RoadNet(before));
+                        }
+                    }
+                }
+            }
+        }
+        if ui.add_enabled(picked_model.is_some(), egui::Button::new(format!("+ {}", t("Add selected model")))).clicked() {
+            if let Some(m) = picked_model {
+                let norm = ObjectStore::normalize_path(&m);
+                let stem = norm.rsplit(['\\', '/']).next().unwrap_or(&norm).trim_end_matches(".p3d").to_string();
+                if let Some(d) = &mut app.doc {
+                    let before = d.world.road_net.clone();
+                    if !d.world.road_net.custom_signs.iter().any(|x| x.model.eq_ignore_ascii_case(&norm)) {
+                        d.world.road_net.custom_signs.push(dz_core::road_net::CustomSign { name: stem, model: norm });
+                        d.history.push(t("Road catalog"), dz_core::edit::Change::RoadNet(before));
+                    }
+                }
+            }
+        }
+    });
+    ui.add_space(4.0);
+
+    let thumbs = app.thumbs.handle();
+    let mut remove = None;
+    let mut edited = false;
+    egui::ScrollArea::vertical().id_salt("cat_signs_scroll").max_height(430.0).show(ui, |ui| {
+        ui.strong(t("Custom signs in this project"));
+        let count = app.doc.as_ref().map_or(0, |d| d.world.road_net.custom_signs.len());
+        if count == 0 {
+            ui.weak(t("None yet. Pick a .p3d model from the work drive, add the selected model, or pick from the game signs below."));
+        }
+        if let Some(d) = &mut app.doc {
+            for (k, s) in d.world.road_net.custom_signs.iter_mut().enumerate() {
+                let before = s.clone();
+                let norm = ObjectStore::normalize_path(&s.model);
+                egui::Frame::group(ui.style()).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        if let Some(tid) = thumbs.get(&norm) {
+                            let r = ui.image((tid, egui::vec2(44.0, 44.0)));
+                            r.on_hover_ui_at_pointer(|ui| {
+                                ui.image((tid, egui::vec2(160.0, 160.0)));
+                                ui.label(&s.name);
+                            });
+                        }
+                        ui.vertical(|ui| {
+                            ui.horizontal(|ui| {
+                                ui.add(egui::TextEdit::singleline(&mut s.name).desired_width(220.0));
+                                if ui.small_button(crate::icons::TRASH).on_hover_text(t("Delete")).clicked() {
+                                    remove = Some(k);
+                                }
+                            });
+                            ui.add(egui::Label::new(egui::RichText::new(&s.model).small().color(crate::theme::TEXT_DIM)).truncate());
+                        });
+                    });
+                });
+                if *s != before {
+                    edited = true;
+                }
+            }
+        }
+        if let Some(k) = remove {
+            if let Some(d) = &mut app.doc {
+                let before = d.world.road_net.clone();
+                d.world.road_net.custom_signs.remove(k);
+                d.history.push(t("Road catalog"), dz_core::edit::Change::RoadNet(before));
+            }
+        } else if edited {
+            if let Some(d) = &mut app.doc {
+                d.history.revision += 1;
+            }
+        }
+
+        ui.add_space(8.0);
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.strong(t("Game traffic signs (P:)"));
+            ui.add(egui::TextEdit::singleline(&mut app.net.catalog_sign_filter).hint_text(t("Search")).desired_width(180.0));
+        });
+        let filter = app.net.catalog_sign_filter.to_ascii_lowercase();
+        let game_signs = crate::road_net_ui::ensure_game_signs(&mut app.net, &root).to_vec();
+        let mut add_game: Option<dz_core::road_net::signs::GameSign> = None;
+        for sign in &game_signs {
+            if !filter.is_empty() && !sign.name.to_ascii_lowercase().contains(&filter) && !sign.model.to_ascii_lowercase().contains(&filter) {
+                continue;
+            }
+            let norm = ObjectStore::normalize_path(&sign.model);
+            ui.horizontal(|ui| {
+                if let Some(tid) = thumbs.get(&norm) {
+                    let r = ui.image((tid, egui::vec2(34.0, 34.0)));
+                    r.on_hover_ui_at_pointer(|ui| {
+                        ui.image((tid, egui::vec2(160.0, 160.0)));
+                        ui.label(&sign.name);
+                    });
+                }
+                ui.vertical(|ui| {
+                    ui.label(&sign.name);
+                    ui.add(egui::Label::new(egui::RichText::new(&sign.model).small().color(crate::theme::TEXT_DIM)).truncate());
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button(format!("+ {}", t("Add"))).clicked() {
+                        add_game = Some(sign.clone());
+                    }
+                });
+            });
+        }
+        if let Some(sign) = add_game {
+            if let Some(d) = &mut app.doc {
+                if !d.world.road_net.custom_signs.iter().any(|x| x.model.eq_ignore_ascii_case(&sign.model)) {
+                    let before = d.world.road_net.clone();
+                    d.world.road_net.custom_signs.push(dz_core::road_net::CustomSign { name: sign.name, model: sign.model });
+                    d.history.push(t("Road catalog"), dz_core::edit::Change::RoadNet(before));
+                }
             }
         }
     });

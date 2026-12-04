@@ -15794,6 +15794,11 @@
   "pl": "Cegła",
   "ru": "Кирпич"
  },
+ "Bridge steel": {
+  "de": "Brückenstahl",
+  "pl": "Stal mostowa",
+  "ru": "Мостовая сталь"
+ },
  "Green steel": {
   "de": "Grüner Stahl",
   "pl": "Zielona stal",
@@ -15978,5 +15983,620 @@
   "de": "Gelände lassen, wie es war",
   "pl": "Zostaw teren jak był",
   "ru": "Оставить рельеф как был"
+ },
+ "Add custom junction entry lines in the Road catalog.": {
+  "de": "Eigene Einmündungslinien im Straßenkatalog hinzufügen.",
+  "pl": "Dodaj własne linie wjazdowe skrzyżowań w katalogu dróg.",
+  "ru": "Добавить свои линии въезда на перекрёсток в каталоге дорог."
+ },
+ "Autosaving project...": {
+  "de": "Projekt wird automatisch gespeichert...",
+  "pl": "Autozapis projektu...",
+  "ru": "Автосохранение проекта..."
+ },
+ "Bends tighter than this radius get objects; straighter stretches are skipped.": {
+  "de": "Kurven enger als dieser Radius erhalten Objekte; geradere Abschnitte werden übersprungen.",
+  "pl": "Łuki ciaśniejsze niż ten promień dostają obiekty; prostsze odcinki są pomijane.",
+  "ru": "Повороты круче этого радиуса получают объекты; более прямые участки пропускаются."
+ },
+ "Browse P:...": {
+  "de": "P: durchsuchen...",
+  "pl": "Przeglądaj P:...",
+  "ru": "Обзор P:..."
+ },
+ "Could not read a texture from that file": {
+  "de": "Aus dieser Datei konnte keine Textur gelesen werden",
+  "pl": "Nie udało się odczytać tekstury z tego pliku",
+  "ru": "Не удалось прочитать текстуру из этого файла"
+ },
+ "Custom decal": {
+  "de": "Eigenes Decal",
+  "pl": "Własny decal",
+  "ru": "Свой декаль"
+ },
+ "Custom decals in this project": {
+  "de": "Eigene Decals in diesem Projekt",
+  "pl": "Własne decale w tym projekcie",
+  "ru": "Свои декали в этом проекте"
+ },
+ "Custom line": {
+  "de": "Eigene Linie",
+  "pl": "Własna linia",
+  "ru": "Своя линия"
+ },
+ "Custom lines appear in the junction entry line picker (when editing a junction node).": {
+  "de": "Eigene Linien erscheinen in der Auswahl der Einmündungslinien (beim Bearbeiten eines Kreuzungsknotens).",
+  "pl": "Własne linie pojawiają się w menu wyboru linii wjazdowych (podczas edycji węzła skrzyżowania).",
+  "ru": "Свои линии появляются в списке выбора линий въезда (при редактировании узла перекрёстка)."
+ },
+ "Customize look": {
+  "de": "Aussehen anpassen",
+  "pl": "Dostosuj wygląd",
+  "ru": "Настроить вид"
+ },
+ "Decals and textures": {
+  "de": "Decals und Texturen",
+  "pl": "Decale i tekstury",
+  "ru": "Декали и текстуры"
+ },
+ "Delete custom road": {
+  "de": "Eigene Straße löschen",
+  "pl": "Usuń własną drogę",
+  "ru": "Удалить свою дорогу"
+ },
+ "Edit this road type's width, texture and surface for generated roads.": {
+  "de": "Breite, Textur und Oberfläche dieses Straßentyps für generierte Straßen bearbeiten.",
+  "pl": "Edytuj szerokość, teksturę i nawierzchnię tego typu drogi dla generowanych dróg.",
+  "ru": "Изменить ширину, текстуру и покрытие этого типа дороги для генерируемых дорог."
+ },
+ "Extend ends m": {
+  "de": "Enden verlängern m",
+  "pl": "Przedłuż końce m",
+  "ru": "Продлить концы, м"
+ },
+ "Face the road on both sides": {
+  "de": "Auf beiden Seiten zur Straße ausrichten",
+  "pl": "Obróć w stronę drogi po obu stronach",
+  "ru": "Поворачивать к дороге с обеих сторон"
+ },
+ "From work drive file...": {
+  "de": "Aus Datei auf dem Arbeitslaufwerk...",
+  "pl": "Z pliku na dysku roboczym...",
+  "ru": "Из файла на рабочем диске..."
+ },
+ "Game decal": {
+  "de": "Spiel-Decal",
+  "pl": "Decal z gry",
+  "ru": "Игровой декаль"
+ },
+ "Game road decals (P:)": {
+  "de": "Straßen-Decals des Spiels (P:)",
+  "pl": "Decale drogowe z gry (P:)",
+  "ru": "Игровые дорожные декали (P:)"
+ },
+ "Generated road look": {
+  "de": "Aussehen generierter Straßen",
+  "pl": "Wygląd generowanej drogi",
+  "ru": "Вид генерируемой дороги"
+ },
+ "Import picture...": {
+  "de": "Bild importieren...",
+  "pl": "Importuj obraz...",
+  "ru": "Импортировать изображение..."
+ },
+ "In-game map": {
+  "de": "Karte im Spiel",
+  "pl": "Mapa w grze",
+  "ru": "Карта в игре"
+ },
+ "Inner side of bend": {
+  "de": "Innenseite der Kurve",
+  "pl": "Wewnętrzna strona łuku",
+  "ru": "Внутренняя сторона поворота"
+ },
+ "Junction lines": {
+  "de": "Kreuzungslinien",
+  "pl": "Linie skrzyżowań",
+  "ru": "Линии перекрёстков"
+ },
+ "L": {
+  "de": "L",
+  "pl": "Dł.",
+  "ru": "Д"
+ },
+ "Manage custom road decals and markings in the Road catalog.": {
+  "de": "Eigene Straßen-Decals und Markierungen im Straßenkatalog verwalten.",
+  "pl": "Zarządzaj własnymi decalami i oznakowaniem dróg w katalogu dróg.",
+  "ru": "Управлять своими дорожными декалями и разметкой в каталоге дорог."
+ },
+ "Material (.rvmat)": {
+  "de": "Material (.rvmat)",
+  "pl": "Materiał (.rvmat)",
+  "ru": "Материал (.rvmat)"
+ },
+ "Max curve radius m": {
+  "de": "Max. Kurvenradius m",
+  "pl": "Maks. promień łuku m",
+  "ru": "Макс. радиус поворота, м"
+ },
+ "Merge gaps m": {
+  "de": "Lücken schließen m",
+  "pl": "Łącz przerwy m",
+  "ru": "Объединять разрывы, м"
+ },
+ "Min bend angle °": {
+  "de": "Min. Kurvenwinkel °",
+  "pl": "Min. kąt łuku °",
+  "ru": "Мин. угол поворота °"
+ },
+ "Min bend length m": {
+  "de": "Min. Kurvenlänge m",
+  "pl": "Min. długość łuku m",
+  "ru": "Мин. длина поворота, м"
+ },
+ "New custom road": {
+  "de": "Neue eigene Straße",
+  "pl": "Nowa własna droga",
+  "ru": "Новая своя дорога"
+ },
+ "No custom junction lines yet.": {
+  "de": "Noch keine eigenen Kreuzungslinien.",
+  "pl": "Brak własnych linii skrzyżowań.",
+  "ru": "Пока нет своих линий перекрёстков."
+ },
+ "None yet. Import a picture, pick a work drive file, or add a game decal below.": {
+  "de": "Noch keine vorhanden. Bild importieren, Datei vom Arbeitslaufwerk wählen oder unten ein Spiel-Decal hinzufügen.",
+  "pl": "Brak. Zaimportuj obraz, wybierz plik z dysku roboczego lub dodaj decal z gry poniżej.",
+  "ru": "Пока нет. Импортируйте изображение, выберите файл с рабочего диска или добавьте игровой декаль ниже."
+ },
+ "Objects on bends": {
+  "de": "Objekte in Kurven",
+  "pl": "Obiekty na łukach",
+  "ru": "Объекты на поворотах"
+ },
+ "Open a project to manage custom junction lines.": {
+  "de": "Projekt öffnen, um eigene Kreuzungslinien zu verwalten.",
+  "pl": "Otwórz projekt, aby zarządzać własnymi liniami skrzyżowań.",
+  "ru": "Откройте проект для управления своими линиями перекрёстков."
+ },
+ "Open a project to manage custom road decals.": {
+  "de": "Projekt öffnen, um eigene Straßen-Decals zu verwalten.",
+  "pl": "Otwórz projekt, aby zarządzać własnymi decalami drogowymi.",
+  "ru": "Откройте проект для управления своими дорожными декалями."
+ },
+ "Outer side of bend": {
+  "de": "Außenseite der Kurve",
+  "pl": "Zewnętrzna strona łuku",
+  "ru": "Внешняя сторона поворота"
+ },
+ "Paved": {
+  "de": "Befestigt",
+  "pl": "Utwardzona",
+  "ru": "С покрытием"
+ },
+ "Paved (asphalt / concrete)": {
+  "de": "Befestigt (Asphalt / Beton)",
+  "pl": "Utwardzona (asfalt / beton)",
+  "ru": "С покрытием (асфальт / бетон)"
+ },
+ "Pick an existing .p3d decal or .paa/.tga/.png texture from the work drive.": {
+  "de": "Ein vorhandenes .p3d-Decal oder eine .paa/.tga/.png-Textur vom Arbeitslaufwerk wählen.",
+  "pl": "Wybierz istniejący decal .p3d lub teksturę .paa/.tga/.png z dysku roboczego.",
+  "ru": "Выберите существующий декаль .p3d или текстуру .paa/.tga/.png с рабочего диска."
+ },
+ "Places objects along curved sections of a road or line only (for example guardrails on bends). Drop it on a road, a line, or the map.": {
+  "de": "Platziert Objekte nur an gekrümmten Abschnitten einer Straße oder Linie (z. B. Leitplanken in Kurven). Auf eine Straße, eine Linie oder die Karte ziehen.",
+  "pl": "Stawia obiekty tylko na zakrzywionych odcinkach drogi lub linii (np. barierki na łukach). Upuść na drogę, linię lub mapę.",
+  "ru": "Размещает объекты только на изогнутых участках дороги или линии (например, отбойники на поворотах). Перетащите на дорогу, линию или карту."
+ },
+ "Read look from straight part": {
+  "de": "Aussehen aus geradem Teil lesen",
+  "pl": "Odczytaj wygląd z prostego odcinka",
+  "ru": "Взять вид из прямой части"
+ },
+ "Road decals & markings": {
+  "de": "Straßen-Decals & Markierungen",
+  "pl": "Decale i oznakowanie dróg",
+  "ru": "Дорожные декали и разметка"
+ },
+ "Road name (e.g. my_highway)": {
+  "de": "Straßenname (z. B. my_highway)",
+  "pl": "Nazwa drogi (np. my_highway)",
+  "ru": "Имя дороги (напр. my_highway)"
+ },
+ "Roadway surface": {
+  "de": "Fahrbahnoberfläche",
+  "pl": "Nawierzchnia jezdni",
+  "ru": "Покрытие проезжей части"
+ },
+ "Saving project...": {
+  "de": "Projekt wird gespeichert...",
+  "pl": "Zapisywanie projektu...",
+  "ru": "Сохранение проекта..."
+ },
+ "Side of the bend": {
+  "de": "Seite der Kurve",
+  "pl": "Strona łuku",
+  "ru": "Сторона поворота"
+ },
+ "Start and end pieces": {
+  "de": "Anfangs- und Endstücke",
+  "pl": "Elementy początkowe i końcowe",
+  "ru": "Начальные и конечные элементы"
+ },
+ "Texture": {
+  "de": "Textur",
+  "pl": "Tekstura",
+  "ru": "Текстура"
+ },
+ "Texture repeat m": {
+  "de": "Texturwiederholung m",
+  "pl": "Powtarzanie tekstury m",
+  "ru": "Повтор текстуры, м"
+ },
+ "Thickness m": {
+  "de": "Dicke m",
+  "pl": "Grubość m",
+  "ru": "Толщина, м"
+ },
+ "Tile along lane": {
+  "de": "Entlang der Spur kacheln",
+  "pl": "Powtarzaj wzdłuż pasa",
+  "ru": "Повторять вдоль полосы"
+ },
+ "Vertical offset m": {
+  "de": "Vertikaler Versatz m",
+  "pl": "Przesunięcie pionowe m",
+  "ru": "Смещение по вертикали, м"
+ },
+ "W": {
+  "de": "B",
+  "pl": "Szer.",
+  "ru": "Ш"
+ },
+ "Writing project files, please wait...": {
+  "de": "Projektdateien werden geschrieben, bitte warten...",
+  "pl": "Zapisywanie plików projektu, proszę czekać...",
+  "ru": "Запись файлов проекта, пожалуйста, подождите..."
+ },
+ "Custom sign": {
+  "de": "Eigenes Schild",
+  "pl": "Własny znak",
+  "ru": "Свой знак"
+ },
+ "Custom signs in this project": {
+  "de": "Eigene Schilder in diesem Projekt",
+  "pl": "Własne znaki w tym projekcie",
+  "ru": "Свои знаки в этом проекте"
+ },
+ "Game sign": {
+  "de": "Spiel-Schild",
+  "pl": "Znak z gry",
+  "ru": "Игровой знак"
+ },
+ "Game traffic signs (P:)": {
+  "de": "Verkehrsschilder des Spiels (P:)",
+  "pl": "Znaki drogowe z gry (P:)",
+  "ru": "Игровые дорожные знаки (P:)"
+ },
+ "Manage custom road signs in the Road catalog.": {
+  "de": "Eigene Verkehrsschilder im Straßenkatalog verwalten.",
+  "pl": "Zarządzaj własnymi znakami drogowymi w katalogu dróg.",
+  "ru": "Управлять своими дорожными знаками в каталоге дорог."
+ },
+ "None yet. Pick a .p3d model from the work drive, add the selected model, or pick from the game signs below.": {
+  "de": "Noch keine vorhanden. Ein .p3d-Modell vom Arbeitslaufwerk wählen, das ausgewählte Modell hinzufügen oder unten ein Spiel-Schild wählen.",
+  "pl": "Brak. Wybierz model .p3d z dysku roboczego, dodaj zaznaczony model lub wybierz znak z gry poniżej.",
+  "ru": "Пока нет. Выберите модель .p3d с рабочего диска, добавьте выбранную модель или выберите игровой знак ниже."
+ },
+ "Open a project to manage custom road signs.": {
+  "de": "Projekt öffnen, um eigene Verkehrsschilder zu verwalten.",
+  "pl": "Otwórz projekt, aby zarządzać własnymi znakami drogowymi.",
+  "ru": "Откройте проект для управления своими дорожными знаками."
+ },
+ "Pick any .p3d sign model from the work drive and add it to the list.": {
+  "de": "Beliebiges .p3d-Schildmodell vom Arbeitslaufwerk wählen und zur Liste hinzufügen.",
+  "pl": "Wybierz dowolny model znaku .p3d z dysku roboczego i dodaj go do listy.",
+  "ru": "Выберите любую модель знака .p3d с рабочего диска и добавьте её в список."
+ },
+ "Selected model": {
+  "de": "Ausgewähltes Modell",
+  "pl": "Zaznaczony model",
+  "ru": "Выбранная модель"
+ },
+ "Include generated roads": {
+  "de": "Generierte Straßen einschließen",
+  "pl": "Dołącz wygenerowane drogi",
+  "ru": "Включить сгенерированные дороги"
+ },
+ "Adds generated roads, bridges, tunnels, railways and signs to the object list and writes a .tml template library for Terrain Builder.": {
+  "de": "Fügt generierte Straßen, Brücken, Tunnel, Gleise und Schilder zur Objektliste hinzu und schreibt eine .tml-Vorlagenbibliothek für Terrain Builder.",
+  "pl": "Dodaje wygenerowane drogi, mosty, tunele, tory i znaki do listy obiektów oraz zapisuje bibliotekę szablonów .tml dla Terrain Buildera.",
+  "ru": "Добавляет сгенерированные дороги, мосты, тоннели, рельсы и знаки в список объектов и записывает библиотеку шаблонов .tml для Terrain Builder."
+ },
+ "Railway track": {
+  "de": "Bahngleis",
+  "pl": "Torowisko",
+  "ru": "Железнодорожный путь"
+ },
+ "Ballast": {
+  "de": "Schotterbett",
+  "pl": "Podsypka",
+  "ru": "Балласт"
+ },
+ "Sleepers": {
+  "de": "Schwellen",
+  "pl": "Podkłady",
+  "ru": "Шпалы"
+ },
+ "Rails": {
+  "de": "Schienen",
+  "pl": "Szyny",
+  "ru": "Рельсы"
+ },
+ "Track gauge": {
+  "de": "Spurweite",
+  "pl": "Rozstaw szyn",
+  "ru": "Ширина колеи"
+ },
+ "Distance between the two rails, in metres (1.50 m standard, 0.80 m narrow).": {
+  "de": "Abstand zwischen den beiden Schienen in Metern (1,50 m normal, 0,80 m schmal).",
+  "pl": "Odległość między obiema szynami w metrach (1,50 m standardowy, 0,80 m wąskotorowy).",
+  "ru": "Расстояние между двумя рельсами в метрах (1,50 м стандартная, 0,80 м узкая)."
+ },
+ "Ballast height": {
+  "de": "Höhe des Schotterbetts",
+  "pl": "Wysokość nasypu",
+  "ru": "Высота балласта"
+ },
+ "Height of the ballast embankment above ground, in metres.": {
+  "de": "Höhe des Schotterdamms über dem Boden in Metern.",
+  "pl": "Wysokość nasypu podsypki nad terenem w metrach.",
+  "ru": "Высота балластной насыпи над землёй в метрах."
+ },
+ "Ballast width": {
+  "de": "Breite des Schotterbetts",
+  "pl": "Szerokość nasypu",
+  "ru": "Ширина балласта"
+ },
+ "Total width of the ballast embankment at its base, in metres.": {
+  "de": "Gesamtbreite des Schotterdamms an seiner Basis in Metern.",
+  "pl": "Całkowita szerokość podstawy nasypu podsypki w metrach.",
+  "ru": "Полная ширина основания балластной насыпи в метрах."
+ },
+ "Sleeper spacing": {
+  "de": "Schwellenabstand",
+  "pl": "Rozstaw podkładów",
+  "ru": "Шаг шпал"
+ },
+ "Distance between consecutive sleepers along the track, in metres.": {
+  "de": "Abstand zwischen aufeinanderfolgenden Schwellen entlang des Gleises in Metern.",
+  "pl": "Odległość między kolejnymi podkładami wzdłuż toru w metrach.",
+  "ru": "Расстояние между соседними шпалами вдоль пути в метрах."
+ },
+ "Buffer stops": {
+  "de": "Prellböcke",
+  "pl": "Kozły oporowe",
+  "ru": "Тупиковые упоры"
+ },
+ "Places a 3D steel-and-timber buffer stop at free dead ends of this track.": {
+  "de": "Setzt an freien Gleisenden einen 3D-Prellbock aus Stahl und Holz.",
+  "pl": "Stawia na wolnych końcach tego toru kozioł oporowy 3D ze stali i drewna.",
+  "ru": "Устанавливает 3D тупиковый упор из стали и дерева на свободных концах этого пути."
+ },
+ "Reset track defaults": {
+  "de": "Gleis-Standard wiederherstellen",
+  "pl": "Przywróć domyślne torowiska",
+  "ru": "Сбросить настройки пути"
+ },
+ "Crushed gravel": {
+  "de": "Gleisschotter",
+  "pl": "Tłuczeń / żwir",
+  "ru": "Щебень / гравий"
+ },
+ "Dark crushed stone": {
+  "de": "Dunkler Schotter",
+  "pl": "Ciemny tłuczeń",
+  "ru": "Тёмный щебень"
+ },
+ "Earth / dirt": {
+  "de": "Erde / Schmutz",
+  "pl": "Ziemia / grunt",
+  "ru": "Земля / грунт"
+ },
+ "Concrete slab": {
+  "de": "Betonplatte",
+  "pl": "Płyta betonowa",
+  "ru": "Бетонная плита"
+ },
+ "No embankment": {
+  "de": "Ohne Damm",
+  "pl": "Bez nasypu",
+  "ru": "Без насыпи"
+ },
+ "Weathered wood": {
+  "de": "Verwittertes Holz",
+  "pl": "Stare drewno",
+  "ru": "Старое дерево"
+ },
+ "Dark timber": {
+  "de": "Dunkles Holz",
+  "pl": "Ciemne bale",
+  "ru": "Тёмный брус"
+ },
+ "No sleepers": {
+  "de": "Ohne Schwellen",
+  "pl": "Bez podkładów",
+  "ru": "Без шпал"
+ },
+ "Worn steel": {
+  "de": "Abgenutzter Stahl",
+  "pl": "Zużyta stal",
+  "ru": "Потёртая сталь"
+ },
+ "Rusty": {
+  "de": "Rostig",
+  "pl": "Zardzewiałe",
+  "ru": "Ржавые"
+ },
+ "Clean steel": {
+  "de": "Sauberer Stahl",
+  "pl": "Czysta stal",
+  "ru": "Чистая сталь"
+ },
+ "Traffic lights": {
+  "de": "Ampel",
+  "pl": "Sygnalizacja świetlna",
+  "ru": "Светофор"
+ },
+ "Railway signal": {
+  "de": "Bahnsignal",
+  "pl": "Semafor kolejowy",
+  "ru": "Железнодорожный семафор"
+ },
+ "Railway crossing barrier": {
+  "de": "Bahnschranke",
+  "pl": "Rogatka kolejowa",
+  "ru": "Шлагбаум переезда"
+ },
+ "Railway crossing (main)": {
+  "de": "Bahnübergang (Hauptkreuz)",
+  "pl": "Krzyż św. Andrzeja (główny)",
+  "ru": "Ж/д переезд (главный)"
+ },
+ "Railway crossing (minor)": {
+  "de": "Bahnübergang (Nebenkreuz)",
+  "pl": "Krzyż św. Andrzeja (boczny)",
+  "ru": "Ж/д переезд (второстепенный)"
+ },
+ "Railway crossing ahead": {
+  "de": "Bahnübergang voraus",
+  "pl": "Przejazd kolejowy z zaporami",
+  "ru": "Ж/д переезд со шлагбаумом"
+ },
+ "Railway crossing ahead (unguarded)": {
+  "de": "Unbeschrankter Bahnübergang",
+  "pl": "Przejazd kolejowy bez zapór",
+  "ru": "Ж/д переезд без шлагбаума"
+ },
+ "Railway crossing 80 m": {
+  "de": "Bahnübergang 80 m",
+  "pl": "Słupek wskaźnikowy 80 m",
+  "ru": "Приближение к ж/д переезду 80 м"
+ },
+ "Railway crossing 160 m": {
+  "de": "Bahnübergang 160 m",
+  "pl": "Słupek wskaźnikowy 160 m",
+  "ru": "Приближение к ж/д переезду 160 м"
+ },
+ "Railway crossing 240 m": {
+  "de": "Bahnübergang 240 m",
+  "pl": "Słupek wskaźnikowy 240 m",
+  "ru": "Приближение к ж/д переезду 240 м"
+ },
+ "Auto signs & signals": {
+  "de": "Automatische Schilder & Signale",
+  "pl": "Automatyczne znaki i sygnalizacja",
+  "ru": "Авто-знаки и сигналы"
+ },
+ "Place signs and signals on junctions, switches and crossings.": {
+  "de": "Platziert Schilder und Signale an Kreuzungen, Weichen und Bahnübergängen.",
+  "pl": "Ustawia znaki i sygnalizację na skrzyżowaniach, rozjazdach i przejazdach.",
+  "ru": "Расставляет знаки и сигналы на перекрёстках, стрелках и переездах."
+ },
+ "Add custom sign or signal .p3d models in the Road catalog.": {
+  "de": "Eigene .p3d-Schild- oder Signalmodelle im Straßenkatalog hinzufügen.",
+  "pl": "Dodaj własne modele .p3d znaków lub sygnalizacji w katalogu dróg.",
+  "ru": "Добавьте свои модели .p3d знаков или сигналов в каталоге дорог."
+ },
+ "Junction priority signs": {
+  "de": "Vorfahrtsschilder an Kreuzungen",
+  "pl": "Znaki pierwszeństwa na skrzyżowaniach",
+  "ru": "Знаки приоритета на перекрёстках"
+ },
+ "Priority road": {
+  "de": "Vorfahrtsstraße",
+  "pl": "Droga z pierwszeństwem",
+  "ru": "Главная дорога"
+ },
+ "Minor road": {
+  "de": "Nebenstraße",
+  "pl": "Droga podporządkowana",
+  "ru": "Второстепенная дорога"
+ },
+ "Add matching entry lines": {
+  "de": "Passende Haltelinien hinzufügen",
+  "pl": "Dodaj pasujące linie zatrzymania",
+  "ru": "Добавить подходящие стоп-линии"
+ },
+ "Traffic lights at junctions": {
+  "de": "Ampeln an Kreuzungen",
+  "pl": "Światła na skrzyżowaniach",
+  "ru": "Светофоры на перекрёстках"
+ },
+ "Junction size": {
+  "de": "Kreuzungsgröße",
+  "pl": "Rozmiar skrzyżowania",
+  "ru": "Размер перекрёстка"
+ },
+ "3+ paved roads": {
+  "de": "3+ befestigte Straßen",
+  "pl": "3+ drogi utwardzone",
+  "ru": "3+ дорог с покрытием"
+ },
+ "4+ paved roads": {
+  "de": "4+ befestigte Straßen",
+  "pl": "4+ drogi utwardzone",
+  "ru": "4+ дорог с покрытием"
+ },
+ "Railway signals at switches": {
+  "de": "Bahnsignale an Weichen",
+  "pl": "Semafory przy rozjazdach",
+  "ru": "Семафоры на стрелках"
+ },
+ "Railway crossing signs": {
+  "de": "Bahnübergangsschilder",
+  "pl": "Znaki na przejazdach kolejowych",
+  "ru": "Знаки на ж/д переездах"
+ },
+ "Crossing sign": {
+  "de": "Übergangsschild",
+  "pl": "Znak przejazdu",
+  "ru": "Знак переезда"
+ },
+ "Crossing barrier": {
+  "de": "Schranke",
+  "pl": "Rogatka",
+  "ru": "Шлагбаум"
+ },
+ "Advance markers (80 / 160 / 240 m)": {
+  "de": "Baken (80 / 160 / 240 m)",
+  "pl": "Słupki wskaźnikowe (80 / 160 / 240 m)",
+  "ru": "Знаки приближения (80 / 160 / 240 м)"
+ },
+ "Replace existing signs": {
+  "de": "Vorhandene Schilder ersetzen",
+  "pl": "Zastąp istniejące znaki",
+  "ru": "Заменить существующие знаки"
+ },
+ "When off, arms that already have signs are left untouched.": {
+  "de": "Wenn aus, bleiben Zufahrten mit vorhandenen Schildern unverändert.",
+  "pl": "Gdy wyłączone, wloty mające już znaki pozostają bez zmian.",
+  "ru": "Если выключено, подъезды с уже стоящими знаками не изменяются."
+ },
+ "Place on whole network": {
+  "de": "Auf ganzem Netz platzieren",
+  "pl": "Postaw w całej sieci",
+  "ru": "Расставить по всей сети"
+ },
+ "Added {0} signs and {1} entry lines.": {
+  "de": "{0} Schilder und {1} Haltelinien hinzugefügt.",
+  "pl": "Dodano {0} znaków i {1} linii wlotowych.",
+  "ru": "Добавлено {0} знаков и {1} линий въезда."
+ },
+ "No new signs to place.": {
+  "de": "Keine neuen Schilder zu platzieren.",
+  "pl": "Brak nowych znaków do postawienia.",
+  "ru": "Нет новых знаков для расстановки."
  }
 }

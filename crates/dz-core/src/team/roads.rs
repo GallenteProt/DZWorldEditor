@@ -13,7 +13,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 /// The network as it is compared and sent: in one order, without the counter of new ids, which
 /// everyone has their own of.
 pub fn plain(net: &RoadNet) -> RoadNet {
-    let mut n = RoadNet { nodes: net.nodes.clone(), edges: net.edges.clone(), next_id: 0 };
+    let mut n = RoadNet {
+        nodes: net.nodes.clone(),
+        edges: net.edges.clone(),
+        next_id: 0,
+        custom_markings: net.custom_markings.clone(),
+        custom_entry_lines: net.custom_entry_lines.clone(),
+        custom_signs: net.custom_signs.clone(),
+    };
     n.nodes.sort_by_key(|n| n.id);
     n.edges.sort_by_key(|e| e.id);
     n
@@ -209,7 +216,28 @@ pub fn merge(base: &RoadNet, mine: &RoadNet, theirs: &RoadNet, ask: &mut dyn FnM
             }
         }
     }
-    let mut out = RoadNet { next_id: mine.next_id, ..Default::default() };
+    let mut out = RoadNet {
+        next_id: mine.next_id,
+        custom_markings: mine.custom_markings.clone(),
+        custom_entry_lines: mine.custom_entry_lines.clone(),
+        custom_signs: mine.custom_signs.clone(),
+        ..Default::default()
+    };
+    for m in &theirs.custom_markings {
+        if !out.custom_markings.iter().any(|x| x.source == m.source && x.name == m.name) {
+            out.custom_markings.push(m.clone());
+        }
+    }
+    for l in &theirs.custom_entry_lines {
+        if !out.custom_entry_lines.iter().any(|x| x.id == l.id) {
+            out.custom_entry_lines.push(l.clone());
+        }
+    }
+    for s in &theirs.custom_signs {
+        if !out.custom_signs.iter().any(|x| x.model.eq_ignore_ascii_case(&s.model)) {
+            out.custom_signs.push(s.clone());
+        }
+    }
     let ids: BTreeSet<u64> = me.keys().chain(te.keys()).copied().collect();
     for id in ids {
         let was = be.get(&id).copied();

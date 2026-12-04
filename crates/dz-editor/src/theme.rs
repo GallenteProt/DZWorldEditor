@@ -832,7 +832,7 @@ pub fn search_pick<K: PartialEq + Clone>(ui: &mut egui::Ui, id: impl std::hash::
                 if on || r.hovered() {
                     ui.painter().set(bg, egui::Shape::rect_filled(r.rect.expand(1.0), 3.0, if on { Color32::from_rgba_unmultiplied(10, 116, 224, 50) } else { Color32::from_white_alpha(10) }));
                 }
-                if let Some(tex) = item.model.as_deref().and_then(thumb) {
+                if let Some(tex) = item.picture.or_else(|| item.model.as_deref().and_then(thumb)) {
                     r.clone().on_hover_ui_at_pointer(|ui| { ui.image((tex, egui::vec2(160.0, 160.0))); ui.label(&item.name); });
                 }
                 if r.clicked() {

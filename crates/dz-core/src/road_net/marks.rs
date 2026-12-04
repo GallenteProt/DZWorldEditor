@@ -270,23 +270,231 @@ pub fn model(edge: &NetEdge, shape: &EdgeShape, style: &RoadStyle, textures: Opt
 /// would end in spikes.
 pub fn entries(j: &JunctionShape, styles: &HashMap<String, RoadStyle>, textures: Option<&Textures>, map_id: &str) -> Option<Piece> {
     let outline: Vec<P> = j.outline.iter().map(|p| [p[0] as f64, p[1] as f64]).collect();
-    let mut faces = Faces::default();
-    for (k, a) in j.arms.iter().enumerate() {
-        let beside: Vec<(P, Vec<P>)> = j.corners.iter().filter(|c| c.arms.0 == k || c.arms.1 == k).map(|c| (c.point, c.arc.clone())).collect();
-        for (poly, uv) in junction::marking_polygons(a, &outline, &j.cuts, &beside) {
-            faces.polygon(&poly, &uv);
-        }
-    }
-    if faces.tris.is_empty() {
-        return None;
-    }
     let fallback = RoadStyle::builtin("asf2");
     let style = styles.get(&j.arms[j.main].family).unwrap_or(&fallback);
     let folder = format!("{}\\{MODEL_FOLDER}", map_id.to_ascii_lowercase());
     let (mut made, mut materials) = (Vec::new(), Vec::new());
     let src = textures.and_then(|t| t.source(style));
-    let name = flat_paint(src.as_ref(), style, &folder, "m", junction::paint_image(), &mut made, &mut materials);
-    laid(vec![(name, faces)], made, materials)
+    let mut builtin_faces = Faces::default();
+    let mut groups: Vec<((String, String), Faces)> = Vec::new();
+    for (k, a) in j.arms.iter().enumerate() {
+        let beside: Vec<(P, Vec<P>)> = j.corners.iter().filter(|c| c.arms.0 == k || c.arms.1 == k).map(|c| (c.point, c.arc.clone())).collect();
+        if let Some(custom) = &a.custom_marking {
+            if let Some(picture) = textures.and_then(|t| t.image(&custom.source)) {
+                let aspect = picture.width as f64 / picture.height.max(1) as f64;
+                if let Some((poly, uv)) = junction::custom_marking_polygon(a, &outline, &j.cuts, &beside, custom.thick as f64, custom.tile, aspect) {
+                    let key = flat_paint(src.as_ref(), style, &folder, "l", picture, &mut made, &mut materials);
+                    let idx = match groups.iter().position(|g| g.0 == key) {
+                        Some(idx) => idx,
+                        None => {
+                            groups.push((key, Faces::default()));
+                            groups.len() - 1
+                        }
+                    };
+                    groups[idx].1.polygon(&poly, &uv);
+                }
+            }
+        } else {
+            for (poly, uv) in junction::marking_polygons(a, &outline, &j.cuts, &beside) {
+                builtin_faces.polygon(&poly, &uv);
+            }
+        }
+    }
+    if !builtin_faces.tris.is_empty() {
+        let name = flat_paint(src.as_ref(), style, &folder, "m", junction::paint_image(), &mut made, &mut materials);
+        groups.insert(0, (name, builtin_faces));
+    }
+    laid(groups, made, materials)
+}
+
+/// An existing road decal found in game or mod files on the work drive.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GameDecal {
+    pub name: String,
+    /// Texture path relative to the work drive (`dz\structures\roads\decals\data\..._ca.paa`).
+    pub texture: String,
+    /// Source P3D model path relative to the work drive, if discovered from a `.p3d`.
+    pub model: Option<String>,
+    pub width: f32,
+    pub length: f32,
+}
+
+/// Scans the game's road decal folders on `root` (and any `_ca.paa` textures in their `data`
+/// subfolders) so users can pick existing decals directly with previews and real sizes.
+pub fn scan_game_decals(root: &std::path::Path) -> Vec<GameDecal> {
+    let folders = [
+        "dz\\structures\\roads\\decals",
+        "dz\\structures_bliss\\roads\\decals",
+        "dz\\structures_sakhal\\roads\\decals",
+    ];
+    let mut out: Vec<GameDecal> = Vec::new();
+    let mut seen_tex: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for rel in folders {
+        let dir = root.join(rel);
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        let mut files: Vec<std::path::PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
+        files.sort();
+        for p in files {
+            if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("p3d")) {
+                if let Some(d) = decal_from_file(root, &p) {
+                    seen_tex.insert(d.texture.to_ascii_lowercase());
+                    out.push(d);
+                }
+            }
+        }
+        let data = dir.join("data");
+        if let Ok(rd) = std::fs::read_dir(&data) {
+            let mut files: Vec<std::path::PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
+            files.sort();
+            for p in files {
+                let name = p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+                if !(name.ends_with("_ca.paa") || name.ends_with("_co.paa")) {
+                    continue;
+                }
+                if let Some(d) = decal_from_file(root, &p) {
+                    if seen_tex.insert(d.texture.to_ascii_lowercase()) {
+                        out.push(d);
+                    }
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+    out
+}
+
+/// Builds a [`GameDecal`] entry from either a `.p3d` decal model (reading its diffuse texture and
+/// footprint size) or an image/PAA texture file on the work drive `root`.
+pub fn decal_from_file(root: &std::path::Path, file: &std::path::Path) -> Option<GameDecal> {
+    let ext = file.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let stem = file.file_stem()?.to_string_lossy().to_string();
+    let nice = stem.trim_start_matches("Decal_").trim_start_matches("decal_").replace('_', " ");
+    let rel_of = |p: &std::path::Path| -> String {
+        p.strip_prefix(root).unwrap_or(p).to_string_lossy().replace('/', "\\")
+    };
+    if ext == "p3d" {
+        let bytes = std::fs::read(file).ok()?;
+        let mesh = dayz_road_tool::mesh3d::parse(&bytes).ok()?;
+        let tex = mesh.surfaces.iter().map(|s| s.texture.trim()).find(|t| !t.is_empty() && !t.starts_with('#'))?;
+        let mut lo = [f32::MAX; 2];
+        let mut hi = [f32::MIN; 2];
+        for s in &mesh.surfaces {
+            for p in &s.positions {
+                lo[0] = lo[0].min(p[0]);
+                lo[1] = lo[1].min(p[2]);
+                hi[0] = hi[0].max(p[0]);
+                hi[1] = hi[1].max(p[2]);
+            }
+        }
+        let width = (hi[0] - lo[0]).clamp(0.3, 40.0);
+        let length = (hi[1] - lo[1]).clamp(0.3, 60.0);
+        // Normalise `.tga` reference in P3D to `.paa` when that exists on the work drive.
+        let mut tex_path = tex.trim_start_matches(['\\', '/']).replace('/', "\\");
+        let paa = root.join(&tex_path).with_extension("paa");
+        if paa.is_file() {
+            tex_path = std::path::Path::new(&tex_path).with_extension("paa").to_string_lossy().replace('/', "\\");
+        }
+        return Some(GameDecal { name: nice, texture: tex_path, model: Some(rel_of(file)), width: (width * 10.0).round() / 10.0, length: (length * 10.0).round() / 10.0 });
+    }
+    if crate::pictures::EXTENSIONS.contains(&ext.as_str()) {
+        let bytes = std::fs::read(file).ok()?;
+        let img = crate::pictures::decode(&file.to_string_lossy(), &bytes)?;
+        let (w, h) = img.dimensions();
+        let aspect = h as f32 / w.max(1) as f32;
+        let width = 2.0f32;
+        let length = (width * aspect).clamp(0.4, 20.0);
+        return Some(GameDecal { name: nice, texture: rel_of(file), model: None, width, length: (length * 10.0).round() / 10.0 });
+    }
+    None
+}
+
+/// Renders a crisp 64×64 RGBA preview thumbnail of a built-in road marking (`KINDS`) on dark asphalt.
+pub fn preview_builtin(id: &str) -> Image {
+    const N: u32 = 64;
+    let bg = [52u8, 55, 60, 255];
+    let paint = [235u8, 238, 240, 255];
+    if let Some((w0, l0, polys)) = arrow(id) {
+        let inside = |p: P| {
+            polys.iter().any(|poly| {
+                (0..poly.len()).all(|i| cross(sub(poly[(i + 1) % poly.len()], poly[i]), sub(p, poly[i])) <= 0.0)
+                    || (0..poly.len()).all(|i| cross(sub(poly[(i + 1) % poly.len()], poly[i]), sub(p, poly[i])) >= 0.0)
+            })
+        };
+        let span = w0.max(l0).max(1.0);
+        let pad = 6.0f64;
+        let scale = (N as f64 - pad * 2.0) / span;
+        let mut rgba = vec![0u8; (N * N * 4) as usize];
+        for y in 0..N {
+            for x in 0..N {
+                let mut hits = 0u32;
+                for sy in 0..4 {
+                    for sx in 0..4 {
+                        let px = (x as f64 + (sx as f64 + 0.5) * 0.25 - N as f64 * 0.5) / scale;
+                        let py = (N as f64 * 0.5 - (y as f64 + (sy as f64 + 0.5) * 0.25)) / scale;
+                        if inside([px, py]) {
+                            hits += 1;
+                        }
+                    }
+                }
+                let a = hits as f32 / 16.0;
+                let mut c = bg;
+                for k in 0..3 {
+                    c[k] = (bg[k] as f32 * (1.0 - a) + paint[k] as f32 * a) as u8;
+                }
+                rgba[((y * N + x) * 4) as usize..][..4].copy_from_slice(&c);
+            }
+        }
+        return Image { width: N, height: N, rgba };
+    }
+    let mut rgba = vec![0u8; (N * N * 4) as usize];
+    for y in 0..N {
+        for x in 0..N {
+            let on = match id {
+                "crossing" => (16..48).contains(&y) && x >= 6 && x < 58 && ((x - 6) % 10) < 5,
+                "line" => (29..35).contains(&x) && (6..58).contains(&y),
+                "dashed" => (29..35).contains(&x) && (6..58).contains(&y) && ((y - 6) % 18) < 10,
+                _ => false,
+            };
+            rgba[((y * N + x) * 4) as usize..][..4].copy_from_slice(if on { &paint } else { &bg });
+        }
+    }
+    Image { width: N, height: N, rgba }
+}
+
+/// Renders a crisp 64×64 RGBA preview thumbnail of a built-in junction entry line on dark asphalt.
+pub fn preview_entry_line(m: super::Marking) -> Image {
+    use super::Marking as M;
+    const N: u32 = 64;
+    let bg = [52u8, 55, 60, 255];
+    let edge = [82u8, 86, 92, 255];
+    let paint = [235u8, 238, 240, 255];
+    let mut rgba = vec![0u8; (N * N * 4) as usize];
+    for y in 0..N {
+        for x in 0..N {
+            // Subtle horizontal line near the top representing the main road edge.
+            let mut c = if (8..11).contains(&y) { edge } else { bg };
+            let on = match m {
+                M::None => false,
+                M::Stop => (26..36).contains(&y) && (8..56).contains(&x),
+                M::GiveWayBlocks => (26..36).contains(&y) && (8..56).contains(&x) && ((x - 8) % 14) < 8,
+                M::GiveWayTriangles => {
+                    if (24..40).contains(&y) && (8..56).contains(&x) {
+                        let local_x = ((x - 8) % 16) as f32;
+                        let frac = (y - 24) as f32 / 16.0; // 0 at top base, 1 at tip pointing down
+                        let half = (1.0 - frac) * 5.5;
+                        (local_x - 7.5).abs() <= half
+                    } else {
+                        false
+                    }
+                }
+            };
+            if on {
+                c = paint;
+            }
+            rgba[((y * N + x) * 4) as usize..][..4].copy_from_slice(&c);
+        }
+    }
+    Image { width: N, height: N, rgba }
 }
 
 /// A texture of paint (or a picture), with flat normal and specular maps like the road's average
@@ -403,5 +611,46 @@ mod tests {
         let second = n.edges.iter().find(|x| x.marks.iter().any(|m| m.kind.ends_with("logo.png"))).unwrap();
         assert_ne!(first.id, second.id);
         assert!((second.marks[0].along - 15.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn custom_entry_line_and_previews_work() {
+        // Built-in marking and entry line previews produce 64×64 thumbnails with visible paint.
+        for k in KINDS {
+            let img = preview_builtin(k.id);
+            assert_eq!((img.width, img.height), (64, 64));
+            assert!(img.rgba.chunks_exact(4).any(|p| p[0] > 180), "preview {} should show paint", k.id);
+        }
+        for m in [super::super::Marking::Stop, super::super::Marking::GiveWayTriangles, super::super::Marking::GiveWayBlocks] {
+            let img = preview_entry_line(m);
+            assert_eq!((img.width, img.height), (64, 64));
+            assert!(img.rgba.chunks_exact(4).any(|p| p[0] > 180));
+        }
+
+        // Custom entry line renders into the junction's entries model.
+        let d = tempfile::tempdir().unwrap();
+        let file = d.path().join("custom_stop.png");
+        image::RgbaImage::from_pixel(16, 8, image::Rgba([255, 220, 40, 255])).save(&file).unwrap();
+        let mut pics = crate::pictures::Pictures::new();
+        let src = crate::pictures::import(&mut pics, &file).unwrap();
+
+        let mut net = RoadNet::default();
+        net.custom_entry_lines.push(super::super::CustomEntryLine { id: "yellow_stop".into(), name: "Yellow stop".into(), source: src, thick: 0.6, tile: false });
+        let c = net.add_node([100.0, 100.0]);
+        let w = net.add_node([40.0, 100.0]);
+        let e = net.add_node([160.0, 100.0]);
+        let s = net.add_node([100.0, 40.0]);
+        net.connect(w, c, "asf2");
+        net.connect(c, e, "asf2");
+        let side = net.connect(s, c, "asf2").unwrap();
+        net.set_custom_marking(side, c, "yellow_stop".into());
+
+        let styles: HashMap<String, RoadStyle> = [("asf2".to_string(), RoadStyle::builtin("asf2"))].into();
+        let lay = layout(&net, &styles);
+        let tex = Textures::new(d.path());
+        tex.set_pictures(&pics);
+        let piece = entries(&lay.junctions[0], &styles, Some(&tex), "Map").expect("custom entry line piece");
+        assert!(!piece.model.lod(0.0).unwrap().faces.is_empty());
+        assert!(piece.textures.iter().any(|(n, _)| n.contains("\\l_")));
     }
 }

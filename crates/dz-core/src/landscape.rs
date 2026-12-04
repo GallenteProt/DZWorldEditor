@@ -1767,6 +1767,377 @@ pub fn trail_clear_ids(w: &World, lines: &[Vec<[f32; 2]>], g: &TrailGen, skip_id
     }).collect()
 }
 
+// ---------------------------------------------------------------- bend line (guardrails on curves)
+
+/// Which side of a road bend objects are placed on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BendSide {
+    /// Outside of the curve (e.g. highway guardrails).
+    #[default]
+    Outer,
+    /// Inside of the curve.
+    Inner,
+    /// Both outside and inside of the curve.
+    Both,
+}
+
+/// Places objects along a line or road, only on curved stretches tighter than `max_radius`
+/// (e.g. metal guardrails along the outer edge of road bends, or curve chevron signs).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct BendLineGen {
+    /// Main model placed end-to-end or spaced along each curved stretch.
+    pub model: String,
+    /// Optional object preset used instead of `model`.
+    pub preset: Option<u64>,
+    #[serde(skip)]
+    pub resolved: Vec<(String, f32)>,
+    /// Optional piece placed at the start of each curved run (e.g. sloped guardrail end).
+    pub start_model: String,
+    /// Optional piece placed at the end of each curved run.
+    pub end_model: String,
+    /// Side of the bend that receives objects.
+    pub side: BendSide,
+    /// Metres from the centre of the road/line to the object row.
+    pub offset: f32,
+    /// Bends tighter than this turning radius (m) receive objects.
+    pub max_radius: f32,
+    /// Minimum total turn angle of a bend (°); gentler wiggles are skipped.
+    pub min_angle: f32,
+    /// Minimum length of a curved stretch (m) to place objects on.
+    pub min_length: f32,
+    /// Metres added before the curve starts and after it straightens out.
+    pub extend: f32,
+    /// Join two bends turning the same way when the straight gap between them is shorter than this (m).
+    pub merge_gap: f32,
+    /// Gap between pieces in metres (0 = pieces touch end-to-end; positive spaces them out).
+    pub spacing: f32,
+    /// Extra turn of every piece in degrees (e.g. 180° to flip front and back).
+    pub yaw_offset: f32,
+    /// Mirror traversal on opposite sides of the road so objects always face the road.
+    pub face_road: bool,
+    /// Align pitch and roll to the terrain slope.
+    pub follow_slope: bool,
+    /// Vertical offset in metres (negative sinks slightly into the verge).
+    pub sink: f32,
+    /// Which routes to follow when dropped on the whole map.
+    pub follow: Follow,
+    pub seed: u64,
+}
+
+impl Default for BendLineGen {
+    fn default() -> Self {
+        Self {
+            model: r"dz\structures\walls\Wall_Railing_1.p3d".into(),
+            preset: None,
+            resolved: Vec::new(),
+            start_model: r"dz\structures\walls\Wall_Railing_1_EndL.p3d".into(),
+            end_model: r"dz\structures\walls\Wall_Railing_1_EndR.p3d".into(),
+            side: BendSide::Outer,
+            offset: 5.0,
+            max_radius: 120.0,
+            min_angle: 15.0,
+            min_length: 6.0,
+            extend: 4.0,
+            merge_gap: 10.0,
+            spacing: 0.0,
+            yaw_offset: 0.0,
+            face_road: true,
+            follow_slope: true,
+            sink: 0.0,
+            follow: Follow::Roads,
+            seed: 1,
+        }
+    }
+}
+
+/// Resamples a polyline at roughly uniform step `ds` and returns `(points, arc_lengths)`.
+fn resample_line(line: &[[f32; 2]], ds: f32) -> (Vec<[f32; 2]>, Vec<f32>) {
+    let mut pts = Vec::new();
+    let mut dist = Vec::new();
+    if line.len() < 2 {
+        return (pts, dist);
+    }
+    pts.push(line[0]);
+    dist.push(0.0);
+    let mut acc = 0.0f32;
+    for seg in line.windows(2) {
+        let (a, b) = (seg[0], seg[1]);
+        let d = (b[0] - a[0]).hypot(b[1] - a[1]);
+        if d < 1e-4 {
+            continue;
+        }
+        let steps = (d / ds).ceil().max(1.0) as usize;
+        for k in 1..=steps {
+            let t = k as f32 / steps as f32;
+            pts.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+            dist.push(acc + d * t);
+        }
+        acc += d;
+    }
+    (pts, dist)
+}
+
+/// Interpolates `(position, unit_tangent)` at arc length `s` along `(pts, dist)`.
+fn sample_at(pts: &[[f32; 2]], dist: &[f32], s: f32) -> ([f32; 2], [f32; 2]) {
+    let total = *dist.last().unwrap_or(&0.0);
+    let s = s.clamp(0.0, total);
+    let i = dist.partition_point(|&d| d < s).clamp(1, pts.len() - 1);
+    let (a, b) = (pts[i - 1], pts[i]);
+    let seg = (dist[i] - dist[i - 1]).max(1e-6);
+    let t = ((s - dist[i - 1]) / seg).clamp(0.0, 1.0);
+    let dx = b[0] - a[0];
+    let dz = b[1] - a[1];
+    let l = dx.hypot(dz).max(1e-6);
+    ([a[0] + dx * t, a[1] + dz * t], [dx / l, dz / l])
+}
+
+/// Finds curved stretches `(s_start, s_end, turn_dir)` along `(pts, dist)` where `turn_dir` is
+/// `+1` for a left turn (`x` east, `z` north) and `-1` for a right turn.
+pub fn find_bends(pts: &[[f32; 2]], dist: &[f32], max_radius: f32, min_angle_deg: f32, min_length: f32, extend: f32, merge_gap: f32) -> Vec<(f32, f32, i8)> {
+    let n = pts.len();
+    let total = *dist.last().unwrap_or(&0.0);
+    if n < 3 || total < 1.0 {
+        return Vec::new();
+    }
+    let avg_ds = (total / (n - 1) as f32).max(0.25);
+    let hw = (max_radius * 0.08).clamp(4.0, 12.0);
+    let k = (hw / avg_ds).round().max(1.0) as usize;
+    let unit_vec = |a: [f32; 2], b: [f32; 2]| -> [f32; 2] {
+        let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+        let l = dx.hypot(dz).max(1e-6);
+        [dx / l, dz / l]
+    };
+    let mut kappa = vec![0.0f32; n];
+    for i in 0..n {
+        let i0 = i.saturating_sub(k);
+        let i1 = (i + k).min(n - 1);
+        if i0 == i || i1 == i {
+            continue;
+        }
+        let tin = unit_vec(pts[i0], pts[i]);
+        let tout = unit_vec(pts[i], pts[i1]);
+        let cross = tin[0] * tout[1] - tin[1] * tout[0];
+        let dot = (tin[0] * tout[0] + tin[1] * tout[1]).clamp(-1.0, 1.0);
+        let dtheta = cross.atan2(dot);
+        let span = 0.5 * (dist[i1] - dist[i0]);
+        if span > 0.25 {
+            kappa[i] = dtheta / span;
+        }
+    }
+    // Fill endpoint curvatures from their neighbours so bends starting right at an end are caught.
+    if n >= 3 {
+        kappa[0] = kappa[1];
+        kappa[n - 1] = kappa[n - 2];
+    }
+    let min_kappa = 1.0 / max_radius.max(1.0);
+    let mut out = Vec::new();
+    for dir in [1i8, -1i8] {
+        let sign = dir as f32;
+        let mut raw: Vec<(usize, usize)> = Vec::new();
+        let mut i = 0;
+        while i < n {
+            if kappa[i] * sign >= min_kappa {
+                let start = i;
+                while i + 1 < n && kappa[i + 1] * sign >= min_kappa {
+                    i += 1;
+                }
+                raw.push((start, i));
+            }
+            i += 1;
+        }
+        // Merge runs turning the same way across short straight gaps.
+        let mut merged: Vec<(usize, usize)> = Vec::new();
+        for (a, b) in raw {
+            if let Some(last) = merged.last_mut() {
+                if dist[a] - dist[last.1] <= merge_gap.max(0.0) {
+                    last.1 = b;
+                    continue;
+                }
+            }
+            merged.push((a, b));
+        }
+        for (a, b) in merged {
+            let run_len = dist[b] - dist[a];
+            if run_len < min_length.max(0.0) {
+                continue;
+            }
+            // Integrate turning angle across the run (radians -> degrees).
+            let mut turn_rad = 0.0f32;
+            for j in a..b {
+                let ds = (dist[j + 1] - dist[j]).max(0.0);
+                turn_rad += 0.5 * (kappa[j] + kappa[j + 1]) * sign * ds;
+            }
+            if turn_rad.to_degrees() < min_angle_deg.max(0.0) {
+                continue;
+            }
+            let s0 = (dist[a] - extend.max(0.0)).max(0.0);
+            let s1 = (dist[b] + extend.max(0.0)).min(total);
+            if s1 - s0 > 0.5 {
+                out.push((s0, s1, dir));
+            }
+        }
+    }
+    out.sort_by(|a, b| a.0.total_cmp(&b.0));
+    out
+}
+
+/// Places objects along the curved sections of `lines` (for example guardrails on the outer
+/// edge of road bends), keeping clear of crossing roads in `roads`.
+pub fn bend_line_objects(w: &mut World, db: &crate::model_info::ModelDb, g: &BendLineGen, lines: &[Vec<[f32; 2]>], roads: &[Vec<[f32; 2]>]) -> Result<Vec<Obj>> {
+    struct Piece {
+        model: u32,
+        length: f32,
+        along_x: bool,
+        shift: f32,
+        weight: f32,
+    }
+    let piece_of = |w: &mut World, path: &str, weight: f32| -> Piece {
+        let key = crate::objects::ObjectStore::normalize_path(path);
+        let info = db.get(&key);
+        let (lx, lz) = if info.known { (info.max[0] - info.min[0], info.max[2] - info.min[2]) } else { (4.0, 0.5) };
+        let along_x = lx > lz;
+        let (cx, cz) = if info.known { ((info.min[0] + info.max[0]) * 0.5, (info.min[2] + info.max[2]) * 0.5) } else { (0.0, 0.0) };
+        Piece {
+            model: w.objects.intern(path),
+            length: lx.max(lz).max(0.5),
+            along_x,
+            shift: if along_x { -cx } else { cz },
+            weight,
+        }
+    };
+    let list: Vec<(String, f32)> = if g.resolved.is_empty() { vec![(g.model.clone(), 1.0)] } else { g.resolved.clone() };
+    let pieces: Vec<Piece> = list.iter().filter(|m| !m.0.trim().is_empty() && m.1 > 0.0).map(|(m, k)| piece_of(w, m.trim(), *k)).collect();
+    if pieces.is_empty() {
+        return Ok(Vec::new());
+    }
+    let total_w: f32 = pieces.iter().map(|p| p.weight).sum();
+    let start_piece = (!g.start_model.trim().is_empty()).then(|| piece_of(w, g.start_model.trim(), 1.0));
+    let end_piece = (!g.end_model.trim().is_empty()).then(|| piece_of(w, g.end_model.trim(), 1.0));
+
+    let size = w.meta.size_m();
+    let sea = w.meta.sea_level;
+    let clearance = if g.offset.abs() > 0.6 { (g.offset.abs() * 0.72).max(2.0) } else { 0.0 };
+    let on_other_road = |x: f32, z: f32| -> bool {
+        if clearance <= 0.0 {
+            return false;
+        }
+        roads.iter().any(|r| {
+            r.windows(2).any(|s| {
+                let (a, b) = (s[0], s[1]);
+                let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+                let t = (((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz).max(1e-6)).clamp(0.0, 1.0);
+                (x - a[0] - dx * t).hypot(z - a[1] - dz * t) < clearance
+            })
+        })
+    };
+
+    let mut rng = StdRng::seed_from_u64(g.seed.wrapping_mul(0x9e3779b97f4a7c15) ^ 0xbe4d114e);
+    let mut out = Vec::new();
+    let pick_piece = |rng: &mut StdRng| -> usize {
+        if pieces.len() == 1 {
+            return 0;
+        }
+        let mut r = rng.gen::<f32>() * total_w;
+        for (i, p) in pieces.iter().enumerate() {
+            r -= p.weight;
+            if r <= 0.0 {
+                return i;
+            }
+        }
+        pieces.len() - 1
+    };
+
+    for line in lines {
+        if line.len() < 2 {
+            continue;
+        }
+        let (pts, dist) = resample_line(line, 2.0);
+        let bends = find_bends(&pts, &dist, g.max_radius, g.min_angle, g.min_length, g.extend, g.merge_gap);
+        for (s0, s1, dir) in bends {
+            // Left turn (`dir = +1`) -> outer is Right (`+1.0`), inner is Left (`-1.0`).
+            // Right turn (`dir = -1`) -> outer is Left (`-1.0`), inner is Right (`+1.0`).
+            let outer_sign = dir as f32;
+            let inner_sign = -(dir as f32);
+            let sides: Vec<f32> = match g.side {
+                BendSide::Outer => vec![outer_sign],
+                BendSide::Inner => vec![inner_sign],
+                BendSide::Both => vec![outer_sign, inner_sign],
+            };
+            for side_sign in sides {
+                // Build offset curve along [s0, s1].
+                let steps = ((s1 - s0) / 2.0).ceil().max(2.0) as usize;
+                let mut offset_pts: Vec<[f32; 2]> = Vec::with_capacity(steps + 1);
+                for k in 0..=steps {
+                    let s = s0 + (s1 - s0) * (k as f32 / steps as f32);
+                    let (p, t) = sample_at(&pts, &dist, s);
+                    // Right normal is [t[1], -t[0]] (side_sign +1), left normal is [-t[1], t[0]] (side_sign -1).
+                    let nx = side_sign * t[1];
+                    let nz = -side_sign * t[0];
+                    offset_pts.push([p[0] + nx * g.offset, p[1] + nz * g.offset]);
+                }
+                // Reversing traversal on the left side keeps the road on the exact same side of
+                // every placed piece, so guardrails and sloped ends always face the road.
+                if g.face_road && side_sign < 0.0 {
+                    offset_pts.reverse();
+                }
+                let (opts, odist) = resample_line(&offset_pts, 1.0);
+                let run_len = *odist.last().unwrap_or(&0.0);
+                if run_len < 0.5 {
+                    continue;
+                }
+                let mut place_segment = |piece: &Piece, a_dist: f32, b_dist: f32| {
+                    let (p0, _) = sample_at(&opts, &odist, a_dist);
+                    let (p1, _) = sample_at(&opts, &odist, b_dist);
+                    let dx = p1[0] - p0[0];
+                    let dz = p1[1] - p0[1];
+                    let chord = dx.hypot(dz);
+                    if chord < 1e-3 {
+                        return;
+                    }
+                    let (ux, uz) = (dx / chord, dz / chord);
+                    let mid_x = (p0[0] + p1[0]) * 0.5 + ux * piece.shift;
+                    let mid_z = (p0[1] + p1[1]) * 0.5 + uz * piece.shift;
+                    if mid_x < 0.0 || mid_z < 0.0 || mid_x > size || mid_z > size || w.height.sample(mid_x, mid_z) < sea || on_other_road(mid_x, mid_z) {
+                        return;
+                    }
+                    let base = dx.atan2(dz).to_degrees() + if piece.along_x { 90.0 } else { 0.0 };
+                    let yaw = (base + g.yaw_offset).rem_euclid(360.0);
+                    let (pitch, roll) = if g.follow_slope { slope_angles(&w.height, mid_x, mid_z, yaw) } else { (0.0, 0.0) };
+                    out.push(Obj { x: mid_x, z: mid_z, elevation: g.sink, yaw, pitch, roll, scale: 1.0, model: piece.model, flags: 0 });
+                };
+
+                let mut at = 0.0f32;
+                let end_reserve = end_piece.as_ref().map_or(0.0, |p| p.length.min(run_len * 0.4));
+                if let Some(sp) = &start_piece {
+                    let len = sp.length.min(run_len * 0.4);
+                    if len > 0.2 {
+                        place_segment(sp, 0.0, len);
+                        at = (len + g.spacing).max(0.25);
+                    }
+                }
+                let mid_end = (run_len - end_reserve).max(at);
+                while at + 0.2 < mid_end {
+                    let p = &pieces[pick_piece(&mut rng)];
+                    let seg_end = (at + p.length).min(mid_end);
+                    if seg_end - at < p.length * 0.45 && at > 0.0 {
+                        break;
+                    }
+                    place_segment(p, at, at + p.length);
+                    at += (p.length + g.spacing).max(0.25);
+                }
+                if let Some(ep) = &end_piece {
+                    let e_start = at.min((run_len - ep.length).max(0.0));
+                    if run_len - e_start > 0.2 {
+                        place_segment(ep, e_start, (e_start + ep.length).min(run_len));
+                    }
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1953,5 +2324,52 @@ mod tests {
         let far_off = w.objects.insert(Obj { x: 100.0, z: 150.0, elevation: 0.0, yaw: 0.0, pitch: 0.0, roll: 0.0, scale: 1.0, model: tree_m, flags: 0 });
         let cleared = trail_clear_ids(&w, std::slice::from_ref(&line), &tr, &[]);
         assert!(cleared.contains(&on_trail) && !cleared.contains(&far_off));
+    }
+
+    #[test]
+    fn bend_line_places_only_on_curves_and_respects_outer_inner_side() {
+        let mut w = world();
+        let db = crate::model_info::ModelDb::new(std::path::PathBuf::from("nonexistent"));
+        // Straight north for 40 m -> 90° left curve of radius 30 m around centre (70, 100) -> straight west for 40 m.
+        let mut line = Vec::new();
+        for k in 0..=20 {
+            line.push([100.0, 60.0 + k as f32 * 2.0]);
+        }
+        // Centre at (70, 100), angle from 0 (east = (100, 100)) to PI/2 (north = (70, 130)).
+        let r = 30.0f32;
+        for k in 1..=24 {
+            let a = std::f32::consts::FRAC_PI_2 * (k as f32 / 24.0);
+            line.push([70.0 + r * a.cos(), 100.0 + r * a.sin()]);
+        }
+        for k in 1..=20 {
+            line.push([70.0 - k as f32 * 2.0, 130.0]);
+        }
+
+        // Completely straight line must produce zero objects.
+        let straight = vec![[100.0, 60.0], [100.0, 180.0]];
+        let g_outer = BendLineGen { offset: 5.0, max_radius: 80.0, min_angle: 20.0, min_length: 6.0, extend: 0.0, ..Default::default() };
+        assert!(bend_line_objects(&mut w, &db, &g_outer, std::slice::from_ref(&straight), &[]).unwrap().is_empty());
+
+        // Outer side of the left curve: distance from arc centre (70, 100) must be ~ r + offset = 35 m.
+        let outer = bend_line_objects(&mut w, &db, &g_outer, std::slice::from_ref(&line), &[]).unwrap();
+        assert!(outer.len() >= 5, "expected guardrail pieces on bend, got {}", outer.len());
+        for o in &outer {
+            let d = (o.x - 70.0).hypot(o.z - 100.0);
+            assert!(d > r + 2.0, "outer guardrail should lie outside radius {r}, got d={d:.1} at ({:.1}, {:.1})", o.x, o.z);
+        }
+
+        // Inner side of the left curve: distance from arc centre (70, 100) must be ~ r - offset = 25 m.
+        let g_inner = BendLineGen { side: BendSide::Inner, ..g_outer.clone() };
+        let inner = bend_line_objects(&mut w, &db, &g_inner, std::slice::from_ref(&line), &[]).unwrap();
+        assert!(inner.len() >= 4, "expected inner pieces, got {}", inner.len());
+        for o in &inner {
+            let d = (o.x - 70.0).hypot(o.z - 100.0);
+            assert!(d < r - 2.0, "inner piece should lie inside radius {r}, got d={d:.1} at ({:.1}, {:.1})", o.x, o.z);
+        }
+
+        // Both sides combines outer + inner.
+        let g_both = BendLineGen { side: BendSide::Both, ..g_outer };
+        let both = bend_line_objects(&mut w, &db, &g_both, std::slice::from_ref(&line), &[]).unwrap();
+        assert_eq!(both.len(), outer.len() + inner.len());
     }
 }

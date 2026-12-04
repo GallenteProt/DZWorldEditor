@@ -42,6 +42,12 @@ pub struct Material {
     texture: &'static str,
     normal: &'static str,
     specular: &'static str,
+    /// Detail map (`_dt`) under `dz\structures\data`, tiled 4x for close-up micro-grain.
+    detail: &'static str,
+    /// Specular strength, specular power, and Fresnel `(n, k)` matching vanilla DayZ `Super` shaders.
+    spec: f32,
+    power: u32,
+    fresnel: (f32, f32),
     /// Metres one repeat of the texture covers.
     size: f64,
     /// Material of `dz\data\data\penetration` and texture of `dz\surfaces\data\roadway`.
@@ -49,23 +55,38 @@ pub struct Material {
     roadway: &'static str,
 }
 
-const fn m(id: &'static str, name: &'static str, texture: &'static str, normal: &'static str, specular: &'static str, size: f64, penetration: &'static str, roadway: &'static str) -> Material {
-    Material { id, name, texture, normal, specular, size, penetration, roadway }
+#[allow(clippy::too_many_arguments)]
+const fn m(
+    id: &'static str,
+    name: &'static str,
+    texture: &'static str,
+    normal: &'static str,
+    specular: &'static str,
+    detail: &'static str,
+    spec: f32,
+    power: u32,
+    fresnel: (f32, f32),
+    size: f64,
+    penetration: &'static str,
+    roadway: &'static str,
+) -> Material {
+    Material { id, name, texture, normal, specular, detail, spec, power, fresnel, size, penetration, roadway }
 }
 
 pub const MATERIALS: &[Material] = &[
-    m("concrete", "Concrete", "concrete\\concrete_smallwall_clear_co", "concrete\\concrete_smallwall_clear_nohq", "", 4.0, "concrete", "concrete"),
-    m("concrete_old", "Old concrete", "concrete\\concrete_dirty_co", "concrete\\concrete_dirty_nohq", "", 5.0, "concrete", "concrete"),
-    m("concrete_panels", "Concrete panels", "concrete\\concrete_panels_co", "concrete\\concrete_panels_nohq", "concrete\\concrete_panels_smdi", 4.0, "concrete", "concrete"),
-    m("limestone", "Pale stone", "concrete\\rails_bridge_15_limestone_co", "concrete\\rails_bridge_15_limestone_nohq", "", 4.0, "concrete", "stone"),
-    m("stone", "Stone blocks", "bricks\\rails_bridge_15_basic_co", "bricks\\rails_bridge_15_basic_nohq", "", 4.0, "concrete", "stone"),
-    m("stone_rough", "Rough stone", "bricks\\bricks_rocks_castle_01_co", "bricks\\bricks_rocks_castle_01_nohq", "", 4.0, "concrete", "stone"),
-    m("brick", "Brick", "bricks\\housev_2i_brick_co", "bricks\\housev_2i_brick_nohq", "", 2.5, "bricks", "stone"),
-    m("steel_green", "Green steel", "metal\\metal_universal_dirty_co", "metal\\metal_universal_dirty_nohq", "metal\\metal_universal_dirty_smdi", 3.0, "iron", "metal_thick"),
-    m("steel_red", "Red steel", "metal\\metalcoloured_co", "metal\\metalcoloured_nohq", "metal\\metalcoloured_smdi", 1.5, "iron", "metal_thick"),
-    m("steel_rust", "Rusty steel", "metal\\metalrust1_co", "metal\\metalrust1_nohq", "", 2.0, "iron", "metal_thick"),
-    m("planks", "Planks", "wood\\bridge_wood_planks_co", "wood\\bridge_wood_planks_nohq", "", 3.0, "wood", "wood_planks"),
-    m("timber", "Timber", "wood\\wood_barkstripped_co", "", "", 2.0, "wood", "wood_planks"),
+    m("concrete", "Concrete", "concrete\\concrete_wall_co", "concrete\\concretewall_nohq", "concrete\\concretewall_dtsmdi", "detailmaps\\concrete_rough_dt", 0.30, 48, (0.85, 0.30), 4.0, "concrete", "concrete"),
+    m("concrete_old", "Old concrete", "concrete\\concrete_dirty_co", "concrete\\concrete_dirty_nohq", "concrete\\concrete_dirty_dtsmdi", "detailmaps\\concrete_rough_dt", 0.28, 42, (0.85, 0.30), 5.0, "concrete", "concrete"),
+    m("concrete_panels", "Concrete panels", "concrete\\concrete_panels_dirty_co", "concrete\\concrete_panels_dirty_nohq", "concrete\\concrete_panels_dirty_smdi", "detailmaps\\concrete_rough_dt", 0.32, 50, (0.85, 0.30), 4.0, "concrete", "concrete"),
+    m("limestone", "Pale stone", "concrete\\rails_bridge_15_limestone_co", "concrete\\rails_bridge_15_limestone_nohq", "detailmaps\\concrete_rough_dtsmdi", "detailmaps\\concrete_rough_dt", 0.26, 40, (0.80, 0.30), 4.0, "concrete", "stone"),
+    m("stone", "Stone blocks", "bricks\\rails_bridge_15_basic_co", "bricks\\rails_bridge_15_basic_nohq", "bricks\\rails_bridge_15_basic_dtsmdi", "detailmaps\\concrete_rough_dt", 0.30, 45, (0.85, 0.30), 4.0, "concrete", "stone"),
+    m("stone_rough", "Rough stone", "dz\\structures\\roads\\bridges\\data\\bridge_stone_asf2_co", "dz\\structures\\roads\\bridges\\data\\bridge_stone_asf2_nohq", "detailmaps\\brick_dtsmdi", "detailmaps\\concrete_rough_dt", 0.25, 38, (0.80, 0.30), 4.0, "concrete", "stone"),
+    m("brick", "Brick", "bricks\\housev_2i_brick_co", "bricks\\housev_2i_brick_nohq", "bricks\\housev_2i_brick_dtsmdi", "detailmaps\\concrete_rough_small_dt", 0.28, 42, (0.80, 0.30), 2.5, "bricks", "stone"),
+    m("steel_bridge", "Bridge steel", "dz\\structures\\roads\\bridges\\data\\rails_bridge_metal_co", "dz\\structures\\roads\\bridges\\data\\rails_bridge_metal_nohq", "dz\\structures\\roads\\bridges\\data\\rails_bridge_metal_smdi", "detailmaps\\metal_detail_dt", 0.90, 75, (1.26, 0.18), 3.0, "iron", "metal_thick"),
+    m("steel_green", "Green steel", "metal\\metal_universal_dirty_co", "metal\\metal_universal_dirty_nohq", "metal\\metal_universal_dirty_smdi", "detailmaps\\metal_detail_dt", 0.85, 72, (1.26, 0.18), 3.0, "iron", "metal_thick"),
+    m("steel_red", "Red steel", "metal\\metalcoloured_co", "metal\\metalcoloured_nohq", "metal\\metalcoloured_smdi", "detailmaps\\metal_detail_dt", 0.85, 72, (1.26, 0.18), 1.5, "iron", "metal_thick"),
+    m("steel_rust", "Rusty steel", "metal\\metalrust1_co", "metal\\metalrust1_nohq", "metal\\rusty_metal_dtsmdi", "detailmaps\\metal_detail_dt", 0.45, 55, (1.10, 0.22), 2.0, "iron", "metal_thick"),
+    m("planks", "Planks", "wood\\bridge_wood_planks_co", "wood\\bridge_wood_planks_nohq", "wood\\bridge_wood_planks_dtsmdi", "detailmaps\\concrete_rough_small_dt", 0.20, 35, (0.60, 0.25), 3.0, "wood", "wood_planks"),
+    m("timber", "Timber", "wood\\wood_barkstripped_co", "wood\\wood_planks_brown_old_nohq", "detailmaps\\woodold_dtsmdi", "detailmaps\\concrete_rough_small_dt", 0.18, 32, (0.55, 0.25), 2.0, "wood", "wood_planks"),
 ];
 
 /// The material named `id`, or else the one named `otherwise`.
@@ -153,7 +174,7 @@ impl Ground {
     pub fn around(net: &RoadNet, lay: &Layout, h: &Heightmap) -> Ground {
         let mut sites = Vec::new();
         for s in &lay.edges {
-            let Some(edge) = net.edge(s.edge).filter(|e| e.bridge.is_some() || e.tunnel.is_some()) else { continue };
+            let Some(edge) = net.edge(s.edge).filter(|e| e.bridge.is_some() || e.tunnel.is_some() || super::rail::is_rail(&e.family)) else { continue };
             let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
             for p in &s.curve.pts {
                 for k in 0..2 {
@@ -504,6 +525,11 @@ pub fn opaque_band(family: &str) -> Option<f64> {
     }
 }
 
+/// Like [`opaque_band`], respecting a custom road style's paved flag when the family name is custom.
+pub fn opaque_band_style(family: &str, style: &super::RoadStyle) -> Option<f64> {
+    opaque_band(family).or_else(|| style.paved.then_some(0.13))
+}
+
 pub fn v_sub(a: V, b: V) -> V {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
@@ -584,14 +610,30 @@ impl Builder {
     }
 
     fn skin_shaded(&mut self, m: &Material, interior: bool) -> Skin {
-        let file = |n: &str| format!("dz\\structures\\data\\{n}.paa");
+        let file = |n: &str| {
+            if n.starts_with("dz\\") { format!("{n}.paa") } else { format!("dz\\structures\\data\\{n}.paa") }
+        };
         let normal = if m.normal.is_empty() { "#(argb,8,8,3)color(0.5,0.5,1,1,NOHQ)".to_string() } else { file(m.normal) };
+        let detail = if m.detail.is_empty() { "#(argb,8,8,3)color(0.5,0.5,0.5,1,DT)".to_string() } else { file(m.detail) };
         let specular = if m.specular.is_empty() { "#(argb,8,8,3)color(1,0.12,0.25,1,SMDI)".to_string() } else { file(m.specular) };
         let suffix = if interior { "_int" } else { "" };
         let ambient = if interior { "#(argb,8,8,3)color(1,0.45,0.28,1,AS)" } else { "#(argb,8,8,3)color(1,1,1,1,AS)" };
         let material = format!("{}\\s_{}{}.rvmat", self.folder, m.id, suffix);
-        let text = super_material(&normal, &specular, ambient, [0.0; 3]);
+        let text = super_material_full(&normal, &detail, &specular, ambient, [m.spec; 3], m.power, m.fresnel, [0.0; 3]);
         self.add_skin(&file(m.texture), &material, m.size, Some(text))
+    }
+
+    /// Registers a `Super` material backed by arbitrary vanilla texture paths on the work drive.
+    #[allow(clippy::too_many_arguments)]
+    pub fn skin_files(&mut self, id: &str, texture: &str, normal: &str, detail: &str, specular: &str, size: f64, spec: [f32; 3], power: u32, fresnel: (f32, f32), interior: bool) -> Skin {
+        let normal = if normal.is_empty() { "#(argb,8,8,3)color(0.5,0.5,1,1,NOHQ)" } else { normal };
+        let detail = if detail.is_empty() { "#(argb,8,8,3)color(0.5,0.5,0.5,1,DT)" } else { detail };
+        let specular = if specular.is_empty() { "#(argb,8,8,3)color(1,0.12,0.25,1,SMDI)" } else { specular };
+        let suffix = if interior { "_int" } else { "" };
+        let ambient = if interior { "#(argb,8,8,3)color(1,0.45,0.28,1,AS)" } else { "#(argb,8,8,3)color(1,1,1,1,AS)" };
+        let material = format!("{}\\s_{id}{suffix}.rvmat", self.folder);
+        let text = super_material_full(normal, detail, specular, ambient, spec, power, fresnel, [0.0; 3]);
+        self.add_skin(texture, &material, size, Some(text))
     }
 
     /// The skin of a lamp: it glows.
@@ -928,14 +970,37 @@ fn super_material(normal: &str, specular: &str, ambient: &str, glow: [f32; 3]) -
 }
 
 fn super_material_spec(normal: &str, specular: &str, ambient: &str, spec: [f32; 3], power: u32, glow: [f32; 3]) -> String {
+    super_material_full(normal, "#(argb,8,8,3)color(0.5,0.5,0.5,1,DT)", specular, ambient, spec, power, (0.85, 0.30), glow)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn super_material_full(
+    normal: &str,
+    detail: &str,
+    specular: &str,
+    ambient: &str,
+    spec: [f32; 3],
+    power: u32,
+    fresnel: (f32, f32),
+    glow: [f32; 3],
+) -> String {
     let mut text = format!(
         "ambient[] = {{1, 1, 1, 1}};\r\ndiffuse[] = {{1, 1, 1, 1}};\r\nforcedDiffuse[] = {{0, 0, 0, 0}};\r\nemmisive[] = {{{}, {}, {}, 1}};\r\nspecular[] = {{{}, {}, {}, 1}};\r\nspecularPower = {power};\r\nPixelShaderID = \"Super\";\r\nVertexShaderID = \"Super\";\r\n",
         glow[0], glow[1], glow[2], spec[0], spec[1], spec[2]
     );
-    let stages = [normal, "#(argb,8,8,3)color(0.5,0.5,0.5,1,DT)", "#(argb,8,8,3)color(0,0,0,0,MC)", ambient, specular, "#(ai,32,128,1)fresnel(0.01,0.01)", "dz\\data\\data\\env_land_co.paa"];
-    for (k, t) in stages.iter().enumerate() {
+    let fresnel_tex = format!("#(ai,32,128,1)fresnel({:.2},{:.2})", fresnel.0, fresnel.1);
+    let stages: [(&str, f32); 7] = [
+        (normal, 1.0),
+        (detail, if detail.starts_with('#') { 1.0 } else { 4.0 }),
+        ("#(argb,8,8,3)color(0,0,0,0,MC)", 1.0),
+        (ambient, 1.0),
+        (specular, 1.0),
+        (&fresnel_tex, 1.0),
+        ("dz\\data\\data\\env_land_co.paa", 1.0),
+    ];
+    for (k, (t, scale)) in stages.iter().enumerate() {
         text += &format!(
-            "class Stage{}\r\n{{\r\n\ttexture = \"{t}\";\r\n\tuvSource = \"tex\";\r\n\tclass uvTransform\r\n\t{{\r\n\t\taside[] = {{1, 0, 0}};\r\n\t\tup[] = {{0, 1, 0}};\r\n\t\tdir[] = {{0, 0, 0}};\r\n\t\tpos[] = {{0, 0, 0}};\r\n\t}};\r\n}};\r\n",
+            "class Stage{}\r\n{{\r\n\ttexture = \"{t}\";\r\n\tuvSource = \"tex\";\r\n\tclass uvTransform\r\n\t{{\r\n\t\taside[] = {{{scale}, 0, 0}};\r\n\t\tup[] = {{0, {scale}, 0}};\r\n\t\tdir[] = {{0, 0, 1}};\r\n\t\tpos[] = {{0, 0, 0}};\r\n\t}};\r\n}};\r\n",
             k + 1
         );
     }
@@ -1131,8 +1196,13 @@ mod tests {
             return;
         }
         for m in MATERIALS {
-            for t in [m.texture, m.normal, m.specular].iter().filter(|t| !t.is_empty()) {
-                assert!(root.join(t.replace('\\', "/")).with_extension("paa").is_file(), "{t}");
+            for t in [m.texture, m.normal, m.specular, m.detail].iter().filter(|t| !t.is_empty()) {
+                let p = if t.starts_with("dz\\") {
+                    std::path::Path::new("P:/").join(t.replace('\\', "/")).with_extension("paa")
+                } else {
+                    root.join(t.replace('\\', "/")).with_extension("paa")
+                };
+                assert!(p.is_file(), "{t}");
             }
             for end in ["ext", "int"] {
                 assert!(root.join(format!("../../surfaces/data/roadway/{}_{end}.paa", m.roadway)).is_file(), "{}", m.roadway);

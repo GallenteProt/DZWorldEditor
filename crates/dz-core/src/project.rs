@@ -53,6 +53,8 @@ struct ProjectFile {
     road_removed: std::collections::BTreeSet<String>,
     #[serde(default)]
     road_added: Vec<crate::world::RoadPart>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    custom_roads: Vec<crate::world::CustomRoad>,
     #[serde(default)]
     road_project: Option<PathBuf>,
     #[serde(default)]
@@ -192,13 +194,14 @@ pub fn save(w: &World, dir: &Path, parts: SaveParts) -> Result<()> {
         extra_generators,
         road_removed: w.road_removed.clone(),
         road_added: w.road_added.clone(),
+        custom_roads: w.custom_roads.clone(),
         road_project: w.road_project.clone(),
         template_libraries: w.template_libraries.clone(),
         routes,
         road_net: w.road_net.clone(),
     };
-    // The pictures the road markings use, beside the project file.
-    crate::pictures::save(&w.pictures, &crate::pictures::used(&w.road_net), dir)?;
+    // The pictures the road markings and custom roads use, beside the project file.
+    crate::pictures::save(&w.pictures, &crate::pictures::used_in_world(w), dir)?;
     atomic_write(&dir.join(PROJECT_FILE), &serde_json::to_vec_pretty(&file)?)
 }
 
@@ -320,6 +323,7 @@ pub fn load_with(dir: &Path, satellite: bool) -> Result<World> {
     w.generators = join_generators(file.generators, file.extra_generators);
     w.road_removed = file.road_removed;
     w.road_added = file.road_added;
+    w.custom_roads = file.custom_roads;
     w.road_project = file.road_project;
     w.template_libraries = file.template_libraries;
     w.routes = file.routes;
@@ -563,5 +567,80 @@ mod tests {
         let before = std::fs::metadata(d.path().join("mask.u8")).unwrap().modified().unwrap();
         save(&w, d.path(), SaveParts { height: true, mask: false, satellite: false, objects: false }).unwrap();
         assert_eq!(std::fs::metadata(d.path().join("mask.u8")).unwrap().modified().unwrap(), before);
+    }
+
+    #[test]
+    fn custom_roads_markings_lines_and_bend_generator_round_trip_and_stay_compatible() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = World::new(WorldMeta::new("CustomRoadTest", 64, 4.0), 10.0);
+        // Import three distinct pictures: custom road texture, catalog decal, and catalog entry line.
+        let mut mk_img = |name: &str, col: [u8; 4]| {
+            let p = d.path().join(name);
+            image::RgbaImage::from_pixel(8, 8, image::Rgba(col)).save(&p).unwrap();
+            crate::pictures::import(&mut w.pictures, &p).unwrap()
+        };
+        let road_tex = mk_img("road.png", [80, 80, 80, 255]);
+        let decal_tex = mk_img("decal.png", [255, 255, 0, 255]);
+        let line_tex = mk_img("line.png", [255, 255, 255, 255]);
+
+        let mut custom = crate::world::CustomRoad::from_preset("my_highway", "asf1");
+        custom.width = 14.0;
+        custom.texture = road_tex.clone();
+        w.custom_roads.push(custom);
+
+        w.road_net.custom_markings.push(crate::road_net::CustomMarking { name: "Bus box".into(), source: decal_tex.clone(), width: 3.0, length: 6.0 });
+        w.road_net.custom_entry_lines.push(crate::road_net::CustomEntryLine { id: "line_double".into(), name: "Double stop".into(), source: line_tex.clone(), thick: 0.8, tile: true });
+        w.road_net.custom_signs.push(crate::road_net::CustomSign { name: "Speed 50".into(), model: "dz\\structures\\signs\\traffic\\sign_speed50.p3d".into() });
+
+        let a = w.road_net.add_node([40.0, 40.0]);
+        let b = w.road_net.add_node([120.0, 40.0]);
+        let e = w.road_net.connect(a, b, "my_highway").unwrap();
+        w.road_net.set_custom_marking(e, a, "line_double".into());
+
+        // Extended generator (BendLine) must stay in `extra_generators` for older versions.
+        w.generators.push(crate::library::GeneratorInstance {
+            id: 42,
+            name: "Guardrails".into(),
+            kind: crate::library::GeneratorKind::BendLine(Default::default()),
+            target: crate::library::GenTarget::Map,
+            objects: Vec::new(),
+            modifier: None,
+            mask_modifier: None,
+            removed: Vec::new(),
+        });
+
+        let proj_dir = d.path().join("proj");
+        save(&w, &proj_dir, SaveParts::ALL).unwrap();
+
+        // Check raw JSON forward compatibility: BendLine is kept in `extra_generators`, and `mark_a` stays None.
+        let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(proj_dir.join(PROJECT_FILE)).unwrap()).unwrap();
+        assert!(raw["generators"].as_array().unwrap().is_empty(), "BendLine must be kept out of `generators`");
+        assert_eq!(raw["extra_generators"].as_array().unwrap().len(), 1);
+        assert!(raw["road_net"]["edges"][0].get("mark_a").is_none());
+        assert_eq!(raw["road_net"]["edges"][0]["custom_mark_a"].as_str(), Some("line_double"));
+
+        // Reload and verify everything survived, including catalog pictures even when not placed on an edge.
+        let loaded = load(&proj_dir).unwrap();
+        assert_eq!(loaded.custom_roads.len(), 1);
+        assert_eq!(loaded.custom_roads[0].family, "my_highway");
+        assert_eq!(loaded.custom_roads[0].width, 14.0);
+        assert_eq!(loaded.road_net.custom_markings.len(), 1);
+        assert_eq!(loaded.road_net.custom_entry_lines.len(), 1);
+        assert_eq!(loaded.road_net.custom_signs.len(), 1);
+        assert_eq!(loaded.road_net.custom_signs[0].name, "Speed 50");
+        assert_eq!(loaded.road_net.custom_marking(e, a), "line_double");
+        assert_eq!(loaded.generators.len(), 1);
+        assert!(matches!(loaded.generators[0].kind, crate::library::GeneratorKind::BendLine(_)));
+        // All 3 pictures (custom road, catalog decal, catalog entry line) must be kept on disk.
+        for src in [&road_tex, &decal_tex, &line_tex] {
+            let key = crate::pictures::name_in(src).unwrap();
+            assert!(loaded.pictures.contains_key(key), "missing kept picture {key}");
+        }
+        // Custom road style resolves cleanly for generated roads.
+        let styles = crate::road_net::styles_for(None, &loaded);
+        let st = styles.get("my_highway").unwrap();
+        assert_eq!(st.width, 14.0);
+        assert_eq!(st.texture, road_tex);
+        assert!(st.paved);
     }
 }

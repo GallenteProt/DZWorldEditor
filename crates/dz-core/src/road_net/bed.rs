@@ -74,12 +74,21 @@ impl Bed {
 
 /// The beds of the graded roads of `net` on `ground`.
 pub fn beds(net: &RoadNet, ground: &Heightmap) -> Vec<Bed> {
+    beds_with(net, &[], ground)
+}
+
+/// Like [`beds`], also respecting custom road widths defined in the project.
+pub fn beds_with(net: &RoadNet, custom: &[crate::world::CustomRoad], ground: &Heightmap) -> Vec<Bed> {
     let graded = |e: &super::NetEdge| e.grade.filter(|g| !g.off && e.bridge.is_none() && e.tunnel.is_none());
     if !net.edges.iter().any(|e| graded(e).is_some()) {
         return Vec::new();
     }
     // Widths as the editor knows them, so the ground is the same without the game's files.
-    let styles: HashMap<String, RoadStyle> = net.edges.iter().map(|e| (e.family.clone(), RoadStyle::builtin(&e.family))).collect();
+    let styles: HashMap<String, RoadStyle> = net
+        .edges
+        .iter()
+        .map(|e| (e.family.clone(), RoadStyle::of_world(None, custom, &[], &e.family)))
+        .collect();
     let lines = super::lines(net, &styles);
     // Every height of the network once; those at nodes are shared by the roads that meet there.
     let (mut at, mut raised): (Vec<[f32; 2]>, Vec<f64>) = (Vec::new(), Vec::new());
@@ -383,7 +392,7 @@ impl World {
     /// Works out the beds of the generated roads again and lays them on the terrain. Returns the
     /// part of the terrain that changed, if any did.
     pub fn lay_road_beds(&mut self) -> Option<Rect> {
-        let new = beds(&self.road_net, &self.ground());
+        let new = beds_with(&self.road_net, &self.custom_roads, &self.ground());
         // The beds that are gone, changed or new.
         let changed = |a: &[Bed], b: &[Bed]| a.iter().enumerate().filter(|(k, x)| b.get(*k) != Some(*x)).filter_map(|(_, x)| x.area(&self.base)).reduce(|a, b| a.union(b));
         let area = [changed(&self.road_beds, &new), changed(&new, &self.road_beds)].into_iter().flatten().reduce(|a, b| a.union(b));

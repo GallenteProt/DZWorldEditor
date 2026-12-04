@@ -7,7 +7,7 @@
 //! enough it runs on piers, which keep off the roads below. Roads joined end to end that are
 //! both bridges are one bridge.
 
-use super::structure::{hump, material, opaque_band, penetration, road_surface, roadway, runs, steps, surface, up, v_add, v_mul, v_sub, Builder, Ground, RoadLook, Row, Run, Skin, KERB, LIFT, V};
+use super::structure::{hump, material, penetration, road_surface, roadway, runs, steps, surface, up, v_add, v_mul, v_sub, Builder, Ground, RoadLook, Row, Run, Skin, KERB, LIFT, V};
 use super::{left, Layout, Piece, RoadNet, RoadStyle, P};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -57,8 +57,8 @@ pub struct Kind {
 pub const KINDS: &[Kind] = &[
     Kind { id: "beams", name: "Beams", material: "concrete", rail: "wall", span: 18.0, bare: false, slab: 0.3, under: 0.8 },
     Kind { id: "arches", name: "Arches", material: "stone", rail: "wall", span: 12.0, bare: false, slab: 0.55, under: 0.0 },
-    Kind { id: "girders", name: "Steel girders", material: "steel_green", rail: "bars", span: 24.0, bare: false, slab: 0.25, under: 1.0 },
-    Kind { id: "truss", name: "Steel truss", material: "steel_red", rail: "bars", span: 32.0, bare: false, slab: 0.25, under: 0.45 },
+    Kind { id: "girders", name: "Steel girders", material: "steel_bridge", rail: "bars", span: 24.0, bare: false, slab: 0.25, under: 1.0 },
+    Kind { id: "truss", name: "Steel truss", material: "steel_bridge", rail: "bars", span: 32.0, bare: false, slab: 0.25, under: 0.45 },
     Kind { id: "timber", name: "Wooden", material: "timber", rail: "planks", span: 7.0, bare: true, slab: 0.12, under: 0.35 },
 ];
 
@@ -203,8 +203,9 @@ fn model(net: &RoadNet, lay: &Layout, styles: &HashMap<String, RoadStyle>, groun
         if k == 0 {
             map = style.map.clone();
         }
+        let is_rail = super::rail::is_rail(&edge.family);
         let shape_half = lay.edges[part.shape].half;
-        let band = opaque_band(&edge.family);
+        let band = if is_rail { None } else { super::structure::opaque_band_style(&edge.family, style) };
         let road = shape_half * (1.0 - 2.0 * band.unwrap_or(0.1));
         let rows: Vec<Row> = run
             .stations(lay, k)
@@ -214,7 +215,10 @@ fn model(net: &RoadNet, lay: &Layout, styles: &HashMap<String, RoadStyle>, groun
             })
             .collect();
         let paved = band.filter(|_| !b.bare);
+        let rail_spec = is_rail.then(|| super::rail::RailSpec::for_edge(edge));
+        let rail_ballast = rail_spec.as_ref().map(|spec| super::rail::RailSkins::new(&mut out, spec, false).ballast);
         let surface = match () {
+            _ if is_rail => if kind.id == "timber" { "wood_planks_ext".to_string() } else { "gravel_large_ext".to_string() },
             _ if paved.is_some() => road_surface(style, false),
             _ if kind.id == "timber" => "wood_planks_ext".to_string(),
             _ => surface(stuff, false),
@@ -223,13 +227,16 @@ fn model(net: &RoadNet, lay: &Layout, styles: &HashMap<String, RoadStyle>, groun
         let look = RoadLook {
             road: paved.map(|u| (style, u)),
             road_inside: None,
-            bare: if timber || kind.id != "arches" { planks } else { main },
+            bare: if is_rail && !timber { rail_ballast.unwrap() } else if timber || kind.id != "arches" { planks } else { main },
             kerb: if timber || paved.is_none() && kind.id != "arches" { planks } else { plain },
             surface,
             kerb_surface: if timber { "wood_planks_ext" } else { "concrete_ext" }.into(),
             indoors: None,
         };
         roadway(&mut out, run, lay, ground, &rows, k, &look);
+        if let Some(spec) = &rail_spec {
+            super::rail::lay_on_deck(&mut out, spec, run, lay, ground, k, None);
+        }
         deck(&mut out, &site, &rows);
     }
     let rail = if b.rail.is_empty() { kind.rail } else { &b.rail };
@@ -332,6 +339,18 @@ fn railing(out: &mut Builder, s: &Site, rail: &str, planks: Skin) {
                     let c = [c(0.0, k[0], w + 0.05), c(0.0, k[1], w + 0.05), c(0.0, k[1], -0.05), c(0.0, k[0], -0.05), c(0.1, k[0], w + 0.05), c(0.1, k[1], w + 0.05), c(0.1, k[1], -0.05), c(0.1, k[0], -0.05)];
                     let open = if k[0] > from { 1 << 5 } else { 0 } | if k[1] < to { 1 << 3 } else { 0 };
                     side_box(out, (k[0] + k[1]) * 0.5, s.main, &c, k[0], open);
+                }
+                // Projecting pilaster posts every ~6 m (and at wall ends) to break up long flat parapets.
+                for &pt in &steps(from, to, 6.0) {
+                    let t0 = (pt - 0.22).max(from);
+                    let t1 = (pt + 0.22).min(to);
+                    if t1 - t0 < 0.12 {
+                        continue;
+                    }
+                    let mid = (t0 + t1) * 0.5;
+                    let p = |o: f64, t: f64, d: f64| top(t, d, o);
+                    let c = [p(-0.05, t0, w + 0.06), p(-0.05, t1, w + 0.06), p(-0.05, t1, -0.06), p(-0.05, t0, -0.06), p(h + 0.14, t0, w + 0.06), p(h + 0.14, t1, w + 0.06), p(h + 0.14, t1, -0.06), p(h + 0.14, t0, -0.06)];
+                    out.solid(mid, s.plain, &c, 1, true);
                 }
             }
             "bars" | "planks" => {
@@ -446,14 +465,23 @@ fn beams(out: &mut Builder, s: &Site, supports: &[f64]) {
             }
         }
         "truss" => {
-            for t in steps(a + 0.2, z - 0.2, 4.0) {
-                let p = |d: f64| v_add(top(t, d), [0.0, -under * 0.5, 0.0]);
-                out.beam(t, s.main, p(-s.half), p(s.half), 0.2, under, false);
+            // Heavy main cross-beams directly over every pier/abutment so piers always carry the
+            // deck cleanly with zero gap, plus evenly spaced floor cross-beams between supports.
+            for w in supports.windows(2) {
+                for (i, t) in steps(w[0], w[1], 4.0).into_iter().enumerate() {
+                    if i == 0 && w[0] > a + 0.05 {
+                        continue;
+                    }
+                    let at_pier = supports.iter().any(|&sp| (sp - t).abs() < 0.05);
+                    let w_beam = if at_pier { 0.38 } else { 0.22 };
+                    let p = |d: f64| v_add(top(t, d), [0.0, -under * 0.5, 0.0]);
+                    out.beam(t, s.main, p(-s.half), p(s.half), w_beam, under, false);
+                }
             }
             for d in [-0.4, 0.0, 0.4].map(|k| k * s.half) {
                 for k in ts.windows(2) {
-                    let p = |t: f64| v_add(top(t, d), [0.0, -0.12, 0.0]);
-                    out.beam((k[0] + k[1]) * 0.5, s.main, p(k[0]), p(k[1]), 0.16, 0.24, true);
+                    let p = |t: f64| v_add(top(t, d), [0.0, -0.14, 0.0]);
+                    out.beam((k[0] + k[1]) * 0.5, s.main, p(k[0]), p(k[1]), 0.16, 0.28, true);
                 }
             }
         }
@@ -497,13 +525,30 @@ fn piers(out: &mut Builder, s: &Site, supports: &[f64]) {
             }
             continue;
         }
-        // A wall pier under a beam across, which the girders lie on.
-        let cap = s.block((t - 0.6, t + 0.6), (-s.half * 0.92, s.half * 0.92), |_| top - 0.7, |_| top + 0.02);
+        // A wall pier under a stepped bearing cap and wider base footing. The cap follows the
+        // deck slope slightly into the beam/cross-beam underside so inclined bridges never show a gap.
+        let cap = s.block((t - 0.62, t + 0.62), (-s.half * 0.94, s.half * 0.94), |_| top - 0.58, |x| s.run.level(x) - depth + 0.04);
         out.solid(t, s.plain, &cap, 0, false);
         out.hull(t, cap);
-        let wall = s.block((t - 0.4, t + 0.4), (-s.half * 0.62, s.half * 0.62), |_| foot, |_| top - 0.65);
+        // Stepped corbel collar transitioning from the pier shaft into the bearing cap.
+        let collar = s.block((t - 0.50, t + 0.50), (-s.half * 0.78, s.half * 0.78), |_| top - 0.92, |_| top - 0.56);
+        out.solid(t, s.plain, &collar, 0b11, true);
+        // Individual steel bearing pads under girders/trusses.
+        let pads: &[f64] = if s.kind.id == "truss" { &[-0.86, 0.86] } else { &[-0.70, 0.0, 0.70] };
+        for &k_d in pads {
+            let d = k_d * s.half;
+            let pad = s.block((t - 0.30, t + 0.30), (d - 0.34, d + 0.34), |_| top - 0.02, |x| s.run.level(x) - depth + 0.08);
+            out.solid(t, s.main, &pad, 1, true);
+        }
+        let wall = s.block((t - 0.40, t + 0.40), (-s.half * 0.62, s.half * 0.62), |_| foot, |_| top - 0.88);
         out.solid(t, s.plain, &wall, 0b11, false);
         out.hull(t, wall);
+        // Stepped base plinth/footing anchoring the pier into terrain or riverbeds.
+        let plinth_top = (s.low(t) + 0.55).min(top - 1.1);
+        if plinth_top > foot + 0.3 {
+            let plinth = s.block((t - 0.56, t + 0.56), (-s.half * 0.74, s.half * 0.74), |_| foot, |_| plinth_top);
+            out.solid(t, s.plain, &plinth, 1, true);
+        }
     }
 }
 

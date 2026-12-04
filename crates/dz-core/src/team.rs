@@ -498,7 +498,7 @@ impl Patch {
 /// Lists whose elements have ids; the second name is their field of object references.
 const LISTS: [(&str, &str); 3] = [("modifiers", "attached"), ("routes", "objects"), ("generators", "objects")];
 /// Parts sent whole. All are merged whole too, but for the generated roads: see [`roads`].
-const PARTS: [&str; 6] = ["surfaces", "shapes", "keypoints", "holes", "road_parts", "road_net"];
+const PARTS: [&str; 7] = ["surfaces", "shapes", "keypoints", "holes", "road_parts", "custom_roads", "road_net"];
 
 fn list_values(w: &World, name: &str) -> Vec<Value> {
     let v = match name {
@@ -536,6 +536,7 @@ fn part_value(w: &World, name: &str) -> Value {
         "shapes" => serde_json::to_value(&w.shape_layers),
         "keypoints" => serde_json::to_value(&w.keypoints),
         "holes" => serde_json::to_value(&w.holes),
+        "custom_roads" => serde_json::to_value(&w.custom_roads),
         "road_net" => serde_json::to_value(roads::plain(&w.road_net)),
         _ => serde_json::to_value((&w.road_removed, &w.road_added)),
     }
@@ -551,6 +552,7 @@ fn set_part(w: &mut World, name: &str, v: Value) -> Result<()> {
             w.holes = serde_json::from_value(v)?;
             w.holes_rev += 1;
         }
+        "custom_roads" => w.custom_roads = serde_json::from_value(v)?,
         "road_net" => w.road_net = serde_json::from_value(v)?,
         _ => (w.road_removed, w.road_added) = serde_json::from_value(v)?,
     }
@@ -856,8 +858,8 @@ pub fn diff(base: &World, base_dir: Option<&Path>, now: &World, now_dir: Option<
     if body.parts.contains_key("road_net") {
         body.road_places = roads::changed(&base.road_net, &now.road_net, true).into_iter().map(|r| (r.at, r.name)).collect();
     }
-    // Pictures the road markings use that the others have not got.
-    for name in crate::pictures::used(&now.road_net) {
+    // Pictures the road markings and custom roads use that the others have not got.
+    for name in crate::pictures::used_in_world(now) {
         if let (None, Some(bytes)) = (base.pictures.get(&name), now.pictures.get(&name)) {
             body.pictures.push(FileRec { path: name, at: bin.len(), len: bytes.len() });
             bin.extend(bytes.iter());

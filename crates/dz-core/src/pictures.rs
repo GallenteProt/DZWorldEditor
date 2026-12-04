@@ -71,9 +71,38 @@ pub fn import(pictures: &mut Pictures, file: &Path) -> Result<String> {
     Ok(format!("{PREFIX}{name}"))
 }
 
-/// The pictures the project's road markings use.
+/// The pictures the project's road markings, custom markings and custom entry lines use.
 pub fn used(net: &crate::road_net::RoadNet) -> BTreeSet<String> {
-    net.edges.iter().flat_map(|e| e.marks.iter()).filter_map(|m| name_in(&m.kind)).map(str::to_string).collect()
+    let mut out: BTreeSet<String> = net.edges.iter().flat_map(|e| e.marks.iter()).filter_map(|m| name_in(&m.kind)).map(str::to_string).collect();
+    for e in &net.edges {
+        for s in [&e.custom_mark_a, &e.custom_mark_b] {
+            if let Some(n) = name_in(s) {
+                out.insert(n.to_string());
+            }
+        }
+    }
+    for m in &net.custom_markings {
+        if let Some(n) = name_in(&m.source) {
+            out.insert(n.to_string());
+        }
+    }
+    for l in &net.custom_entry_lines {
+        if let Some(n) = name_in(&l.source) {
+            out.insert(n.to_string());
+        }
+    }
+    out
+}
+
+/// Every picture kept in the project that is referenced by generated roads, catalog items or custom roads.
+pub fn used_in_world(w: &crate::world::World) -> BTreeSet<String> {
+    let mut out = used(&w.road_net);
+    for r in &w.custom_roads {
+        if let Some(n) = name_in(&r.texture) {
+            out.insert(n.to_string());
+        }
+    }
+    out
 }
 
 /// Writes the pictures named in `keep` into the project folder `dir`, and takes away the files

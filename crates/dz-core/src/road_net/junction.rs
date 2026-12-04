@@ -198,8 +198,11 @@ impl Layers {
             e.0.clone()
         })
     }
-    fn put(&mut self, key: String, layer: Arc<Layered>) {
-        self.kept.insert(key, (layer, self.tick));
+    fn put(&mut self, key: String, layer: Arc<Layered>) -> Arc<Layered> {
+        let tick = self.tick;
+        let entry = self.kept.entry(key).or_insert((layer, tick));
+        entry.1 = tick;
+        entry.0.clone()
     }
     /// Starts making models anew: what they use from now on is in use.
     fn start(&mut self) -> u64 {
@@ -414,14 +417,59 @@ impl Textures {
         self.read(name, 1024)
     }
 
-    /// The texture `name`, at sides of at most `most`.
+    /// The texture `name`, at sides of at most `most`. Reads PAA files from the work drive,
+    /// project pictures (`project:<name>`), and common image files on disk or on the work drive.
     fn read(&self, name: &str, most: u32) -> Option<Arc<Tex>> {
-        let key = format!("{most}|{}", name.trim().to_ascii_lowercase());
+        let trimmed = name.trim();
+        let key = format!("{most}|{}", trimmed.to_ascii_lowercase());
         if let Some(t) = self.cache.lock().unwrap().get(&key) {
             return t.clone();
         }
-        let file = self.root.join(name.trim().trim_start_matches(['\\', '/'])).with_extension("paa");
-        let t = std::fs::read(file).ok().and_then(|b| forest_core::paa::decode(&b, most).ok()).filter(|t| t.width > 1 && t.height > 1).map(|t| Arc::new(Tex { w: t.width as usize, h: t.height as usize, rgba: t.rgba }));
+        let mut t = if let Some(pname) = crate::pictures::name_in(trimmed) {
+            let bytes = self.pictures.lock().unwrap().get(pname).cloned();
+            bytes
+                .and_then(|b| crate::pictures::decode(pname, &b))
+                .filter(|i| i.width() > 1 && i.height() > 1)
+                .map(|i| {
+                    let (w, h) = (i.width(), i.height());
+                    let scale = (most as f32 / w.max(h) as f32).min(1.0);
+                    let i = if scale < 1.0 {
+                        image::imageops::resize(&i, ((w as f32 * scale).round() as u32).max(2), ((h as f32 * scale).round() as u32).max(2), image::imageops::FilterType::Lanczos3)
+                    } else {
+                        i
+                    };
+                    Arc::new(Tex { w: i.width() as usize, h: i.height() as usize, rgba: i.into_raw() })
+                })
+        } else {
+            let given = Path::new(trimmed);
+            let rel = trimmed.trim_start_matches(['\\', '/']);
+            let paa = if given.is_absolute() { given.with_extension("paa") } else { self.root.join(rel).with_extension("paa") };
+            std::fs::read(&paa)
+                .ok()
+                .and_then(|b| forest_core::paa::decode(&b, most).ok())
+                .filter(|t| t.width > 1 && t.height > 1)
+                .map(|t| Arc::new(Tex { w: t.width as usize, h: t.height as usize, rgba: t.rgba }))
+                .or_else(|| {
+                    let file = if given.is_absolute() { given.to_path_buf() } else { self.root.join(rel) };
+                    std::fs::read(&file)
+                        .ok()
+                        .and_then(|b| crate::pictures::decode(&file.to_string_lossy(), &b))
+                        .filter(|i| i.width() > 1 && i.height() > 1)
+                        .map(|i| {
+                            let (w, h) = (i.width(), i.height());
+                            let scale = (most as f32 / w.max(h) as f32).min(1.0);
+                            let i = if scale < 1.0 {
+                                image::imageops::resize(&i, ((w as f32 * scale).round() as u32).max(2), ((h as f32 * scale).round() as u32).max(2), image::imageops::FilterType::Lanczos3)
+                            } else {
+                                i
+                            };
+                            Arc::new(Tex { w: i.width() as usize, h: i.height() as usize, rgba: i.into_raw() })
+                        })
+                })
+        };
+        if t.is_none() && trimmed.starts_with("project:") {
+            t = None;
+        }
         self.cache.lock().unwrap().insert(key, t.clone());
         t
     }
@@ -545,8 +593,7 @@ pub(super) fn layer(src: &Source, material: &str, folder: &str, prefix: &str, ke
     let found = src.layers.lock().unwrap().get(&id);
     let l = found.unwrap_or_else(|| {
         let l = Arc::new(paint_layer(src, material, folder, prefix, draw, shared));
-        src.layers.lock().unwrap().put(id, l.clone());
-        l
+        src.layers.lock().unwrap().put(id, l)
     });
     made.extend(l.made.iter().cloned());
     materials.extend(l.materials.iter().cloned());
@@ -653,13 +700,24 @@ pub(super) fn paint_image() -> Arc<Image> {
     .clone()
 }
 
-/// The lines where road `a` enters: polygons (anticlockwise) with their texture coordinates.
-pub fn marking_polygons(a: &JunctionArm, outline: &[P], cuts: &[usize], corners: &[(P, Vec<P>)]) -> Vec<(Vec<P>, Vec<[f32; 2]>)> {
-    let thick = match a.marking {
-        Marking::None => return Vec::new(),
-        Marking::GiveWayTriangles => 0.6,
-        _ => 0.5,
-    } * (a.mark_place.thick as f64).clamp(0.1, 10.0);
+struct EntryStrip {
+    pivot: P,
+    along: P,
+    normal: P,
+    slide: f64,
+    near: (f64, f64),
+    far: (f64, f64),
+    thick: f64,
+}
+
+impl EntryStrip {
+    fn on(&self, x: f64, back: f64) -> P {
+        add(add(self.pivot, mul(self.along, x)), mul(self.normal, back))
+    }
+}
+
+fn entry_strip(a: &JunctionArm, outline: &[P], cuts: &[usize], corners: &[(P, Vec<P>)], base_thick: f64) -> Option<EntryStrip> {
+    let thick = base_thick.clamp(0.05, 10.0) * (a.mark_place.thick as f64).clamp(0.1, 10.0);
     let half = a.width * 0.5;
     let side = left(a.out);
     let margin = a.width * EDGE * 0.75;
@@ -680,7 +738,7 @@ pub fn marking_polygons(a: &JunctionArm, outline: &[P], cuts: &[usize], corners:
     let across_of = |p: P| dot(sub(p, a.center), side);
     let slide = dot(along, side);
     if slide.abs() < 0.2 {
-        return Vec::new();
+        return None;
     }
     let on = |x: f64, back: f64| add(add(pivot, mul(along, x)), mul(normal, back));
     let x_at = |across: f64, back: f64| (across - across_of(on(0.0, back))) / slide;
@@ -739,23 +797,34 @@ pub fn marking_polygons(a: &JunctionArm, outline: &[P], cuts: &[usize], corners:
         let (a1, b1) = (a1.max(lo), b1.min(hi));
         (b1 - a1 >= 0.1).then_some((a1, b1))
     };
-    let (Some(near), Some(far)) = (row(0.0), row(thick)) else { return Vec::new() };
+    let (near, far) = (row(0.0)?, row(thick)?);
+    Some(EntryStrip { pivot, along, normal, slide, near, far, thick })
+}
+
+/// The lines where road `a` enters: polygons (anticlockwise) with their texture coordinates.
+pub fn marking_polygons(a: &JunctionArm, outline: &[P], cuts: &[usize], corners: &[(P, Vec<P>)]) -> Vec<(Vec<P>, Vec<[f32; 2]>)> {
+    let base = match a.marking {
+        Marking::None => return Vec::new(),
+        Marking::GiveWayTriangles => 0.6,
+        _ => 0.5,
+    };
+    let Some(s) = entry_strip(a, outline, cuts, corners, base) else { return Vec::new() };
     let with = |poly: Vec<P>| {
-        let uv = poly.iter().map(|p| [(dot(sub(*p, pivot), normal) / PAINT[0] + pivot[0].fract()) as f32, (dot(sub(*p, pivot), along) / PAINT[1] + pivot[1].fract()) as f32]).collect();
+        let uv = poly.iter().map(|p| [(dot(sub(*p, s.pivot), s.normal) / PAINT[0] + s.pivot[0].fract()) as f32, (dot(sub(*p, s.pivot), s.along) / PAINT[1] + s.pivot[1].fract()) as f32]).collect();
         (poly, uv)
     };
     match a.marking {
         Marking::None => Vec::new(),
         Marking::Stop => {
-            let (mut near, mut far) = (near, far);
+            let (mut near, mut far) = (s.near, s.far);
             let long = (near.1 - near.0).max(far.1 - far.0);
-            if slide > 0.0 {
+            if s.slide > 0.0 {
                 (near.1, far.1) = (near.1.min(far.1), near.1.min(far.1));
             } else {
                 (near.0, far.0) = (near.0.max(far.0), near.0.max(far.0));
             }
             if a.mark_place.length > 0.0 {
-                if slide > 0.0 {
+                if s.slide > 0.0 {
                     (near.0, far.0) = (near.1 - long, far.1 - long);
                 } else {
                     (near.1, far.1) = (near.0 + long, far.0 + long);
@@ -764,11 +833,11 @@ pub fn marking_polygons(a: &JunctionArm, outline: &[P], cuts: &[usize], corners:
             if near.1 <= near.0 || far.1 <= far.0 {
                 return Vec::new();
             }
-            vec![with(vec![on(near.0, 0.0), on(near.1, 0.0), on(far.1, thick), on(far.0, thick)])]
+            vec![with(vec![s.on(near.0, 0.0), s.on(near.1, 0.0), s.on(far.1, s.thick), s.on(far.0, s.thick)])]
         }
         Marking::GiveWayBlocks | Marking::GiveWayTriangles => {
             let (size, period) = if a.marking == Marking::GiveWayBlocks { (0.5, 1.0) } else { (0.5, 0.75) };
-            let (x0, x1) = (near.0.max(far.0), near.1.min(far.1));
+            let (x0, x1) = (s.near.0.max(s.far.0), s.near.1.min(s.far.1));
             let count = ((x1 - x0 - size) / period).floor() + 1.0;
             if count < 1.0 {
                 return Vec::new();
@@ -778,14 +847,43 @@ pub fn marking_polygons(a: &JunctionArm, outline: &[P], cuts: &[usize], corners:
                 .map(|k| {
                     let m = first + k as f64 * period;
                     if a.marking == Marking::GiveWayBlocks {
-                        with(vec![on(m - size * 0.5, 0.0), on(m + size * 0.5, 0.0), on(m + size * 0.5, thick), on(m - size * 0.5, thick)])
+                        with(vec![s.on(m - size * 0.5, 0.0), s.on(m + size * 0.5, 0.0), s.on(m + size * 0.5, s.thick), s.on(m - size * 0.5, s.thick)])
                     } else {
-                        with(vec![on(m - size * 0.5, 0.0), on(m + size * 0.5, 0.0), on(m, thick)])
+                        with(vec![s.on(m - size * 0.5, 0.0), s.on(m + size * 0.5, 0.0), s.on(m, s.thick)])
                     }
                 })
                 .collect()
         }
     }
+}
+
+/// Custom textured entry line polygon across the entering lane of arm `a`.
+pub fn custom_marking_polygon(a: &JunctionArm, outline: &[P], cuts: &[usize], corners: &[(P, Vec<P>)], base_thick: f64, tile: bool, aspect: f64) -> Option<(Vec<P>, Vec<[f32; 2]>)> {
+    let s = entry_strip(a, outline, cuts, corners, base_thick)?;
+    let (mut near, mut far) = (s.near, s.far);
+    let long = (near.1 - near.0).max(far.1 - far.0);
+    if s.slide > 0.0 {
+        (near.1, far.1) = (near.1.min(far.1), near.1.min(far.1));
+    } else {
+        (near.0, far.0) = (near.0.max(far.0), near.0.max(far.0));
+    }
+    if a.mark_place.length > 0.0 {
+        if s.slide > 0.0 {
+            (near.0, far.0) = (near.1 - long, far.1 - long);
+        } else {
+            (near.1, far.1) = (near.0 + long, far.0 + long);
+        }
+    }
+    if near.1 <= near.0 || far.1 <= far.0 {
+        return None;
+    }
+    let span = ((near.1 - near.0) + (far.1 - far.0)) * 0.5;
+    let u_max = if tile { (span / (s.thick * aspect.max(0.1))).max(1.0) as f32 } else { 1.0 };
+    // `near` is closer to the junction (top of texture, v = 0), `far` faces the coming driver (v = 1).
+    let (u0, u1) = if s.slide > 0.0 { (0.0, u_max) } else { (u_max, 0.0) };
+    let poly = vec![s.on(near.0, 0.0), s.on(near.1, 0.0), s.on(far.1, s.thick), s.on(far.0, s.thick)];
+    let uv = vec![[u0, 0.0], [u1, 0.0], [u1, 1.0], [u0, 1.0]];
+    Some((poly, uv))
 }
 
 // ---------------------------------------------------------------------------
@@ -1721,7 +1819,7 @@ fn build_context(j: &JunctionShape, lay: &Layout, styles: &HashMap<String, RoadS
         let shade = ShadeMatch::for_source(&src, out_diffuse, out_specular, out_specular_power);
         let paving_idx = get_paving(&src, st, j.node.wrapping_add(k as u64 * 31 + 7), shade);
         let spec_mean = src.specular.as_ref().map_or([128.0, 20.0, 40.0], |(_, s)| s.mean(0.2, 0.8).map(|v| v as f32));
-        let is_paved = paved(&a.family);
+        let is_paved = st.paved;
         // Detect tracks with a grassy semi-transparent centre strip (e.g. `mud`, `path`).
         let has_grass_center = !is_paved && {
             let t = &src.colour;
@@ -2310,6 +2408,152 @@ fn assemble_unified(pts: &[P], uv: &[[f32; 2]], tris: &[[u32; 3]], texture: &str
     }
 }
 
+/// Length of the fading end piece placed at a free road end (same scale as DayZ `*_6konec`), m.
+pub(super) const END_CAP_LEN: f64 = 6.25;
+
+/// A fading end piece covering `shape` between `from` and `to`: joins the main road strip at
+/// one end (`fade_to_start == true` joins at `to` and fades toward `from`; otherwise joins at
+/// `from` and fades toward `to`), smoothly removing any centre line and tapering the paving to
+/// alpha 0 so free road ends do not stop with a sharp rectangular cut.
+pub(super) fn end_cap(
+    shape: &super::EdgeShape,
+    style: &RoadStyle,
+    from: f64,
+    to: f64,
+    fade_to_start: bool,
+    textures: Option<&Textures>,
+    map_id: &str,
+) -> Piece {
+    let cap_len = (to - from).max(0.05);
+    let n = (cap_len / 1.0).ceil().max(2.0) as usize;
+    let stations: Vec<f64> = (0..=n).map(|k| from + (to - from) * k as f64 / n as f64).collect();
+    let (ul, ur) = shape.u_pair();
+    let width = shape.half * 2.0;
+    let cols = columns(width);
+
+    let (s_join, s_tip) = if fade_to_start { (to, from) } else { (from, to) };
+    let v_join = shape.v_at(s_join);
+    let dv_span = shape.v_at(s_tip) - v_join;
+    let decreasing = dv_span < 0.0;
+
+    let src = textures.and_then(|t| t.source(style));
+    let mut made: Vec<(String, Arc<Image>)> = Vec::new();
+    let mut materials: Vec<(String, String)> = Vec::new();
+
+    let (tex_path, mat_path, use_cap_uv) = if let (Some(_t), Some(src)) = (textures, src) {
+        // Match the source road texture's native resolution (512..1024) so the cap is just as
+        // crisp as the connecting road strip in both the editor preview and the built map.
+        let side = (src.colour.w as u32).clamp(512, 1024);
+        // Inset the mesh's v range by 2 texels so GL_REPEAT bilinear filtering at the cut never
+        // wraps around and blends with the alpha=0 tip on the opposite edge of the texture.
+        let pad = 2.0 / side as f64;
+        let v_span_uv = 1.0 - 2.0 * pad;
+        let folder = format!("{}\\{MODEL_FOLDER}", map_id.to_ascii_lowercase());
+        // Keep v phase accurate to 1/512 (~1.5 cm) so texture features align across the cut.
+        let phase_q = (v_join.rem_euclid(1.0) * 512.0).round() as i32 & 511;
+        let len_q = (cap_len * 8.0).round() as i32;
+        let w_q = (width * 4.0).round() as i32;
+        let key = format!("endcap3|{side}|{w_q}|{len_q}|{phase_q}|{}|{}", u8::from(decreasing), u8::from(style.paved));
+        let v_start = phase_q as f64 / 512.0;
+        let dv_per_uv = dv_span.abs() / v_span_uv;
+        let v_at_0 = if decreasing {
+            v_start + dv_span - pad * dv_per_uv
+        } else {
+            v_start - pad * dv_per_uv
+        };
+        let paved = style.paved;
+        let noise = Perlin::new(42);
+        let draw = |tex: &Tex, kind: Map| -> Image {
+            paint(side, side, |px, py| {
+                let u = (px as f64 + 0.5) / side as f64;
+                let v_cap = (py as f64 + 0.5) / side as f64;
+                // t = 0 at the cut joining the main road strip, t = 1 at the fading free tip.
+                let raw_t = if decreasing {
+                    ((1.0 - pad) - v_cap) / v_span_uv
+                } else {
+                    (v_cap - pad) / v_span_uv
+                };
+                let t = raw_t.clamp(0.0, 1.0);
+                let src_v = v_start + dv_span * raw_t;
+                let mut px_val = tex.sample_rgba(u, src_v, false);
+
+                // Gently erase any centre line on paved roads by shifting `u` into the adjacent
+                // clean 2D asphalt patch (never collapsing to a single column).
+                if paved && kind == Map::Colour {
+                    let dist_mid = (u - 0.5).abs();
+                    if dist_mid < 0.085 {
+                        let band = 1.0 - smoothstep(0.035, 0.085, dist_mid);
+                        let erase = smoothstep(0.10, 0.55, t) * band;
+                        if erase > 1e-4 {
+                            let clean_u = if u < 0.5 { (u - 0.11).max(0.22) } else { (u + 0.11).min(0.78) };
+                            let clean = tex.sample_rgba(clean_u, src_v, false);
+                            let e = erase as f32;
+                            for k in 0..3 {
+                                px_val[k] = px_val[k] * (1.0 - e) + clean[k] * e;
+                            }
+                        }
+                    }
+                }
+
+                if kind == Map::Colour {
+                    let u_edge = ((u - 0.5).abs() * 2.0).clamp(0.0, 1.0);
+                    let edge_round = u_edge * u_edge;
+                    let n1 = noise.fbm((u * width * 0.45 + 3.1) as f32, (t * cap_len * 0.45 + 7.3) as f32, 3, 0.5, 2.0) as f64;
+                    let n2 = noise.fbm((u * width * 1.9 + 19.7) as f32, (t * cap_len * 1.9 + 11.1) as f32, 2, 0.5, 2.0) as f64;
+                    let cut = if paved {
+                        0.76 - 0.14 * edge_round + 0.14 * n1 + 0.06 * n2
+                    } else {
+                        0.68 - 0.12 * edge_round + 0.18 * n1 + 0.06 * n2
+                    };
+                    let soft = if paved { 0.18 } else { 0.28 };
+                    let raw_fade = 1.0 - smoothstep(cut - soft, cut + soft * 0.7, t);
+                    let tip_clear = 1.0 - smoothstep(0.90, 0.985, t);
+                    // Keep the first 12% of the cap (and the 2-texel seam guard) strictly opaque.
+                    let join_lock = smoothstep(0.10, 0.22, t);
+                    let alpha_mult = (1.0 - join_lock) + join_lock * (raw_fade * tip_clear);
+                    px_val[3] = (px_val[3] * alpha_mult as f32).clamp(0.0, 255.0);
+                }
+
+                [
+                    px_val[0].round().clamp(0.0, 255.0) as u8,
+                    px_val[1].round().clamp(0.0, 255.0) as u8,
+                    px_val[2].round().clamp(0.0, 255.0) as u8,
+                    px_val[3].round().clamp(0.0, 255.0) as u8,
+                ]
+            })
+        };
+        // Share the road's native high-resolution normal & specular maps via uvTransform so
+        // lighting and surface detail match the connecting road strip with zero seam.
+        let shared = Shared { of: None, at: [0.0, v_at_0], across: [1.0, 0.0], down: [0.0, dv_per_uv] };
+        let (tex, mat) = layer(&src, &style.material, &folder, "e", &key, &draw, Some(&shared), &mut made, &mut materials);
+        (tex, mat, Some(pad))
+    } else {
+        (style.texture.clone(), style.material.clone(), None)
+    };
+
+    let rows: Vec<Row> = stations
+        .iter()
+        .map(|&s| {
+            let (l, r) = shape.section(s);
+            let v = if let Some(pad) = use_cap_uv {
+                let t = ((s - s_join) / (s_tip - s_join)).clamp(0.0, 1.0);
+                let v_span = 1.0 - 2.0 * pad;
+                (if decreasing { (1.0 - pad) - t * v_span } else { pad + t * v_span }) as f32
+            } else {
+                shape.v_at(s) as f32
+            };
+            (l, r, ul, ur, v, v)
+        })
+        .collect();
+    let (points, uv, triangles) = strip_mesh(&rows, &cols);
+    let across = (points.len() / rows.len()) as u32;
+    let last = across * (rows.len() - 1) as u32;
+    let mut piece = super::road_model(&points, &uv, &triangles, style, (&tex_path, &mat_path), Some([0, across - 1, last, last + across - 1]));
+    piece.textures = made;
+    piece.materials = materials;
+    piece
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2398,7 +2642,7 @@ mod tests {
             let styles = styles(Some(root), n);
             let lay = super::super::layout(n, &styles);
             let all = pieces(n, &styles, Some(&textures), &Default::default(), "test");
-            let piece = all.iter().find(|p| !p.textures.is_empty()).expect("a junction");
+            let piece = all.iter().find(|p| p.model.lod(super::super::LOD_MEMORY).is_none() && !p.textures.is_empty()).expect("a junction");
             let made: HashMap<String, Arc<Image>> = piece.textures.iter().map(|(k, i)| (k.to_ascii_lowercase(), i.clone())).collect();
             let visual = piece.model.lod(0.0).unwrap();
             let faces: Vec<([[f64; 2]; 3], [[f32; 2]; 3], [f64; 4], Arc<Tex>)> = visual
@@ -2480,7 +2724,7 @@ mod tests {
     }
 
     fn arm(marking: Marking, place: super::super::MarkPlace) -> JunctionArm {
-        JunctionArm { edge: 1, family: "asf2".into(), marking, center: [0.0, 0.0], out: [0.0, 1.0], u_axis: [1.0, 0.0], width: 9.0, v_cut: 0.0, v_per_out: -0.12, mark_at: [0.0, -4.0], mark_along: [1.0, 0.0], mark_place: place, join: 4.0, index: 0, starts: true }
+        JunctionArm { edge: 1, family: "asf2".into(), marking, custom_marking: None, center: [0.0, 0.0], out: [0.0, 1.0], u_axis: [1.0, 0.0], width: 9.0, v_cut: 0.0, v_per_out: -0.12, mark_at: [0.0, -4.0], mark_along: [1.0, 0.0], mark_place: place, join: 4.0, index: 0, starts: true }
     }
 
     fn marking_polygons_alone(a: &JunctionArm) -> Vec<(Vec<P>, Vec<[f32; 2]>)> {

@@ -551,7 +551,7 @@ fn object_matrix(o: &crate::objects::Obj, c: [f32; 3], y: f32) -> [f32; 12] {
 /// the game lays their points on the terrain. The signs beside them follow, standing on the
 /// ground as placed objects do, with the models of them `db` does not know.
 pub fn generated_road_objects(w: &World, db: &ModelDb, root: &Path, first: u32) -> Result<(Vec<WrpObject>, Vec<String>)> {
-    let styles = crate::road_net::styles(Some(root), &w.road_net);
+    let styles = crate::road_net::styles_for(Some(root), w);
     let lay = crate::road_net::layout(&w.road_net, &styles);
     let ground = crate::road_net::structure::Ground::of(w, &lay);
     let placed = crate::road_net::packing::write_models(&w.road_net, &styles, root, &w.meta.map_id, &w.pictures, &ground)?;
@@ -577,6 +577,106 @@ pub fn generated_road_objects(w: &World, db: &ModelDb, root: &Path, first: u32) 
         o.id = first + k as u32;
     }
     Ok((out, missing.into_iter().collect()))
+}
+
+/// Generated road, bridge, tunnel, railway and sign data formatted for Terrain Builder import.
+pub struct TbGeneratedRoads {
+    /// Terrain Builder object list lines (`"name";x;y;yaw;pitch;roll;scale;rel_height;underground;\n`).
+    pub lines: String,
+    /// Template library XML (`.tml`) registering every generated `.p3d` model.
+    pub tml: String,
+    /// Number of placed instances written into `lines`.
+    pub count: usize,
+}
+
+/// Computes the `(min, max, center)` bounds of an MLOD `.p3d` file on disk for Terrain Builder `.tml`.
+fn mlod_bounds(path: &Path) -> Option<([f32; 3], [f32; 3], [f32; 3])> {
+    let bytes = std::fs::read(path).ok()?;
+    let m = forest_core::mlod::Model::read(&bytes).ok()?;
+    let visual = m.lods.iter().filter(|l| l.resolution < 1000.0 && !l.points.is_empty()).min_by(|a, b| a.resolution.total_cmp(&b.resolution))?;
+    let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+    for (p, _) in &visual.points {
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    if !lo[0].is_finite() {
+        return None;
+    }
+    Some((lo, hi, [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5, (lo[2] + hi[2]) * 0.5]))
+}
+
+/// Writes the models of generated roads under `model_root` and builds Terrain Builder object lines
+/// plus a ready-to-import `.tml` template library. Returns `None` when the world has no generated
+/// roads.
+pub fn export_tb_generated_roads(w: &World, db: &ModelDb, model_root: &Path, full_path: bool, offset: bool) -> Result<Option<TbGeneratedRoads>> {
+    if w.road_net.edges.is_empty() {
+        return Ok(None);
+    }
+    use std::fmt::Write;
+    let styles = crate::road_net::styles_for(Some(db.root()), w);
+    let lay = crate::road_net::layout(&w.road_net, &styles);
+    let ground = crate::road_net::structure::Ground::of(w, &lay);
+    let placed = crate::road_net::packing::write_models(&w.road_net, &styles, model_root, &w.meta.map_id, &w.pictures, &ground)?;
+    let (ex, ey) = if offset { (w.meta.easting, w.meta.northing) } else { (0.0, 0.0) };
+    let mut lines = String::with_capacity(placed.len() * 80);
+    let mut unique_models: BTreeSet<String> = BTreeSet::new();
+    let mut count = 0usize;
+    for p in &placed {
+        unique_models.insert(p.model.clone());
+        let name = if full_path {
+            p.model.as_str()
+        } else {
+            p.model.rsplit('\\').next().unwrap_or(&p.model).trim_end_matches(".p3d")
+        };
+        let [x, z] = p.origin;
+        let rel_y = p.height.map_or(0.0, |h| h - w.height.sample(x, z));
+        let _ = writeln!(
+            lines,
+            "\"{name}\";{:.6};{:.6};0.000000;0.000000;0.000000;1.000000;{:.6};{};",
+            x as f64 + ex,
+            z as f64 + ey,
+            rel_y,
+            u32::from(p.underground)
+        );
+        count += 1;
+    }
+    for s in crate::road_net::signs::placed(&w.road_net, &lay, &ground) {
+        let name = if full_path {
+            s.model.as_str()
+        } else {
+            s.model.rsplit('\\').next().unwrap_or(&s.model).trim_end_matches(".p3d")
+        };
+        let (yaw, pitch, roll) = crate::objects::to_terrain_builder(s.yaw, 0.0, 0.0);
+        let o = crate::objects::Obj { x: s.x, z: s.z, elevation: s.elevation, yaw: s.yaw, pitch: 0.0, roll: 0.0, scale: 1.0, model: 0, flags: 0 };
+        let rel_y = ObjectStore::origin_y(&o, &w.height) - w.height.sample(o.x, o.z);
+        let _ = writeln!(
+            lines,
+            "\"{name}\";{:.6};{:.6};{:.6};{:.6};{:.6};1.000000;{:.6};0;",
+            s.x as f64 + ex,
+            s.z as f64 + ey,
+            yaw,
+            pitch,
+            roll,
+            rel_y
+        );
+        count += 1;
+    }
+    let templates: Vec<crate::tv4l::NewTemplate> = unique_models
+        .into_iter()
+        .map(|file| {
+            let disk = model_root.join(file.replace('\\', "/"));
+            let bounds = mlod_bounds(&disk);
+            crate::tv4l::NewTemplate { file, bounds }
+        })
+        .collect();
+    let lib_name = format!("{}_generated_roads", w.meta.map_id);
+    let empty = crate::tv4l::new_library(&lib_name);
+    let mut taken = std::collections::HashSet::new();
+    let unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let (tml, _) = crate::tv4l::add_templates(&empty, &templates, &mut taken, unix);
+    Ok(Some(TbGeneratedRoads { lines, tml, count }))
 }
 
 /// A text value for a config, with its quotes doubled as the config format wants.
@@ -1053,6 +1153,11 @@ pub fn write_source(w: &World, db: &ModelDb, dir: &Path) -> Result<()> {
         let _ = writeln!(text, "\"{stem}\";{:.6};{:.6};{:.6};{:.6};{:.6};{:.6};{:.6};{};",
             o.x as f64 + (up[0] * center_y) as f64 + w.meta.easting, o.z as f64 + (up[2] * center_y) as f64 + w.meta.northing, yaw, pitch, roll, o.scale, crate::objects::ObjectStore::origin_y(o, &w.height) - w.height.sample(o.x, o.z), u32::from(o.flags & FLAG_UNDERGROUND != 0));
     }
+    let model_root = if db.root().is_dir() { db.root() } else { dir };
+    if let Some(gen) = export_tb_generated_roads(w, db, model_root, false, true)? {
+        text.push_str(&gen.lines);
+        atomic_write(&dir.join("generated_roads.tml"), gen.tml.as_bytes())?;
+    }
     atomic_write(&dir.join("objects.txt"), text.as_bytes())
 }
 
@@ -1213,12 +1318,18 @@ mod tests {
         let kind = crate::pictures::import(&mut w.pictures, &pic).unwrap();
         w.road_net.edges[0].marks.push(crate::road_net::RoadMark { kind, along: 50.0, across: 0.0, angle: 0.0, width: 2.0, length: 2.0 });
         let db = ModelDb::new(d.path());
-        let opts = ExportOptions { root: d.path().to_path_buf(), layers: false, world: true, config: false, source: false };
+        let opts = ExportOptions { root: d.path().to_path_buf(), layers: false, world: true, config: false, source: true };
         run(&w, &db, &opts, &Job::default()).unwrap();
         let wrp = Wrp::parse(&std::fs::read(d.path().join("TestMap/world/testmap.wrp")).unwrap()).unwrap();
         let roads: Vec<_> = wrp.objects.iter().filter(|o| o.model.starts_with("testmap\\generated_roads\\")).collect();
-        // The road, and the model of its marking.
-        assert_eq!(roads.len(), 2);
+        // The road strip, its two fading end caps, and the model of its marking.
+        assert_eq!(roads.len(), 4);
+        // Terrain Builder source files also include the generated road models, sign and `.tml`.
+        let src_dir = d.path().join("TestMap_Source");
+        let tb_objects = std::fs::read_to_string(src_dir.join("objects.txt")).unwrap();
+        assert!(tb_objects.contains("\"r_") && tb_objects.contains("\"sign_stop_new\""), "{tb_objects}");
+        let tb_tml = std::fs::read_to_string(src_dir.join("generated_roads.tml")).unwrap();
+        assert!(tb_tml.contains("testmap\\generated_roads\\r_"), "{tb_tml}");
         let o = roads.iter().find(|o| o.matrix[9] > 345.0 && o.matrix[9] < 355.0 && (o.matrix[11] - 315.0).abs() < 1.0).copied().unwrap_or(roads[0]);
         // The picture is packed into the map with it.
         let packed: Vec<String> = std::fs::read_dir(d.path().join("TestMap/generated_roads")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();

@@ -103,6 +103,10 @@ impl Default for LayersOptions {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ObjectsOptions {
@@ -116,10 +120,13 @@ pub struct ObjectsOptions {
     pub offset: bool,
     /// One file for each object layer.
     pub split_by_layer: bool,
+    /// Include generated roads, bridges, tunnels, railways and signs, together with a `.tml` library.
+    #[serde(default = "default_true")]
+    pub include_generated_roads: bool,
 }
 impl Default for ObjectsOptions {
     fn default() -> Self {
-        Self { exported_layers_only: true, visible_only: false, full_path: false, offset: true, split_by_layer: false }
+        Self { exported_layers_only: true, visible_only: false, full_path: false, offset: true, split_by_layer: false, include_generated_roads: true }
     }
 }
 
@@ -190,6 +197,10 @@ impl World {
         w.objects = self.objects.clone();
         w.shape_layers = self.shape_layers.clone();
         w.routes = self.routes.clone();
+        w.road_net = self.road_net.clone();
+        w.custom_roads = self.custom_roads.clone();
+        w.road_added = self.road_added.clone();
+        w.pictures = self.pictures.clone();
         w.keypoints = self.keypoints.clone();
         w.mission = self.mission.clone();
         w
@@ -405,11 +416,21 @@ fn write_objects(w: &World, db: &ModelDb, o: &ObjectsOptions, selection: &[u32],
             ob.x as f64 + (up[0] * center_y) as f64 + ex, ob.z as f64 + (up[2] * center_y) as f64 + ey, yaw, pitch, roll, ob.scale,
             ObjectStore::origin_y(ob, &w.height) - w.height.sample(ob.x, ob.z), u32::from(ob.flags & FLAG_UNDERGROUND != 0));
     }
+    let mut out = Vec::new();
+    if o.include_generated_roads && selection.is_empty() && !w.road_net.edges.is_empty() {
+        let model_root = if db.root().is_dir() { db.root() } else { dir };
+        if let Some(gen) = crate::export::export_tb_generated_roads(w, db, model_root, o.full_path, o.offset)? {
+            let bucket = if o.split_by_layer { "generated_roads".into() } else { "objects".into() };
+            files.entry(bucket).or_default().push_str(&gen.lines);
+            let tml_path = dir.join(format!("{id}_generated_roads.tml"));
+            atomic_write(&tml_path, gen.tml.as_bytes())?;
+            out.push(tml_path);
+        }
+    }
     if files.is_empty() {
         // An empty list rather than none, so that it is clear nothing matched.
         files.insert("objects".into(), String::new());
     }
-    let mut out = Vec::new();
     for (name, text) in files {
         let safe: String = name.chars().map(|c| if c.is_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
         let path = dir.join(if o.split_by_layer && !text.is_empty() { format!("{id}_objects_{safe}.txt") } else { format!("{id}_objects.txt") });
@@ -482,5 +503,34 @@ mod tests {
         assert!(cfg.contains(&w.layers[1].name) && !cfg.contains(&w.layers[2].name), "{cfg}");
         let objects = std::fs::read_to_string(d.path().join("T_objects.txt")).unwrap();
         assert!(objects.starts_with("\"dz\\a\\b.p3d\";10.000000;20.000000;"), "{objects}");
+    }
+
+    #[test]
+    fn terrain_builder_export_includes_generated_roads_and_tml() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = World::new(WorldMeta::new("RoadMap", 64, 8.0), 20.0);
+        let a = w.road_net.add_node([40.0, 40.0]);
+        let b = w.road_net.add_node([120.0, 40.0]);
+        let e = w.road_net.connect(a, b, "asf2").unwrap();
+        w.road_net.set_signs(e, b, vec![crate::road_net::RoadSign::new("dz\\structures\\signs\\traffic\\sign_stop_new.p3d")]);
+
+        // Verify export_copy carries the road network across to the export thread.
+        let copy = w.export_copy(false);
+        assert_eq!(copy.road_net.edges.len(), 1);
+
+        let o = FileExport {
+            objects: Some(ObjectsOptions { split_by_layer: true, include_generated_roads: true, ..Default::default() }),
+            ..Default::default()
+        };
+        let files = export(&copy, &ModelDb::new(d.path()), &o, d.path(), &Job::default()).unwrap();
+        let txt = d.path().join("RoadMap_objects_generated_roads.txt");
+        let tml = d.path().join("RoadMap_generated_roads.tml");
+        assert!(files.contains(&txt) && txt.is_file(), "{files:?}");
+        assert!(files.contains(&tml) && tml.is_file(), "{files:?}");
+        let lines = std::fs::read_to_string(&txt).unwrap();
+        assert!(lines.contains("\"r_"), "{lines}");
+        assert!(lines.contains("\"sign_stop_new\""), "{lines}");
+        let xml = std::fs::read_to_string(&tml).unwrap();
+        assert!(xml.contains("<Library name=\"RoadMap_generated_roads\"") && xml.contains("<Template>") && xml.contains("generated_roads\\r_"), "{xml}");
     }
 }

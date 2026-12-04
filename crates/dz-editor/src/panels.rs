@@ -59,7 +59,38 @@ pub fn ui(app: &mut App, ctx: &egui::Context) {
     crate::goto::window(app, ctx);
     crate::team_ui::window(app, ctx);
     app.updater.window(ctx);
+    saving_overlay(app, ctx);
     crate::asset_browser::drag_ghost(app, ctx);
+}
+
+/// Floating notice shown just before a synchronous project save or autosave writes to disk,
+/// so the user knows a brief pause is normal saving rather than a hang.
+fn saving_overlay(app: &App, ctx: &egui::Context) {
+    let Some(p) = &app.pending_save else { return };
+    let screen = ctx.screen_rect();
+    let title = if p.autosave { t("Autosaving project...") } else { t("Saving project...") };
+    let note = t("Writing project files, please wait...");
+    let frame = egui::Frame::new()
+        .fill(theme::PANEL)
+        .stroke(egui::Stroke::new(1.5_f32, theme::ACCENT))
+        .inner_margin(egui::Margin::symmetric(16, 10))
+        .corner_radius(6.0);
+    egui::Area::new(egui::Id::new("saving_project_overlay"))
+        .order(egui::Order::Tooltip)
+        .anchor(egui::Align2::CENTER_TOP, vec2(0.0, (screen.top() + 44.0).max(44.0)))
+        .interactable(false)
+        .show(ctx, |ui| {
+            frame.show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new(title).strong().color(theme::TEXT_BRIGHT));
+                        ui.label(RichText::new(note).small().color(theme::TEXT_DIM));
+                    });
+                });
+            });
+        });
+    ctx.request_repaint();
 }
 
 /// Turns the full screen view on or off, for the window as well.
@@ -313,7 +344,7 @@ pub(crate) fn menu_contents(app: &mut App, ui: &mut egui::Ui) {
                     }
                 });
                 ui.separator();
-                if ui.add_enabled(has, egui::Button::new(icons::with(icons::FLOPPY_DISK, &t("Save"))).shortcut_text(keys.text(Action::Save))).clicked() { ui.close_menu(); app.save(None); }
+                if ui.add_enabled(has, egui::Button::new(icons::with(icons::FLOPPY_DISK, &t("Save"))).shortcut_text(keys.text(Action::Save))).clicked() { ui.close_menu(); app.request_save(None, false); }
                 if ui.add_enabled(has, egui::Button::new(icons::with(icons::FLOPPY_DISK_BACK, &t("Save as..."))).shortcut_text(keys.text(Action::SaveAs))).clicked() { ui.close_menu(); app.save_as(); }
                 ui.separator();
                 ui.menu_button(icons::with(icons::DOWNLOAD_SIMPLE, &t("Import")), |ui| { ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend); 
@@ -523,7 +554,7 @@ pub(crate) fn toolbar_contents(app: &mut App, ui: &mut egui::Ui) {
         centred(ui, "file", |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             ui.add_enabled_ui(has, |ui| {
-                if flat_tool(ui, false, icons::FLOPPY_DISK, None, keys.tip(Action::Save)).clicked() { app.save(None); }
+                if flat_tool(ui, false, icons::FLOPPY_DISK, None, keys.tip(Action::Save)).clicked() { app.request_save(None, false); }
                 let (u, r) = app.doc.as_ref().map(|d| (d.history.undo_label().map(str::to_string), d.history.redo_label().map(str::to_string))).unwrap_or((None, None));
                 let undo = format!("{}: {}", keys.tip(Action::Undo), u.clone().unwrap_or_default());
                 if ui.add_enabled_ui(u.is_some(), |ui| flat_tool(ui, false, icons::ARROW_COUNTER_CLOCKWISE, None, undo)).inner.clicked() { app.undo(); }
@@ -764,7 +795,11 @@ fn status_bar(app: &mut App, ctx: &egui::Context) {
     egui::TopBottomPanel::bottom("status").exact_height(24.0).frame(egui::Frame::new().fill(theme::STRIP).inner_margin(egui::Margin::symmetric(8, 0))).show(ctx, |ui| {
         ui.horizontal_centered(|ui| {
             let mut cancel = false;
-            if let Some(task) = &app.task {
+            if let Some(p) = &app.pending_save {
+                ui.spinner();
+                let msg = if p.autosave { t("Autosaving project...") } else { t("Saving project...") };
+                ui.label(RichText::new(msg).small().strong().color(theme::ACCENT));
+            } else if let Some(task) = &app.task {
                 ui.spinner();
                 ui.add(egui::ProgressBar::new(task.job.progress()).desired_width(220.0).text(format!("{}: {}", task.title, task.job.current_stage())));
                 cancel = ui.small_button(t("Cancel")).clicked();

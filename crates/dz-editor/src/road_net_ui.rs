@@ -44,9 +44,34 @@ pub struct NetPiece {
     pub materials: Vec<(String, String)>,
 }
 
+/// Active tab inside the Road catalog window.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum RoadCatalogTab {
+    #[default]
+    Roads,
+    Decals,
+    EntryLines,
+    Signs,
+}
+
 #[derive(Default)]
 pub struct NetTool {
     pub system: RoadSystem,
+    /// Active tab of the Road catalog window.
+    pub catalog_tab: RoadCatalogTab,
+    /// Draft fields for creating a new custom road in the Road catalog.
+    pub catalog_new_name: String,
+    pub catalog_new_preset: String,
+    pub catalog_decal_filter: String,
+    pub catalog_sign_filter: String,
+    /// Cached 64×64 thumbnails for road markings, decals and junction entry lines.
+    pub mark_thumbs: HashMap<String, Option<egui::TextureHandle>>,
+    /// Cached game road decals discovered on the work drive `(work_drive, decals)`.
+    pub game_decals: Option<(std::path::PathBuf, Vec<road_net::marks::GameDecal>)>,
+    /// Cached game traffic signs discovered on the work drive `(work_drive, signs)`.
+    pub game_signs: Option<(std::path::PathBuf, Vec<road_net::signs::GameSign>)>,
+    /// Settings for automatic road sign, traffic light and railway signal placement.
+    pub auto_signs: road_net::signs::AutoSignConfig,
     /// Road type of new roads; the first one known when empty.
     pub family: String,
     /// New roads are laid through the clicked points when they are all there (and may be searched
@@ -116,6 +141,14 @@ pub struct NetTool {
 }
 
 impl NetTool {
+    /// The styles cached for the views are stale (e.g. a custom road was edited).
+    pub fn invalidate_styles(&mut self) {
+        self.styles.clear();
+        self.laid_for = None;
+        self.made_for = None;
+        self.bedded = None;
+    }
+
     /// The terrain under the roads has to be shaped again.
     pub fn forget_beds(&mut self) {
         self.bedded = None;
@@ -319,7 +352,7 @@ pub fn refresh(app: &mut App) {
     if tool.laid_for.as_ref() != Some(net) {
         for e in &net.edges {
             if !tool.styles.contains_key(&e.family) {
-                tool.styles.insert(e.family.clone(), RoadStyle::of(Some(root), &e.family));
+                tool.styles.insert(e.family.clone(), RoadStyle::of_world(Some(root), &doc.world.custom_roads, &doc.world.road_added, &e.family));
             }
         }
         tool.layout = road_net::layout(net, &tool.styles);
@@ -369,10 +402,10 @@ pub fn refresh(app: &mut App) {
         doc.world.tunnel_holes = tool.holes.clone();
         doc.world.holes_rev += 1;
     }
-    // Bridges and tunnels follow the ground they stand in.
+    // Bridges, tunnels and 3D railway tracks follow the ground they stand in.
     let net = &doc.world.road_net;
     let changed = tool.made_for.as_ref() != Some(net);
-    let built = net.edges.iter().any(|e| e.bridge.is_some() || e.tunnel.is_some());
+    let built = net.edges.iter().any(|e| e.bridge.is_some() || e.tunnel.is_some() || road_net::rail::is_rail(&e.family));
     let due = built && tool.looked.is_none_or(|t| t.elapsed().as_millis() > 250) || app.autoscript.is_some() && app.perf.is_none();
     if tool.job.is_some() || !changed && !due {
         return;
@@ -972,7 +1005,7 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
             row(ui, &t("Road type"), |ui| {
                 let w = ui.available_width();
                 egui::ComboBox::from_id_salt("net_family").selected_text(current.clone()).width(w).truncate().show_ui(ui, |ui| {
-                    let list = if families.is_empty() { vec!["asf1".into(), "asf2".into(), "asf3".into(), "city".into(), "grav".into(), "mud".into()] } else { families };
+                    let list = if families.is_empty() { vec!["asf1".into(), "asf2".into(), "asf3".into(), "city".into(), "grav".into(), "mud".into(), "Rail_Track".into(), "Rail_TrackE".into(), "Rail_TrackSmall".into()] } else { families };
                     for f in list {
                         ui.selectable_value(&mut current, f.clone(), f);
                     }
@@ -1019,6 +1052,8 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
     }
     let mut delete = None;
     let mut tunnel_sync: Option<bool> = None;
+    let mut open_catalog: Option<RoadCatalogTab> = None;
+    let root = app.settings.tools.work_drive.clone();
     if let (Some(doc), Some(edge)) = (&mut app.doc, app.net.selected_edge) {
         if let Some(e) = doc.world.road_net.edge(edge).cloned() {
             section(ui, &crate::icons::with(crate::icons::PATH, &t("Selected road")), true, |ui| {
@@ -1027,7 +1062,7 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
                 row(ui, &t("Road type"), |ui| {
                     let w = ui.available_width();
                     egui::ComboBox::from_id_salt("net_edge_family").selected_text(current.clone()).width(w).truncate().show_ui(ui, |ui| {
-                        let list = if families.is_empty() { vec!["asf1".into(), "asf2".into(), "asf3".into(), "city".into(), "grav".into(), "mud".into()] } else { families };
+                        let list = if families.is_empty() { vec!["asf1".into(), "asf2".into(), "asf3".into(), "city".into(), "grav".into(), "mud".into(), "Rail_Track".into(), "Rail_TrackE".into(), "Rail_TrackSmall".into()] } else { families };
                         for f in list {
                             ui.selectable_value(&mut current, f.clone(), f);
                         }
@@ -1040,9 +1075,15 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
                     doc.history.push(t("Road type"), Change::RoadNet(before));
                 }
                 tunnel_sync = built_rows(ui, &mut doc.world.road_net, &mut doc.history, &mut app.net.mark_before, edge);
-                let length = app.net.layout.edges.iter().find(|s| s.edge == edge).map_or(50.0, |s| s.length() as f32);
-                let half = app.net.styles.get(&e.family).map_or(4.5, |s| s.width * 0.5);
-                mark_rows(ui, &mut doc.world.road_net, &mut doc.history, &mut app.net.mark_before, edge, length, half, &mut doc.world.pictures, &mut app.status);
+                if road_net::rail::is_rail(&e.family) {
+                    rail_rows(ui, &mut doc.world.road_net, &mut doc.history, &mut app.net.mark_before, &parts, edge);
+                } else {
+                    let length = app.net.layout.edges.iter().find(|s| s.edge == edge).map_or(50.0, |s| s.length() as f32);
+                    let half = app.net.styles.get(&e.family).map_or(4.5, |s| s.width * 0.5);
+                    if mark_rows(ui, &mut app.net, &root, &mut doc.world.road_net, &mut doc.history, edge, length, half, &mut doc.world.pictures, &mut app.status) {
+                        open_catalog = Some(RoadCatalogTab::Decals);
+                    }
+                }
                 if !app.net.whole && ui.button(t("Select the whole road")).on_hover_text(t("From junction to junction, with all its points.")).clicked() {
                     app.net.select_whole(&doc.world.road_net, edge);
                 }
@@ -1093,7 +1134,14 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
             } else {
                 // The line painted where each road enters, named by the way the road leaves.
                 ui.add_space(4.0);
-                ui.label(egui::RichText::new(t("Lines where the roads enter")).small().color(theme::TEXT_DIM));
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(t("Lines where the roads enter")).small().color(theme::TEXT_DIM));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button(t("Road catalog...")).on_hover_text(t("Add custom junction entry lines in the Road catalog.")).clicked() {
+                            open_catalog = Some(RoadCatalogTab::EntryLines);
+                        }
+                    });
+                });
                 let here = doc.world.road_net.node(id).map_or([0.0; 2], |n| n.pos);
                 let arms: Vec<(u64, String, String)> = doc
                     .world
@@ -1106,22 +1154,47 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
                         Some((e.id, compass(other.pos[0] - here[0], other.pos[1] - here[1]), e.family.clone()))
                     })
                     .collect();
+                let custom_lines = doc.world.road_net.custom_entry_lines.clone();
+                let mut line_items: Vec<crate::theme::PickItem<EntryLineChoice>> = Vec::new();
+                for k in dz_core::road_net::Marking::ALL {
+                    let tex = thumb_for(&mut app.net, ui.ctx(), &root, &doc.world.pictures, entry_thumb_key(k));
+                    line_items.push(crate::theme::PickItem { key: EntryLineChoice::Builtin(k), name: marking_name(k), note: String::new(), model: None, picture: tex });
+                }
+                for c in &custom_lines {
+                    let tex = thumb_for(&mut app.net, ui.ctx(), &root, &doc.world.pictures, &c.source);
+                    line_items.push(crate::theme::PickItem { key: EntryLineChoice::Custom(c.id.clone()), name: c.name.clone(), note: t("Custom line"), model: None, picture: tex });
+                }
                 for (edge, way, family) in arms {
-                    let mut m = doc.world.road_net.marking(edge, id);
+                    let cur_custom = doc.world.road_net.custom_marking(edge, id);
+                    let cur_builtin = doc.world.road_net.marking(edge, id);
+                    let mut choice = if !cur_custom.is_empty() {
+                        EntryLineChoice::Custom(cur_custom.clone())
+                    } else {
+                        EntryLineChoice::Builtin(cur_builtin)
+                    };
+                    let prev = choice.clone();
+                    let cur_tex = match &choice {
+                        EntryLineChoice::Builtin(k) => thumb_for(&mut app.net, ui.ctx(), &root, &doc.world.pictures, entry_thumb_key(*k)),
+                        EntryLineChoice::Custom(cid) => custom_lines.iter().find(|c| c.id == *cid).and_then(|c| thumb_for(&mut app.net, ui.ctx(), &root, &doc.world.pictures, &c.source)),
+                    };
                     row(ui, &format!("{way} · {family}"), |ui| {
-                        let w = ui.available_width();
-                        egui::ComboBox::from_id_salt(("net_mark", edge)).selected_text(marking_name(m)).width(w).show_ui(ui, |ui| {
-                            for k in dz_core::road_net::Marking::ALL {
-                                ui.selectable_value(&mut m, k, marking_name(k));
+                        ui.horizontal(|ui| {
+                            if let Some(tex) = cur_tex {
+                                ui.image((tex, vec2(22.0, 22.0)));
                             }
+                            let w = ui.available_width();
+                            crate::theme::search_pick(ui, ("net_mark", edge, id), &mut choice, None, &line_items, &|_| None, w);
                         });
                     });
-                    if m != doc.world.road_net.marking(edge, id) {
+                    if choice != prev {
                         let before = doc.world.road_net.clone();
-                        doc.world.road_net.set_marking(edge, id, m);
+                        match choice {
+                            EntryLineChoice::Builtin(k) => doc.world.road_net.set_marking(edge, id, k),
+                            EntryLineChoice::Custom(cid) => doc.world.road_net.set_custom_marking(edge, id, cid),
+                        }
                         doc.history.push(t("Road marking"), Change::RoadNet(before));
                     }
-                    if m == dz_core::road_net::Marking::None {
+                    if !doc.world.road_net.has_entry_line(edge, id) {
                         continue;
                     }
                     // Where the line lies: back from the edge of the road it enters, and turned.
@@ -1156,7 +1229,10 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
                 crate::asset_browser::Pick::Model(m) => Some(m.clone()),
                 _ => None,
             });
-            sign_rows(ui, &mut doc.world.road_net, &mut doc.history, &mut app.net.mark_before, id, picked);
+            let thumbs = app.thumbs.handle();
+            if sign_rows(ui, &mut app.net, &root, &thumbs, &mut doc.world.road_net, &mut doc.history, id, picked) {
+                open_catalog = Some(RoadCatalogTab::Signs);
+            }
             if ui.button(t("Delete node")).clicked() {
                 let before = doc.world.road_net.clone();
                 doc.world.road_net.remove_node(id);
@@ -1165,10 +1241,25 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
             }
         });
     }
+    if !doc.world.road_net.edges.is_empty() {
+        let thumbs = app.thumbs.handle();
+        let selected_node = app.net.selected.filter(|id| doc.world.road_net.degree(*id) >= 3);
+        let (want_catalog, status_msg) = auto_signs_section(ui, &mut app.net, &root, &thumbs, &mut doc.world.road_net, &mut doc.history, selected_node);
+        if want_catalog {
+            open_catalog = Some(RoadCatalogTab::Signs);
+        }
+        if let Some(msg) = status_msg {
+            app.status = msg;
+        }
+    }
     let lay = &app.net.layout;
     ui.add_space(4.0);
     ui.label(egui::RichText::new(tf("{0} roads, {1} junctions, {2} models", &[&lay.edges.len().to_string(), &lay.junctions.len().to_string(), &app.net.pieces.len().to_string()])).small().color(theme::TEXT_DIM));
     ui.add_space(2.0);
+    if let Some(tab) = open_catalog {
+        app.net.catalog_tab = tab;
+        app.dialog = crate::app::Dialog::RoadCatalog;
+    }
 }
 
 /// The shape of the road at the marked nodes: how high it lies, how it bends, and how the corners
@@ -1271,12 +1362,198 @@ fn settle(net: &RoadNet, history: &mut dz_core::edit::History, before: &mut Opti
     }
 }
 
-/// The signs where each road comes to node `node`: what they are, where they stand, and a sign
-/// to add (one of the game's, or the model `picked` in the Content Browser).
-fn sign_rows(ui: &mut egui::Ui, net: &mut RoadNet, history: &mut dz_core::edit::History, before: &mut Option<RoadNet>, node: u64, picked: Option<String>) {
+/// Scans game traffic sign models on `root` once and caches them in `tool`.
+pub fn ensure_game_signs<'a>(tool: &'a mut NetTool, root: &std::path::Path) -> &'a [road_net::signs::GameSign] {
+    let needs = tool.game_signs.as_ref().is_none_or(|(p, _)| p != root);
+    if needs {
+        let list = if root.is_dir() { road_net::signs::scan_game_signs(root) } else { Vec::new() };
+        tool.game_signs = Some((root.to_path_buf(), list));
+    }
+    tool.game_signs.as_ref().map_or(&[], |(_, v)| v.as_slice())
+}
+
+/// Builds the visual picker items for all available signs and signals: optional "None",
+/// built-in presets, project custom signs, and vanilla signs scanned from `P:`.
+fn sign_model_items(
+    tool: &mut NetTool,
+    root: &std::path::Path,
+    custom_signs: &[road_net::CustomSign],
+    include_none: bool,
+) -> Vec<crate::theme::PickItem<String>> {
+    use road_net::signs::{preset_model, PRESETS};
+    let game_signs = ensure_game_signs(tool, root).to_vec();
+    let mut items: Vec<crate::theme::PickItem<String>> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    if include_none {
+        items.push(crate::theme::PickItem { key: String::new(), name: t("None"), note: String::new(), model: None, picture: None });
+    }
+    for (name, file) in PRESETS {
+        let m = dz_core::objects::ObjectStore::normalize_path(&preset_model(file));
+        if seen.iter().any(|x| x.eq_ignore_ascii_case(&m)) {
+            continue;
+        }
+        seen.push(m.clone());
+        items.push(crate::theme::PickItem { key: m.clone(), name: t(name), note: t("Built-in"), model: Some(m), picture: None });
+    }
+    for c in custom_signs {
+        let m = dz_core::objects::ObjectStore::normalize_path(&c.model);
+        if seen.iter().any(|x| x.eq_ignore_ascii_case(&m)) {
+            continue;
+        }
+        seen.push(m.clone());
+        items.push(crate::theme::PickItem { key: m.clone(), name: c.name.clone(), note: t("Custom sign"), model: Some(m), picture: None });
+    }
+    for g in &game_signs {
+        let m = dz_core::objects::ObjectStore::normalize_path(&g.model);
+        if seen.iter().any(|x| x.eq_ignore_ascii_case(&m)) {
+            continue;
+        }
+        seen.push(m.clone());
+        items.push(crate::theme::PickItem { key: m.clone(), name: g.name.clone(), note: t("Game sign"), model: Some(m), picture: None });
+    }
+    items
+}
+
+/// Collapsible section for automatic placement of junction priority signs, traffic lights,
+/// railway signals and railway crossing signs/barriers, with 3D preview pickers for every slot.
+#[allow(clippy::too_many_arguments)]
+fn auto_signs_section(
+    ui: &mut egui::Ui,
+    tool: &mut NetTool,
+    root: &std::path::Path,
+    thumbs: &crate::models::ThumbPeek,
+    net: &mut RoadNet,
+    history: &mut dz_core::edit::History,
+    selected_node: Option<u64>,
+) -> (bool, Option<String>) {
+    let mut open_catalog = false;
+    let mut status_msg = None;
+    section(ui, &crate::icons::with(crate::icons::MAP_PIN, &t("Auto signs & signals")), false, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(t("Place signs and signals on junctions, switches and crossings.")).small().color(theme::TEXT_DIM));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button(t("Road catalog...")).on_hover_text(t("Add custom sign or signal .p3d models in the Road catalog.")).clicked() {
+                    open_catalog = true;
+                }
+            });
+        });
+        ui.add_space(2.0);
+        let custom_signs = net.custom_signs.clone();
+        let items = sign_model_items(tool, root, &custom_signs, true);
+        let thumb_fn = |m: &str| thumbs.get(m);
+        let pick_model = |ui: &mut egui::Ui, salt: &str, label: &str, value: &mut String| {
+            let norm = dz_core::objects::ObjectStore::normalize_path(value);
+            if *value != norm && !value.is_empty() {
+                *value = norm;
+            }
+            row(ui, label, |ui| {
+                ui.horizontal(|ui| {
+                    if !value.is_empty() {
+                        if let Some(tid) = thumbs.get(value) {
+                            ui.image((tid, vec2(22.0, 22.0)));
+                        }
+                    }
+                    let w = ui.available_width();
+                    crate::theme::search_pick(ui, ("auto_sign", salt), value, None, &items, &thumb_fn, w);
+                });
+            });
+        };
+
+        let cfg = &mut tool.auto_signs;
+        // 1. Junction priority signs.
+        crate::theme::check_row(ui, &mut cfg.junction_signs, t("Junction priority signs"));
+        if cfg.junction_signs {
+            pick_model(ui, "priority", &t("Priority road"), &mut cfg.priority_model);
+            pick_model(ui, "minor", &t("Minor road"), &mut cfg.minor_model);
+            crate::theme::check_row(ui, &mut cfg.add_entry_lines, t("Add matching entry lines"));
+        }
+
+        // 2. Traffic lights.
+        ui.add_space(2.0);
+        crate::theme::check_row(ui, &mut cfg.traffic_lights, t("Traffic lights at junctions"));
+        if cfg.traffic_lights {
+            pick_model(ui, "lights", &t("Traffic lights"), &mut cfg.traffic_light_model);
+            row(ui, &t("Junction size"), |ui| {
+                let w = ui.available_width();
+                let label = |n: usize| if n <= 3 { t("3+ paved roads") } else { t("4+ paved roads") };
+                egui::ComboBox::from_id_salt("auto_sign_light_arms")
+                    .selected_text(label(cfg.traffic_lights_min_arms))
+                    .width(w)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut cfg.traffic_lights_min_arms, 3, label(3));
+                        ui.selectable_value(&mut cfg.traffic_lights_min_arms, 4, label(4));
+                    });
+            });
+        }
+
+        // 3. Railway signals at switches.
+        ui.add_space(2.0);
+        crate::theme::check_row(ui, &mut cfg.rail_signals, t("Railway signals at switches"));
+        if cfg.rail_signals {
+            pick_model(ui, "rail_sig", &t("Railway signal"), &mut cfg.rail_signal_model);
+        }
+
+        // 4. Railway level crossings.
+        ui.add_space(2.0);
+        crate::theme::check_row(ui, &mut cfg.rail_crossings, t("Railway crossing signs"));
+        if cfg.rail_crossings {
+            pick_model(ui, "cross_sign", &t("Crossing sign"), &mut cfg.crossing_sign_model);
+            pick_model(ui, "cross_bar", &t("Crossing barrier"), &mut cfg.crossing_barrier_model);
+            crate::theme::check_row(ui, &mut cfg.crossing_advance_markers, t("Advance markers (80 / 160 / 240 m)"));
+        }
+
+        ui.add_space(4.0);
+        crate::theme::check_row(ui, &mut cfg.replace_existing, t("Replace existing signs"))
+            .on_hover_text(t("When off, arms that already have signs are left untouched."));
+
+        ui.add_space(4.0);
+        let cfg_snap = tool.auto_signs.clone();
+        let styles = tool.styles.clone();
+        ui.horizontal(|ui| {
+            if ui.button(t("Place on whole network")).clicked() {
+                let before = net.clone();
+                let rep = road_net::signs::auto_place(net, &styles, &cfg_snap, None);
+                if *net != before {
+                    history.push(t("Auto signs & signals"), Change::RoadNet(before));
+                    status_msg = Some(tf("Added {0} signs and {1} entry lines.", &[&rep.signs_added.to_string(), &rep.lines_added.to_string()]));
+                } else {
+                    status_msg = Some(t("No new signs to place."));
+                }
+            }
+            if let Some(node_id) = selected_node {
+                if ui.button(t("Selected node")).clicked() {
+                    let before = net.clone();
+                    let rep = road_net::signs::auto_place(net, &styles, &cfg_snap, Some(node_id));
+                    if *net != before {
+                        history.push(t("Auto signs & signals"), Change::RoadNet(before));
+                        status_msg = Some(tf("Added {0} signs and {1} entry lines.", &[&rep.signs_added.to_string(), &rep.lines_added.to_string()]));
+                    } else {
+                        status_msg = Some(t("No new signs to place."));
+                    }
+                }
+            }
+        });
+    });
+    (open_catalog, status_msg)
+}
+
+/// The signs where each road comes to node `node`: what they are, where they stand, and a visual
+/// picker with 3D model thumbnails to add built-in presets, custom signs from the Road catalog,
+/// other traffic signs on `P:`, any `.p3d` file, or the model `picked` in the Content Browser.
+/// Returns `true` when the user asks to open the Road catalog.
+#[allow(clippy::too_many_arguments)]
+fn sign_rows(ui: &mut egui::Ui, tool: &mut NetTool, root: &std::path::Path, thumbs: &crate::models::ThumbPeek, net: &mut RoadNet, history: &mut dz_core::edit::History, node: u64, picked: Option<String>) -> bool {
     use road_net::signs::{preset_model, preset_name, PRESETS};
+    let mut open_catalog = false;
     ui.add_space(4.0);
-    ui.label(egui::RichText::new(t("Signs where the roads come in")).small().color(theme::TEXT_DIM));
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(t("Signs where the roads come in")).small().color(theme::TEXT_DIM));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.small_button(t("Road catalog...")).on_hover_text(t("Manage custom road signs in the Road catalog.")).clicked() {
+                open_catalog = true;
+            }
+        });
+    });
     let here = net.node(node).map_or([0.0; 2], |n| n.pos);
     let roads: Vec<(u64, String)> = net
         .edges
@@ -1287,15 +1564,55 @@ fn sign_rows(ui: &mut egui::Ui, net: &mut RoadNet, history: &mut dz_core::edit::
             Some((e.id, format!("{} · {}", compass(other.pos[0] - here[0], other.pos[1] - here[1]), e.family)))
         })
         .collect();
+    // Build visual picker items once for all arms at this node: built-in presets, custom signs, and game signs.
+    let game_signs = ensure_game_signs(tool, root).to_vec();
+    let custom_signs = net.custom_signs.clone();
+    let mut items: Vec<crate::theme::PickItem<usize>> = Vec::new();
+    let mut models: Vec<String> = Vec::new();
+    for (name, file) in PRESETS {
+        let m = dz_core::objects::ObjectStore::normalize_path(&preset_model(file));
+        let idx = models.len();
+        models.push(m.clone());
+        items.push(crate::theme::PickItem { key: idx, name: t(name), note: t("Built-in"), model: Some(m), picture: None });
+    }
+    for c in &custom_signs {
+        let m = dz_core::objects::ObjectStore::normalize_path(&c.model);
+        let idx = models.len();
+        models.push(m.clone());
+        items.push(crate::theme::PickItem { key: idx, name: c.name.clone(), note: t("Custom sign"), model: Some(m), picture: None });
+    }
+    for g in &game_signs {
+        let m = dz_core::objects::ObjectStore::normalize_path(&g.model);
+        if models.iter().any(|x| x.eq_ignore_ascii_case(&m)) {
+            continue;
+        }
+        let idx = models.len();
+        models.push(m.clone());
+        items.push(crate::theme::PickItem { key: idx, name: g.name.clone(), note: t("Game sign"), model: Some(m), picture: None });
+    }
+    let thumb_fn = |m: &str| thumbs.get(m);
+
     let mut settled = true;
     for (edge, name) in roads {
         let mut signs = net.signs(edge, node);
         let mut remove = None;
         ui.label(egui::RichText::new(name).small());
         for (k, sign) in signs.iter_mut().enumerate() {
-            let title = preset_name(&sign.model).map(t).unwrap_or_else(|| sign.model.rsplit(['\\', '/']).next().unwrap_or(&sign.model).to_string());
+            let title = preset_name(&sign.model)
+                .map(t)
+                .or_else(|| net.custom_signs.iter().find(|c| c.model.eq_ignore_ascii_case(&sign.model)).map(|c| c.name.clone()))
+                .unwrap_or_else(|| sign.model.rsplit(['\\', '/']).next().unwrap_or(&sign.model).to_string());
+            let norm = dz_core::objects::ObjectStore::normalize_path(&sign.model);
             ui.horizontal(|ui| {
-                ui.label(format!("    {title}"));
+                ui.add_space(12.0);
+                if let Some(tid) = thumbs.get(&norm) {
+                    let r = ui.image((tid, vec2(22.0, 22.0)));
+                    r.on_hover_ui_at_pointer(|ui| {
+                        ui.image((tid, vec2(160.0, 160.0)));
+                        ui.label(&title);
+                    });
+                }
+                ui.label(&title);
                 if ui.small_button(crate::icons::TRASH).on_hover_text(t("Delete")).clicked() {
                     remove = Some(k);
                 }
@@ -1311,19 +1628,39 @@ fn sign_rows(ui: &mut egui::Ui, net: &mut RoadNet, history: &mut dz_core::edit::
             });
         }
         let mut add: Option<String> = None;
+        let mut remember: Option<road_net::CustomSign> = None;
         row(ui, &format!("    {}", t("Add a sign")), |ui| {
             let w = ui.available_width();
-            egui::ComboBox::from_id_salt(("net_sign_add", edge, node)).selected_text(t("Choose...")).width(w).show_ui(ui, |ui| {
-                for (name, file) in PRESETS {
-                    if ui.selectable_label(false, t(name)).clicked() {
-                        add = Some(preset_model(file));
+            let mut chosen = usize::MAX;
+            if crate::theme::search_pick(ui, ("net_sign_add", edge, node), &mut chosen, Some((usize::MAX, t("Choose..."))), &items, &thumb_fn, w) {
+                if let Some(m) = models.get(chosen) {
+                    add = Some(m.clone());
+                }
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.add_space(12.0);
+            if ui.small_button(t("From work drive file...")).on_hover_text(t("Pick any .p3d sign model from the work drive and add it to the list.")).clicked() {
+                let mut dlg = rfd::FileDialog::new().add_filter("P3D", &["p3d"]);
+                if root.is_dir() {
+                    let signs_dir = root.join("dz\\structures\\signs\\traffic");
+                    dlg = dlg.set_directory(if signs_dir.is_dir() { signs_dir } else { root.to_path_buf() });
+                }
+                if let Some(file) = dlg.pick_file() {
+                    if let Some(s) = road_net::signs::sign_from_file(root, &file) {
+                        add = Some(s.model.clone());
+                        remember = Some(road_net::CustomSign { name: s.name, model: s.model });
                     }
                 }
-                let other = ui.add_enabled(picked.is_some(), egui::Button::new(t("The model chosen in the Content Browser")).frame(false));
-                if other.clicked() {
-                    add = picked.clone();
+            }
+            if ui.add_enabled(picked.is_some(), egui::Button::new(t("Selected model")).small()).on_hover_text(t("The model chosen in the Content Browser")).clicked() {
+                if let Some(m) = picked.clone() {
+                    let norm = dz_core::objects::ObjectStore::normalize_path(&m);
+                    add = Some(norm.clone());
+                    let stem = norm.rsplit(['\\', '/']).next().unwrap_or(&norm).trim_end_matches(".p3d").to_string();
+                    remember = Some(road_net::CustomSign { name: stem, model: norm });
                 }
-            });
+            }
         });
         if let Some(k) = remove {
             signs.remove(k);
@@ -1331,14 +1668,19 @@ fn sign_rows(ui: &mut egui::Ui, net: &mut RoadNet, history: &mut dz_core::edit::
         if let Some(m) = add {
             signs.push(road_net::RoadSign::new(&m));
         }
-        if signs != net.signs(edge, node) {
-            if before.is_none() {
-                *before = Some(net.clone());
+        let add_custom = remember.filter(|c| !net.custom_signs.iter().any(|x| x.model.eq_ignore_ascii_case(&c.model)) && preset_name(&c.model).is_none());
+        if signs != net.signs(edge, node) || add_custom.is_some() {
+            if tool.mark_before.is_none() {
+                tool.mark_before = Some(net.clone());
+            }
+            if let Some(c) = add_custom {
+                net.custom_signs.push(c);
             }
             net.set_signs(edge, node, signs);
         }
     }
-    settle(net, history, before, settled, "Road signs");
+    settle(net, history, &mut tool.mark_before, settled, "Road signs");
+    open_catalog
 }
 
 /// A choice of one of `list` (id and name), kept by its id; `usual` is offered for none of them.
@@ -1426,21 +1768,185 @@ fn built_rows(ui: &mut egui::Ui, net: &mut RoadNet, history: &mut dz_core::edit:
     tunnel_changed.then_some(trigger_turned_on)
 }
 
-/// The markings painted along road `edge` (`length` m long, `half` its half width): where each
-/// lies and how big it is, and a marking to add, one of the editor's or a picture of one's own.
-/// A picture of one's own is taken into the project (`pictures`), so it goes with it; what went
-/// wrong goes to `status`.
-#[allow(clippy::too_many_arguments)]
-fn mark_rows(ui: &mut egui::Ui, net: &mut RoadNet, history: &mut dz_core::edit::History, before: &mut Option<RoadNet>, edge: u64, length: f32, half: f32, pictures: &mut dz_core::pictures::Pictures, status: &mut String) {
-    use road_net::marks::{kind, KINDS};
-    let Some(mut marks) = net.edge(edge).map(|e| e.marks.clone()) else { return };
+/// Customization controls for generated railway tracks (`Rail_Track*` families).
+fn rail_rows(ui: &mut egui::Ui, net: &mut RoadNet, history: &mut dz_core::edit::History, before: &mut Option<RoadNet>, parts: &[u64], edge: u64) {
+    use road_net::rail;
+    let Some(e) = net.edge(edge) else { return };
+    let defaults = rail::Rail::for_family(&e.family);
+    let mut cfg = e.rail.clone().unwrap_or_else(|| defaults.clone());
+    let orig = cfg.clone();
+    let has_custom = e.rail.is_some();
+    let mut settled = true;
+    let mut number = |ui: &mut egui::Ui, label: String, tip: String, value: &mut f32, range: std::ops::RangeInclusive<f32>| {
+        row(ui, &label, |ui| {
+            let r = ui.add(crate::theme::ValueField::new(value, range).suffix(" m")).on_hover_text(tip);
+            settled &= !r.dragged() && !r.has_focus();
+        });
+    };
+
     ui.add_space(4.0);
-    ui.label(egui::RichText::new(t("Markings on the road")).small().color(theme::TEXT_DIM));
+    ui.label(egui::RichText::new(t("Railway track")).small().color(theme::TEXT_DIM));
+    choice(ui, "net_rail_ballast", &t("Ballast"), &mut cfg.ballast, false, rail::BALLASTS);
+    choice(ui, "net_rail_sleepers", &t("Sleepers"), &mut cfg.sleepers, false, rail::SLEEPERS);
+    choice(ui, "net_rail_finish", &t("Rails"), &mut cfg.rails, false, rail::RAIL_FINISHES);
+    number(ui, t("Track gauge"), t("Distance between the two rails, in metres (1.50 m standard, 0.80 m narrow)."), &mut cfg.gauge, 0.60..=2.00);
+    if cfg.ballast != "none" {
+        number(ui, t("Ballast height"), t("Height of the ballast embankment above ground, in metres."), &mut cfg.ballast_height, 0.0..=0.80);
+        number(ui, t("Ballast width"), t("Total width of the ballast embankment at its base, in metres."), &mut cfg.ballast_width, 1.6..=8.0);
+    }
+    if cfg.sleepers != "none" {
+        number(ui, t("Sleeper spacing"), t("Distance between consecutive sleepers along the track, in metres."), &mut cfg.sleeper_spacing, 0.45..=1.40);
+    }
+    row(ui, &t("Buffer stops"), |ui| {
+        ui.checkbox(&mut cfg.buffer_stop, "").on_hover_text(t("Places a 3D steel-and-timber buffer stop at free dead ends of this track."));
+    });
+
+    let mut reset = false;
+    if has_custom && ui.small_button(t("Reset track defaults")).clicked() {
+        reset = true;
+    }
+
+    if reset {
+        let prev = net.clone();
+        for &id in parts {
+            net.set_rail(id, None);
+        }
+        history.push(t("Railway track"), Change::RoadNet(prev));
+    } else if cfg != orig {
+        if before.is_none() {
+            *before = Some(net.clone());
+        }
+        let val = if cfg == defaults { None } else { Some(cfg) };
+        for &id in parts {
+            net.set_rail(id, val.clone());
+        }
+    }
+    settle(net, history, before, settled, "Railway track");
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum EntryLineChoice {
+    Builtin(dz_core::road_net::Marking),
+    Custom(String),
+}
+
+fn entry_thumb_key(m: dz_core::road_net::Marking) -> &'static str {
+    use dz_core::road_net::Marking as M;
+    match m {
+        M::None => "entry:none",
+        M::Stop => "entry:stop",
+        M::GiveWayTriangles => "entry:triangles",
+        M::GiveWayBlocks => "entry:blocks",
+    }
+}
+
+/// Scans game road decals on `root` once and caches them in `tool`.
+pub fn ensure_game_decals<'a>(tool: &'a mut NetTool, root: &std::path::Path) -> &'a [road_net::marks::GameDecal] {
+    let needs = tool.game_decals.as_ref().is_none_or(|(p, _)| p != root);
+    if needs {
+        let list = if root.is_dir() { road_net::marks::scan_game_decals(root) } else { Vec::new() };
+        tool.game_decals = Some((root.to_path_buf(), list));
+    }
+    tool.game_decals.as_ref().map_or(&[], |(_, v)| v.as_slice())
+}
+
+/// Renders and caches a 64×64 preview thumbnail for a road marking, decal, texture or entry line.
+pub fn thumb_for(tool: &mut NetTool, ctx: &egui::Context, root: &std::path::Path, pictures: &dz_core::pictures::Pictures, key: &str) -> Option<egui::TextureId> {
+    let trimmed = key.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let cache_key = trimmed.to_ascii_lowercase();
+    if let Some(entry) = tool.mark_thumbs.get(&cache_key) {
+        return entry.as_ref().map(|h| h.id());
+    }
+    let img: Option<road_net::junction::Image> = if let Some(id) = trimmed.strip_prefix("builtin:") {
+        Some(road_net::marks::preview_builtin(id))
+    } else if let Some(kind) = trimmed.strip_prefix("entry:") {
+        use dz_core::road_net::Marking as M;
+        let m = match kind {
+            "stop" => M::Stop,
+            "triangles" => M::GiveWayTriangles,
+            "blocks" => M::GiveWayBlocks,
+            _ => M::None,
+        };
+        Some(road_net::marks::preview_entry_line(m))
+    } else {
+        let decoded = if let Some(pname) = dz_core::pictures::name_in(trimmed) {
+            pictures.get(pname).and_then(|b| dz_core::pictures::decode(pname, b))
+        } else {
+            let given = std::path::Path::new(trimmed);
+            let rel = trimmed.trim_start_matches(['\\', '/']);
+            let path = if given.is_absolute() { given.to_path_buf() } else { root.join(rel) };
+            let candidate = if path.is_file() { path } else { path.with_extension("paa") };
+            std::fs::read(&candidate).ok().and_then(|b| dz_core::pictures::decode(&candidate.to_string_lossy(), &b))
+        };
+        decoded.map(|rgba| {
+            const N: u32 = 64;
+            let (w, h) = (rgba.width().max(1), rgba.height().max(1));
+            let scale = (N as f32 - 6.0) / w.max(h) as f32;
+            let (dw, dh) = (((w as f32 * scale).round() as u32).clamp(2, N), ((h as f32 * scale).round() as u32).clamp(2, N));
+            let small = image::imageops::resize(&rgba, dw, dh, image::imageops::FilterType::Triangle);
+            let bg = [52u8, 55, 60, 255];
+            let mut out = vec![0u8; (N * N * 4) as usize];
+            for px in out.chunks_exact_mut(4) {
+                px.copy_from_slice(&bg);
+            }
+            let (ox, oy) = ((N - dw) / 2, (N - dh) / 2);
+            for y in 0..dh {
+                for x in 0..dw {
+                    let s = small.get_pixel(x, y).0;
+                    let a = s[3] as f32 / 255.0;
+                    let dst = &mut out[(((oy + y) * N + (ox + x)) * 4) as usize..][..4];
+                    for k in 0..3 {
+                        dst[k] = (dst[k] as f32 * (1.0 - a) + s[k] as f32 * a) as u8;
+                    }
+                    dst[3] = 255;
+                }
+            }
+            road_net::junction::Image { width: N, height: N, rgba: out }
+        })
+    };
+    let handle = img.map(|im| {
+        let color = egui::ColorImage::from_rgba_unmultiplied([im.width as usize, im.height as usize], &im.rgba);
+        ctx.load_texture(format!("road_mark_thumb_{cache_key}"), color, egui::TextureOptions::LINEAR)
+    });
+    let id = handle.as_ref().map(|h| h.id());
+    tool.mark_thumbs.insert(cache_key, handle);
+    id
+}
+
+/// The markings painted along road `edge` (`length` m long, `half` its half width): where each
+/// lies and how big it is, and a visual picker to add built-in markings, custom decals from the
+/// Road catalog, existing game decals on the work drive, or a picture of one's own.
+/// Returns `true` when the user asks to open the Road catalog.
+#[allow(clippy::too_many_arguments)]
+fn mark_rows(ui: &mut egui::Ui, tool: &mut NetTool, root: &std::path::Path, net: &mut RoadNet, history: &mut dz_core::edit::History, edge: u64, length: f32, half: f32, pictures: &mut dz_core::pictures::Pictures, status: &mut String) -> bool {
+    use road_net::marks::{kind, KINDS};
+    let Some(mut marks) = net.edge(edge).map(|e| e.marks.clone()) else { return false };
+    let mut open_catalog = false;
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(t("Markings on the road")).small().color(theme::TEXT_DIM));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.small_button(t("Road catalog...")).on_hover_text(t("Manage custom road decals and markings in the Road catalog.")).clicked() {
+                open_catalog = true;
+            }
+        });
+    });
     let mut remove = None;
     let mut settled = true;
     for (k, m) in marks.iter_mut().enumerate() {
-        let title = kind(&m.kind).map(|k| t(k.name)).unwrap_or_else(|| dz_core::pictures::shown_name(&m.kind));
+        let title = kind(&m.kind)
+            .map(|k| t(k.name))
+            .or_else(|| net.custom_markings.iter().find(|c| c.source == m.kind).map(|c| c.name.clone()))
+            .unwrap_or_else(|| dz_core::pictures::shown_name(&m.kind));
+        let thumb_key = if kind(&m.kind).is_some() { format!("builtin:{}", m.kind) } else { m.kind.clone() };
+        let tex = thumb_for(tool, ui.ctx(), root, pictures, &thumb_key);
         ui.horizontal(|ui| {
+            if let Some(id) = tex {
+                ui.image((id, vec2(22.0, 22.0)));
+            }
             ui.label(title);
             if ui.small_button(crate::icons::TRASH).on_hover_text(t("Delete")).clicked() {
                 remove = Some(k);
@@ -1462,29 +1968,66 @@ fn mark_rows(ui: &mut egui::Ui, net: &mut RoadNet, history: &mut dz_core::edit::
     let mut add: Option<road_net::RoadMark> = None;
     // New markings come in the middle of the road.
     let new = |kind: &str, width: f32, size: f32, across: f32| road_net::RoadMark { kind: kind.to_string(), along: length * 0.5, across, angle: 0.0, width, length: size };
+
+    // Build visual picker items: built-in markings, custom decals from Road catalog, and existing game decals on P:\.
+    let game_decals = ensure_game_decals(tool, root).to_vec();
+    let custom_markings = net.custom_markings.clone();
+    let mut items: Vec<crate::theme::PickItem<usize>> = Vec::new();
+    let mut actions: Vec<road_net::RoadMark> = Vec::new();
+    for k in KINDS {
+        let tex = thumb_for(tool, ui.ctx(), root, pictures, &format!("builtin:{}", k.id));
+        let across = if k.id.starts_with("arrow") { half * 0.5 } else { 0.0 };
+        let idx = actions.len();
+        actions.push(new(k.id, k.width, k.length, across));
+        items.push(crate::theme::PickItem { key: idx, name: t(k.name), note: t("Built-in"), model: None, picture: tex });
+    }
+    for c in &custom_markings {
+        let tex = thumb_for(tool, ui.ctx(), root, pictures, &c.source);
+        let idx = actions.len();
+        actions.push(new(&c.source, c.width, c.length, 0.0));
+        items.push(crate::theme::PickItem { key: idx, name: c.name.clone(), note: format!("{} · {:.1}×{:.1} m", t("Custom decal"), c.width, c.length), model: None, picture: tex });
+    }
+    for d in &game_decals {
+        let tex = thumb_for(tool, ui.ctx(), root, pictures, &d.texture);
+        let idx = actions.len();
+        actions.push(new(&d.texture, d.width, d.length, 0.0));
+        items.push(crate::theme::PickItem { key: idx, name: d.name.clone(), note: format!("{} · {:.1}×{:.1} m", t("Game decal"), d.width, d.length), model: None, picture: tex });
+    }
     row(ui, &t("Add a marking"), |ui| {
         let w = ui.available_width();
-        egui::ComboBox::from_id_salt(("net_mark_add", edge)).selected_text(t("Choose...")).width(w).show_ui(ui, |ui| {
-            for k in KINDS {
-                if ui.selectable_label(false, t(k.name)).clicked() {
-                    // Arrows on the right-hand lane, the rest on the middle.
-                    let across = if k.id.starts_with("arrow") { half * 0.5 } else { 0.0 };
-                    add = Some(new(k.id, k.width, k.length, across));
+        let mut chosen = usize::MAX;
+        if crate::theme::search_pick(ui, ("net_mark_add", edge), &mut chosen, Some((usize::MAX, t("Choose..."))), &items, &|_| None, w) {
+            if let Some(m) = actions.get(chosen) {
+                add = Some(m.clone());
+            }
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        if ui.small_button(t("From work drive file...")).on_hover_text(t("Pick an existing .p3d decal or .paa/.tga/.png texture from the work drive.")).clicked() {
+            let mut dlg = rfd::FileDialog::new().add_filter(t("Decals and textures"), &["p3d", "paa", "png", "tga", "jpg", "jpeg", "bmp"]);
+            if root.is_dir() {
+                let decals_dir = root.join("dz\\structures\\roads\\decals");
+                dlg = dlg.set_directory(if decals_dir.is_dir() { decals_dir } else { root.to_path_buf() });
+            }
+            if let Some(file) = dlg.pick_file() {
+                if let Some(d) = road_net::marks::decal_from_file(root, &file) {
+                    add = Some(new(&d.texture, d.width, d.length, 0.0));
+                } else {
+                    *status = t("Could not read a texture from that file");
                 }
             }
-            if ui.selectable_label(false, t("Picture of one's own...")).clicked() {
-                if let Some(file) = rfd::FileDialog::new().add_filter(t("Pictures"), &dz_core::pictures::EXTENSIONS).pick_file() {
-                    match dz_core::pictures::import(pictures, &file) {
-                        Ok(kind) => {
-                            // 2 m wide, as long as the picture's sides say.
-                            let (w, h) = dz_core::pictures::name_in(&kind).and_then(|n| dz_core::pictures::decode(n, pictures.get(n)?)).map_or((1, 1), |i| i.dimensions());
-                            add = Some(new(&kind, 2.0, 2.0 * h as f32 / w.max(1) as f32, 0.0));
-                        }
-                        Err(e) => *status = format!("{e:#}"),
+        }
+        if ui.small_button(t("Picture of one's own...")).clicked() {
+            if let Some(file) = rfd::FileDialog::new().add_filter(t("Pictures"), &dz_core::pictures::EXTENSIONS).pick_file() {
+                match dz_core::pictures::import(pictures, &file) {
+                    Ok(kind) => {
+                        let (w, h) = dz_core::pictures::name_in(&kind).and_then(|n| dz_core::pictures::decode(n, pictures.get(n)?)).map_or((1, 1), |i| i.dimensions());
+                        add = Some(new(&kind, 2.0, 2.0 * h as f32 / w.max(1) as f32, 0.0));
                     }
+                    Err(e) => *status = format!("{e:#}"),
                 }
             }
-        });
+        }
     });
     if let Some(k) = remove {
         marks.remove(k);
@@ -1493,14 +2036,15 @@ fn mark_rows(ui: &mut egui::Ui, net: &mut RoadNet, history: &mut dz_core::edit::
         marks.push(m);
     }
     if net.edge(edge).is_some_and(|e| e.marks != marks) {
-        if before.is_none() {
-            *before = Some(net.clone());
+        if tool.mark_before.is_none() {
+            tool.mark_before = Some(net.clone());
         }
         if let Some(e) = net.edges.iter_mut().find(|e| e.id == edge) {
             e.marks = marks;
         }
     }
-    settle(net, history, before, settled, "Road markings");
+    settle(net, history, &mut tool.mark_before, settled, "Road markings");
+    open_catalog
 }
 
 fn marking_name(m: dz_core::road_net::Marking) -> String {

@@ -1567,6 +1567,27 @@ pub fn road_families(catalog: &[dayz_road_tool::roads::CatalogPart]) -> Vec<Stri
     f
 }
 
+/// All road families usable in the project: catalog families plus any custom roads or families
+/// that have added parts.
+pub fn road_families_with_custom(catalog: &[dayz_road_tool::roads::CatalogPart], custom: &[crate::world::CustomRoad], added: &[crate::world::RoadPart]) -> Vec<String> {
+    let mut f = road_families(catalog);
+    for c in custom {
+        let name = c.family.trim();
+        if !name.is_empty() {
+            f.push(name.to_string());
+        }
+    }
+    for a in added {
+        let name = a.family.trim();
+        if !name.is_empty() {
+            f.push(name.to_string());
+        }
+    }
+    f.sort();
+    f.dedup();
+    f
+}
+
 /// A road through the points built from real road pieces, with the terrain graded under it.
 pub struct RoadResult {
     pub objects: Vec<Obj>,
