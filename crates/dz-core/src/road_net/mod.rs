@@ -1406,12 +1406,20 @@ pub fn pieces(net: &RoadNet, styles: &HashMap<String, RoadStyle>, textures: Opti
     let bridges = out.len();
     out.extend(tunnel::pieces(net, &lay, styles, textures, ground, map_id));
     out[bridges..].iter_mut().for_each(|p| p.part = packing::Part::Tunnels);
+    let tunnel_holes = if net.edges.iter().any(|e| e.tunnel.is_some()) {
+        tunnel::holes(net, &lay, ground)
+    } else {
+        Default::default()
+    };
+    let hole_cell = ground.cell();
     for shape in &lay.edges {
         let Some(edge) = net.edge(shape.edge) else { continue };
         let style = style_of(&edge.family);
         if shape.to - shape.from < 0.05 || edge.bridge.is_some() || edge.tunnel.is_some() {
             continue;
         }
+        // Normal roads stay `on surface`; where one crosses a tunnel's hole cells, the tunnel's
+        // `approach()` house model patches the missing stretch over `around()`.
         strip(shape, style, &shape.stations(), &mut out);
     }
     // Under the ends of bridges and tunnels, where the ground is close to their road: the game
@@ -1423,7 +1431,13 @@ pub fn pieces(net: &RoadNet, styles: &HashMap<String, RoadStyle>, textures: Opti
     }
     // Junctions and markings each on their own core: their textures take the time.
     use rayon::prelude::*;
-    out.par_extend(lay.junctions.par_iter().map(|j| junction::model(j, &lay, styles, textures, map_id)));
+    out.par_extend(lay.junctions.par_iter().map(|j| {
+        let mut p = junction::model(j, &lay, styles, textures, map_id);
+        if !tunnel_holes.is_empty() {
+            lift_piece_over_holes(&mut p, ground, &tunnel_holes, hole_cell);
+        }
+        p
+    }));
     out.par_extend(lay.junctions.par_iter().filter_map(|j| marks::entries(j, styles, textures, map_id)));
     let marked: Vec<_> = lay.edges.iter().enumerate().filter_map(|(k, s)| Some((k, s, net.edge(s.edge)?))).filter(|(_, _, e)| !e.marks.is_empty()).collect();
     let decks = structure::Decks::of(net, &lay, ground);
@@ -1528,6 +1542,69 @@ fn strip(shape: &EdgeShape, style: &RoadStyle, stations: &[f64], out: &mut Vec<P
         let last = across * (end - start) as u32;
         out.push(road_model(&points, &uv, &triangles, style, (&style.texture, &style.material), Some([0, across - 1, last, last + across - 1])));
         start = end;
+    }
+}
+
+/// Whether point `p` lies in (or right on the border of) a terrain cell cut out by a tunnel.
+fn point_over_hole(p: P, holes: &crate::holes::Holes, cell: f64) -> bool {
+    if holes.is_empty() || cell <= 0.0 {
+        return false;
+    }
+    for dx in [-0.05, 0.05] {
+        for dz in [-0.05, 0.05] {
+            let ix = ((p[0] + dx) / cell).floor() as i64;
+            let iz = ((p[1] + dz) / cell).floor() as i64;
+            if ix >= 0 && iz >= 0 && holes.contains(&[ix as u32, iz as u32]) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// If an `on surface` piece (such as a junction right beside a tunnel portal) touches any tunnel
+/// terrain hole cell, converts it to a fixed-height `class=house`, `underground=true` model
+/// resting cleanly above the tunnel's ground patch.
+fn lift_piece_over_holes(p: &mut Piece, ground: &Ground, holes: &crate::holes::Holes, cell: f64) {
+    if p.height.is_some() {
+        return;
+    }
+    let touches = p
+        .model
+        .lods
+        .iter()
+        .flat_map(|l| &l.points)
+        .any(|(q, _)| point_over_hole([(p.origin[0] + q[0]) as f64, (p.origin[1] + q[2]) as f64], holes, cell));
+    if !touches {
+        return;
+    }
+    let (mut y_lo, mut y_hi) = (f64::MAX, f64::MIN);
+    for l in &p.model.lods {
+        for (q, _) in &l.points {
+            let at = [(p.origin[0] + q[0]) as f64, (p.origin[1] + q[2]) as f64];
+            let y = ground.height(at) + 0.016;
+            y_lo = y_lo.min(y);
+            y_hi = y_hi.max(y);
+        }
+    }
+    if !y_lo.is_finite() {
+        return;
+    }
+    let base = (y_lo + y_hi) * 0.5;
+    p.height = Some(base as f32);
+    p.underground = true;
+    for l in &mut p.model.lods {
+        if l.resolution < 1000.0 || (l.resolution - LOD_GEOMETRY).abs() < 1e10 {
+            l.set_property("class", "house");
+            if l.resolution < 1000.0 {
+                l.set_property("lodnoshadow", "1");
+            }
+        }
+        for (q, flags) in &mut l.points {
+            let at = [(p.origin[0] + q[0]) as f64, (p.origin[1] + q[2]) as f64];
+            q[1] += (ground.height(at) + 0.016 - base) as f32;
+            *flags = 0;
+        }
     }
 }
 

@@ -222,10 +222,12 @@ fn model(net: &RoadNet, lay: &Layout, styles: &HashMap<String, RoadStyle>, groun
         let timber = kind.id == "timber";
         let look = RoadLook {
             road: paved.map(|u| (style, u)),
+            road_inside: None,
             bare: if timber || kind.id != "arches" { planks } else { main },
             kerb: if timber || paved.is_none() && kind.id != "arches" { planks } else { plain },
             surface,
             kerb_surface: if timber { "wood_planks_ext" } else { "concrete_ext" }.into(),
+            indoors: None,
         };
         roadway(&mut out, run, lay, ground, &rows, k, &look);
         deck(&mut out, &site, &rows);
@@ -691,7 +693,12 @@ mod tests {
                 assert_eq!(m.property("class").as_deref(), Some("road"));
                 let geometry = m.lod(forest_core::mlod::LOD_GEOMETRY).unwrap();
                 assert!(!geometry.selection("Component01").is_empty());
-                assert!(!m.lod(forest_core::mlod::LOD_ROADWAY).unwrap().faces.is_empty());
+                let roadway = m.lod(forest_core::mlod::LOD_ROADWAY).unwrap();
+                assert!(!roadway.faces.is_empty());
+                for f in &roadway.faces {
+                    let norm = roadway.normals[f.vertices[0].normal as usize];
+                    assert!(norm[1] < -0.5, "bridge roadway normal must point up in MLOD: {norm:?}");
+                }
                 assert!(m.lods.iter().all(|l| l.points.iter().all(|(p, f)| *f == 0 && p.iter().all(|v| v.is_finite()))));
             }
         }

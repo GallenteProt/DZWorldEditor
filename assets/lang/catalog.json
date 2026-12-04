@@ -634,6 +634,11 @@
   "pl": "Dodaje tutaj generatory, presety i prefaby z pliku biblioteki (.dzwelib).",
   "ru": "Добавляет сюда генераторы, пресеты и префабы из файла библиотеки (.dzwelib)."
  },
+ "Adds underground triggers to the project's mission (cfgundergroundtriggers.json) so the tunnel is dark inside.": {
+  "de": "Fügt der Mission des Projekts Untergrund-Auslöser (cfgundergroundtriggers.json) hinzu, damit es im Tunnel dunkel ist.",
+  "pl": "Dodaje wyzwalacze podziemi (cfgundergroundtriggers.json) do misji projektu, aby w tunelu było ciemno.",
+  "ru": "Добавляет подземные триггеры (cfgundergroundtriggers.json) в миссию проекта, чтобы в туннеле было темно."
+ },
  "Adjust": {
   "de": "Anpassen",
   "pl": "Korekcja",
@@ -11693,6 +11698,11 @@
   "de": "Dieses Preset hat noch keine Modelle",
   "pl": "Ten preset nie ma jeszcze modeli",
   "ru": "В этом пресете ещё нет моделей"
+ },
+ "This project has no mission; underground triggers for tunnels will not be written to cfgundergroundtriggers.json until you add one.": {
+  "de": "Dieses Projekt hat keine Mission; Untergrund-Auslöser für Tunnel werden erst in cfgundergroundtriggers.json geschrieben, wenn du eine hinzufügst.",
+  "pl": "Ten projekt nie ma misji; wyzwalacze podziemi dla tuneli nie zostaną zapisane do cfgundergroundtriggers.json, dopóki nie dodasz misji.",
+  "ru": "В этом проекте нет миссии; подземные триггеры для туннелей не будут записаны в cfgundergroundtriggers.json, пока вы не добавите миссию."
  },
  "This project is not shared yet. Starting remembers its current state as the version everyone starts from.": {
   "de": "Dieses Projekt wird noch nicht geteilt. Beim Start wird sein aktueller Stand als die Version gemerkt, von der alle ausgehen.",

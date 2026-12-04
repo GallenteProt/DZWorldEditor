@@ -184,9 +184,12 @@ fn write_limited(net: &RoadNet, styles: &HashMap<String, RoadStyle>, root: &Path
     for p in &pieces {
         for (path, image) in &p.textures {
             let name = base(path);
-            // One byte a pixel, and a third more for the smaller copies.
-            let folder = folders.place(p.part, &name, (image.width as u64 * image.height as u64) * 4 / 3);
-            write(&folder, &name, &|| crate::paa_write::encode(&image.rgba, image.width as usize, image.height as usize, crate::paa_write::Format::Dxt5), &|f| f.is_file())?;
+            let opaque = name.ends_with("_co.paa");
+            let fmt = if opaque { crate::paa_write::Format::Dxt1 } else { crate::paa_write::Format::Dxt5 };
+            // Half a byte per pixel for DXT1, one byte for DXT5, plus a third for mipmaps.
+            let bytes_est = (image.width as u64 * image.height as u64) * if opaque { 2 } else { 4 } / 3;
+            let folder = folders.place(p.part, &name, bytes_est);
+            write(&folder, &name, &|| crate::paa_write::encode(&image.rgba, image.width as usize, image.height as usize, fmt), &|f| f.is_file())?;
         }
     }
     for p in &pieces {
@@ -200,6 +203,7 @@ fn write_limited(net: &RoadNet, styles: &HashMap<String, RoadStyle>, root: &Path
         }
     }
     let mut placed = Vec::with_capacity(pieces.len());
+    let mut house_models: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for p in &mut pieces {
         for f in p.model.lods.iter_mut().flat_map(|l| &mut l.faces) {
             for path in [&mut f.texture, &mut f.material] {
@@ -208,10 +212,14 @@ fn write_limited(net: &RoadNet, styles: &HashMap<String, RoadStyle>, root: &Path
                 }
             }
         }
+        let is_house = p.model.property("class").is_some_and(|c| c.eq_ignore_ascii_case("house"));
         let bytes = p.model.write();
         let name = format!("r_{:016x}.p3d", fnv(&bytes));
         let folder = folders.place(p.part, &name, bytes.len() as u64);
         write(&folder, &name, &|| bytes.clone(), &|f| std::fs::read(f).is_ok_and(|b| b == bytes))?;
+        if is_house {
+            house_models.entry(folder.clone()).or_default().push(name.clone());
+        }
         placed.push(Placed { model: format!("{own}\\{folder}\\{name}"), origin: p.origin, height: p.height, underground: p.underground });
     }
     // Where the textures made from the game's come from, and under what licence they go on.
@@ -221,7 +229,18 @@ fn write_limited(net: &RoadNet, styles: &HashMap<String, RoadStyle>, root: &Path
     for folder in &now {
         let dir = target.join(folder);
         let id = format!("{map_id}_{folder}");
-        let config = format!("class CfgPatches\n{{\n\tclass {id}\n\t{{\n\t\tunits[]={{}};\n\t\tweapons[]={{}};\n\t\trequiredVersion=0.1;\n\t\trequiredAddons[]={{\"DZ_Data\"}};\n\t}};\n}};\n");
+        let mut config = format!("class CfgPatches\n{{\n\tclass {id}\n\t{{\n\t\tunits[]={{}};\n\t\tweapons[]={{}};\n\t\trequiredVersion=0.1;\n\t\trequiredAddons[]={{\"DZ_Data\"}};\n\t}};\n}};\n");
+        if let Some(models) = house_models.get(*folder) {
+            let mut uniq: Vec<&String> = models.iter().collect();
+            uniq.sort();
+            uniq.dedup();
+            config += "class CfgVehicles\n{\n\tclass HouseNoDestruct;\n";
+            for name in uniq {
+                let stem = name.trim_end_matches(".p3d");
+                config += &format!("\tclass Land_{stem}: HouseNoDestruct\n\t{{\n\t\tscope=1;\n\t\tmodel=\"\\{own}\\{folder}\\{name}\";\n\t}};\n");
+            }
+            config += "};\n";
+        }
         for (file, text) in [("config.cpp", Some(&config)), (NOTICE_FILE, notice.as_ref())] {
             let file = dir.join(file);
             match text {

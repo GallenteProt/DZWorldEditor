@@ -871,6 +871,7 @@ pub fn write_ce(w: &World, target: &Path) -> Result<bool> {
         std::fs::remove_dir_all(&dir)?;
     }
     let mut copy = (**m).clone();
+    crate::road_net::tunnel::sync_mission_triggers(w, target.parent(), &mut copy);
     copy.write(&dir, false, false)?;
     for rel in ["init.c"] {
         let _ = std::fs::remove_file(dir.join(rel));
@@ -982,10 +983,12 @@ fn run_within(w: &World, db: &ModelDb, opts: &ExportOptions, job: &Job, max_mate
         missing.extend(signs_missing.into_iter().filter(|m| !missing.contains(m)).collect::<Vec<_>>());
         report.objects = objects.len();
         report.missing_models = missing;
+        let has_underground = objects.iter().any(|o| o.underground);
+        let newer_format = w.meta.write_underground_flag || has_underground;
         let wrp = Wrp {
             land_x: land, land_y: land, terrain_x: w.meta.terrain_size, terrain_y: w.meta.terrain_size,
             land_cell: w.meta.land_cell(), elevations, material_index, materials: names, objects,
-            newer_format: w.meta.write_underground_flag,
+            newer_format,
             zd_signature: false,
         };
         let mut buf = Vec::with_capacity(wrp.elevations.len() * 4 + wrp.objects.len() * 110 + (1 << 20));
@@ -1001,7 +1004,11 @@ fn run_within(w: &World, db: &ModelDb, opts: &ExportOptions, job: &Job, max_mate
         write_configs(w, &target, nm)?;
         match write_ce(w, &target) {
             Ok(true) => job.log(format!("Mission written as the Central Economy of the map ({}).", ce_folder(&id))),
-            Ok(false) => {}
+            Ok(false) => {
+                if crate::road_net::tunnel::has_underground_triggers(&w.road_net) {
+                    report.warnings.push("Generated tunnels have underground triggers enabled, but this project has no mission. Add a mission to write cfgundergroundtriggers.json.".to_string());
+                }
+            }
             Err(e) => report.warnings.push(format!("{e:#}")),
         }
         report.warnings.extend(crate::surfaces::check_layers(&opts.root, &id, &w.layers, &w.meta.build_folders));

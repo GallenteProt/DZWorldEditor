@@ -1018,6 +1018,7 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
         return;
     }
     let mut delete = None;
+    let mut tunnel_sync: Option<bool> = None;
     if let (Some(doc), Some(edge)) = (&mut app.doc, app.net.selected_edge) {
         if let Some(e) = doc.world.road_net.edge(edge).cloned() {
             section(ui, &crate::icons::with(crate::icons::PATH, &t("Selected road")), true, |ui| {
@@ -1038,7 +1039,7 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
                     doc.world.road_net.edges.iter_mut().filter(|x| parts.contains(&x.id)).for_each(|x| x.family = current.clone());
                     doc.history.push(t("Road type"), Change::RoadNet(before));
                 }
-                built_rows(ui, &mut doc.world.road_net, &mut doc.history, &mut app.net.mark_before, edge);
+                tunnel_sync = built_rows(ui, &mut doc.world.road_net, &mut doc.history, &mut app.net.mark_before, edge);
                 let length = app.net.layout.edges.iter().find(|s| s.edge == edge).map_or(50.0, |s| s.length() as f32);
                 let half = app.net.styles.get(&e.family).map_or(4.5, |s| s.width * 0.5);
                 mark_rows(ui, &mut doc.world.road_net, &mut doc.history, &mut app.net.mark_before, edge, length, half, &mut doc.world.pictures, &mut app.status);
@@ -1049,6 +1050,20 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
                     delete = Some(parts);
                 }
             });
+        }
+    }
+    if let Some(trigger_enabled) = tunnel_sync {
+        let root = app.settings.tools.work_drive.clone();
+        let has_mission = app.doc.as_ref().is_some_and(|d| d.world.mission.is_some());
+        if has_mission {
+            if let Some(doc) = &mut app.doc {
+                if let Some(mut m) = doc.world.mission.take() {
+                    dz_core::road_net::tunnel::sync_mission_triggers(&doc.world, root.is_dir().then_some(root.as_path()), &mut m);
+                    doc.world.mission = Some(m);
+                }
+            }
+        } else if trigger_enabled {
+            app.warn(t("This project has no mission; underground triggers for tunnels will not be written to cfgundergroundtriggers.json until you add one."));
         }
     }
     if let Some(parts) = delete {
@@ -1343,9 +1358,12 @@ fn choice(ui: &mut egui::Ui, salt: &str, label: &str, value: &mut String, usual:
 }
 
 /// Whether road `edge` lies on the ground, on a bridge or in a tunnel, and how those are built.
-fn built_rows(ui: &mut egui::Ui, net: &mut RoadNet, history: &mut dz_core::edit::History, before: &mut Option<RoadNet>, edge: u64) {
+/// Returns `Some(trigger_enabled)` when tunnel settings changed so the mission's underground
+/// triggers can be synced (or warned about when there is no mission).
+fn built_rows(ui: &mut egui::Ui, net: &mut RoadNet, history: &mut dz_core::edit::History, before: &mut Option<RoadNet>, edge: u64) -> Option<bool> {
     use road_net::{bridge, tunnel};
-    let Some((mut b, mut u)) = net.edge(edge).map(|e| (e.bridge.clone(), e.tunnel.clone())) else { return };
+    let Some((mut b, mut u)) = net.edge(edge).map(|e| (e.bridge.clone(), e.tunnel.clone())) else { return None };
+    let prev_tunnel = u.clone();
     let materials: Vec<(&str, &str)> = structure::MATERIALS.iter().map(|m| (m.id, m.name)).collect();
     let mut settled = true;
     let mut number = |ui: &mut egui::Ui, label: String, tip: String, value: &mut f32, range: std::ops::RangeInclusive<f32>| {
@@ -1391,8 +1409,13 @@ fn built_rows(ui: &mut egui::Ui, net: &mut RoadNet, history: &mut dz_core::edit:
         row(ui, &t("Dug into the slope"), |ui| {
             ui.checkbox(&mut u.cutting, "").on_hover_text(t("The road goes into the hill between walls, and the tunnel begins where there is enough earth over it. Without it the tunnel is as long as the road."));
         });
+        row(ui, &t("Underground trigger"), |ui| {
+            ui.checkbox(&mut u.underground_trigger, "").on_hover_text(t("Adds underground triggers to the project's mission (cfgundergroundtriggers.json) so the tunnel is dark inside."));
+        });
         hint(ui, &t("Put the ends of the road at the foot of the hill, on both sides. The terrain holes it needs are made by themselves."));
     }
+    let tunnel_changed = prev_tunnel != u;
+    let trigger_turned_on = u.as_ref().is_some_and(|t| t.underground_trigger) && !prev_tunnel.as_ref().is_some_and(|t| t.underground_trigger);
     if net.edge(edge).is_some_and(|e| (&e.bridge, &e.tunnel) != (&b, &u)) {
         if before.is_none() {
             *before = Some(net.clone());
@@ -1400,6 +1423,7 @@ fn built_rows(ui: &mut egui::Ui, net: &mut RoadNet, history: &mut dz_core::edit:
         net.set_built(edge, b, u);
     }
     settle(net, history, before, settled, "Bridge or tunnel");
+    tunnel_changed.then_some(trigger_turned_on)
 }
 
 /// The markings painted along road `edge` (`length` m long, `half` its half width): where each

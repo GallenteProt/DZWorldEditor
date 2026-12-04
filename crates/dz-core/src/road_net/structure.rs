@@ -575,24 +575,44 @@ impl Builder {
 
     /// The skin of a material of the table; its `.rvmat` goes with the models.
     pub fn skin(&mut self, m: &Material) -> Skin {
+        self.skin_shaded(m, false)
+    }
+
+    /// The same with darkened ambient shadow (`AS`), as the game uses inside tunnels and bunkers.
+    pub fn skin_interior(&mut self, m: &Material) -> Skin {
+        self.skin_shaded(m, true)
+    }
+
+    fn skin_shaded(&mut self, m: &Material, interior: bool) -> Skin {
         let file = |n: &str| format!("dz\\structures\\data\\{n}.paa");
         let normal = if m.normal.is_empty() { "#(argb,8,8,3)color(0.5,0.5,1,1,NOHQ)".to_string() } else { file(m.normal) };
         let specular = if m.specular.is_empty() { "#(argb,8,8,3)color(1,0.12,0.25,1,SMDI)".to_string() } else { file(m.specular) };
-        let material = format!("{}\\s_{}.rvmat", self.folder, m.id);
-        let text = super_material(&normal, &specular, [0.0; 3]);
+        let suffix = if interior { "_int" } else { "" };
+        let ambient = if interior { "#(argb,8,8,3)color(1,0.45,0.28,1,AS)" } else { "#(argb,8,8,3)color(1,1,1,1,AS)" };
+        let material = format!("{}\\s_{}{}.rvmat", self.folder, m.id, suffix);
+        let text = super_material(&normal, &specular, ambient, [0.0; 3]);
         self.add_skin(&file(m.texture), &material, m.size, Some(text))
     }
 
     /// The skin of a lamp: it glows.
     pub fn glow(&mut self) -> Skin {
         let material = format!("{}\\s_lamp.rvmat", self.folder);
-        let text = super_material("#(argb,8,8,3)color(0.5,0.5,1,1,NOHQ)", "#(argb,8,8,3)color(1,0,0,1,SMDI)", [1.0, 0.93, 0.75]);
+        let text = super_material("#(argb,8,8,3)color(0.5,0.5,1,1,NOHQ)", "#(argb,8,8,3)color(1,0,0,1,SMDI)", "#(argb,8,8,3)color(1,1,1,1,AS)", [1.0, 0.93, 0.75]);
         self.add_skin("#(argb,8,8,3)color(1,0.95,0.8,1,CO)", &material, 1.0, Some(text))
     }
 
     /// The skin of a road's own texture, whose coordinates are given as they are.
     pub fn road(&mut self, st: &RoadStyle) -> Skin {
         self.add_skin(&st.texture, &st.material, 1.0, None)
+    }
+
+    /// An opaque `Super` road skin for tunnel interiors (`_co.paa` + darkened `AS`), so the road
+    /// is shaded like the tunnel walls and never glares under night rain in underground triggers.
+    pub fn road_interior(&mut self, texture: &str, normal: &str) -> Skin {
+        let hash = super::fnv(format!("{texture}|{normal}").as_bytes());
+        let material = format!("{}\\s_tr_{hash:016x}.rvmat", self.folder);
+        let text = super_material_spec(normal, "#(argb,8,8,3)color(1,0.06,0.2,1,SMDI)", "#(argb,8,8,3)color(1,0.45,0.28,1,AS)", [0.1, 0.1, 0.1], 60, [0.0; 3]);
+        self.add_skin(texture, &material, 1.0, Some(text))
     }
 
     /// Any texture with a material made for it.
@@ -810,8 +830,17 @@ impl Builder {
                 }
                 let mut road = Lod::new(LOD_ROADWAY);
                 for (surface, q) in &c.walk {
-                    let pts = q.each_ref().map(local);
-                    let uv = pts.map(|p| [p[0] / 10.0, p[2] / 10.0]);
+                    // Drop duplicate 4th corner (triangles passed as quads) and always face up
+                    // so the game's downward footstep/vehicle raycast hits the roadway surface.
+                    let mut poly: Vec<V> = if v_len(v_sub(q[2], q[3])) < 1e-4 { q[..3].to_vec() } else { q.to_vec() };
+                    if poly.len() < 3 {
+                        continue;
+                    }
+                    if v_dot(normal(&poly), [0.0, 1.0, 0.0]) < 0.0 {
+                        poly.reverse();
+                    }
+                    let pts: Vec<[f32; 3]> = poly.iter().map(local).collect();
+                    let uv: Vec<[f32; 2]> = pts.iter().map(|p| [p[0] / 10.0, p[2] / 10.0]).collect();
                     add_face(&mut road, &pts, &uv, &format!("dz\\surfaces\\data\\roadway\\{surface}.paa"), "");
                 }
                 road.add_uv_set();
@@ -832,7 +861,7 @@ impl Builder {
 /// Left and right of the road where a model begins and ends: the ends of what is walked on.
 fn ports(c: &Chunk, local: &dyn Fn(&V) -> [f32; 3]) -> Option<[[f32; 3]; 4]> {
     let (first, last) = (&c.walk.first()?.1, &c.walk.last()?.1);
-    Some([local(&first[0]), local(&first[3]), local(&last[1]), local(&last[2])])
+    Some([local(&first[3]), local(&first[0]), local(&last[2]), local(&last[1])])
 }
 
 /// The way a face of points going round it looks, seen anticlockwise.
@@ -894,12 +923,16 @@ fn add_hull(l: &mut Lod, c: &[[f32; 3]], material: &str) {
 }
 
 /// A `Super` material as the game's buildings have them.
-fn super_material(normal: &str, specular: &str, glow: [f32; 3]) -> String {
+fn super_material(normal: &str, specular: &str, ambient: &str, glow: [f32; 3]) -> String {
+    super_material_spec(normal, specular, ambient, [0.4, 0.4, 0.4], 60, glow)
+}
+
+fn super_material_spec(normal: &str, specular: &str, ambient: &str, spec: [f32; 3], power: u32, glow: [f32; 3]) -> String {
     let mut text = format!(
-        "ambient[] = {{1, 1, 1, 1}};\r\ndiffuse[] = {{1, 1, 1, 1}};\r\nforcedDiffuse[] = {{0, 0, 0, 0}};\r\nemmisive[] = {{{}, {}, {}, 1}};\r\nspecular[] = {{0.4, 0.4, 0.4, 1}};\r\nspecularPower = 60;\r\nPixelShaderID = \"Super\";\r\nVertexShaderID = \"Super\";\r\n",
-        glow[0], glow[1], glow[2]
+        "ambient[] = {{1, 1, 1, 1}};\r\ndiffuse[] = {{1, 1, 1, 1}};\r\nforcedDiffuse[] = {{0, 0, 0, 0}};\r\nemmisive[] = {{{}, {}, {}, 1}};\r\nspecular[] = {{{}, {}, {}, 1}};\r\nspecularPower = {power};\r\nPixelShaderID = \"Super\";\r\nVertexShaderID = \"Super\";\r\n",
+        glow[0], glow[1], glow[2], spec[0], spec[1], spec[2]
     );
-    let stages = [normal, "#(argb,8,8,3)color(0.5,0.5,0.5,1,DT)", "#(argb,8,8,3)color(0,0,0,0,MC)", "#(argb,8,8,3)color(1,1,1,1,AS)", specular, "#(ai,32,128,1)fresnel(0.01,0.01)", "dz\\data\\data\\env_land_co.paa"];
+    let stages = [normal, "#(argb,8,8,3)color(0.5,0.5,0.5,1,DT)", "#(argb,8,8,3)color(0,0,0,0,MC)", ambient, specular, "#(ai,32,128,1)fresnel(0.01,0.01)", "dz\\data\\data\\env_land_co.paa"];
     for (k, t) in stages.iter().enumerate() {
         text += &format!(
             "class Stage{}\r\n{{\r\n\ttexture = \"{t}\";\r\n\tuvSource = \"tex\";\r\n\tclass uvTransform\r\n\t{{\r\n\t\taside[] = {{1, 0, 0}};\r\n\t\tup[] = {{0, 1, 0}};\r\n\t\tdir[] = {{0, 0, 0}};\r\n\t\tpos[] = {{0, 0, 0}};\r\n\t}};\r\n}};\r\n",
@@ -911,7 +944,7 @@ fn super_material(normal: &str, specular: &str, glow: [f32; 3]) -> String {
 
 /// The material of ground put back as a model: dull.
 pub fn ground_material() -> String {
-    super_material("#(argb,8,8,3)color(0.5,0.5,1,1,NOHQ)", "#(argb,8,8,3)color(1,0,0,1,SMDI)", [0.0; 3])
+    super_material("#(argb,8,8,3)color(0.5,0.5,1,1,NOHQ)", "#(argb,8,8,3)color(1,0,0,1,SMDI)", "#(argb,8,8,3)color(1,1,1,1,AS)", [0.0; 3])
 }
 
 /// Height of the kerbs over the road, m.
@@ -930,11 +963,16 @@ pub struct Row {
 pub struct RoadLook<'a> {
     /// The road's own texture and the width of its edge that is left out, as u.
     pub road: Option<(&'a RoadStyle, f64)>,
+    /// Optional opaque `Super` skin used instead of `road` inside `indoors` (tunnel tube).
+    pub road_inside: Option<Skin>,
     /// What lies there otherwise.
     pub bare: Skin,
     pub kerb: Skin,
     pub surface: String,
     pub kerb_surface: String,
+    /// When set (tunnels with open cuttings), uses `_int` roadway surfaces inside `(from, to)`
+    /// and `_ext` outside so footsteps and indoor rain checks match the roof.
+    pub indoors: Option<(f64, f64)>,
 }
 
 /// Distances from `a` to `z` no more than `step` apart.
@@ -957,12 +995,16 @@ pub fn roadway(out: &mut Builder, run: &Run, lay: &Layout, ground: &Ground, rows
             let q = [point(&w[0], c[0] * w[0].road, 0.0), point(&w[1], c[0] * w[1].road, 0.0), point(&w[1], c[1] * w[1].road, 0.0), point(&w[0], c[1] * w[0].road, 0.0)];
             match (look.road, skin) {
                 (Some((_, band)), Some(skin)) => {
+                    let use_skin = match (look.road_inside, look.indoors) {
+                        (Some(s_in), Some((a, z))) if mid >= a && mid <= z => s_in,
+                        _ => skin,
+                    };
                     let uv = |r: &Row, c: f64| {
                         let (l, rt, v) = run.road_uv(lay, part, r.t);
                         let x = band + (1.0 - 2.0 * band) * (1.0 - c) * 0.5;
                         [l + (rt - l) * x, v]
                     };
-                    out.face(mid, skin, &q, &[uv(&w[0], c[0]), uv(&w[1], c[0]), uv(&w[1], c[1]), uv(&w[0], c[1])], [0.0, 1.0, 0.0], false);
+                    out.face(mid, use_skin, &q, &[uv(&w[0], c[0]), uv(&w[1], c[0]), uv(&w[1], c[1]), uv(&w[0], c[1])], [0.0, 1.0, 0.0], false);
                 }
                 // Planks lie across the road.
                 _ => {
@@ -971,9 +1013,19 @@ pub fn roadway(out: &mut Builder, run: &Run, lay: &Layout, ground: &Ground, rows
                 }
             }
         }
+        let surf_at = |base: &str| -> String {
+            match look.indoors {
+                Some((a, z)) => {
+                    let stem = base.trim_end_matches("_int").trim_end_matches("_ext");
+                    if mid >= a && mid <= z { format!("{stem}_int") } else { format!("{stem}_ext") }
+                }
+                None => base.to_string(),
+            }
+        };
         let mut walk = |surface: &str, d: [(f64, f64); 2], over: f64| {
             let [a, b] = [0, 1].map(|k| (point(&w[k], d[k].0, over), point(&w[k], d[k].1, over)));
-            out.walk(mid, surface, [a.1, b.1, b.0, a.0]);
+            // Right-to-left along the road matches the visual surface winding (facing up).
+            out.walk(mid, &surf_at(surface), [a.0, b.0, b.1, a.1]);
         };
         walk(&look.surface, [0, 1].map(|k| (-w[k].road, w[k].road)), 0.0);
         walk(&look.kerb_surface, [0, 1].map(|k| (w[k].road, w[k].whole)), KERB);

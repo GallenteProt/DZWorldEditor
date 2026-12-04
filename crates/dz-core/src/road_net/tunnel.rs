@@ -44,6 +44,14 @@ pub struct Tunnel {
     /// The road goes into the hill between walls and the tube begins where there is enough
     /// earth over it; otherwise the tube is as long as the road.
     pub cutting: bool,
+    /// Adds underground darkness and audio triggers to the project's mission
+    /// (`cfgundergroundtriggers.json`).
+    #[serde(default = "default_true")]
+    pub underground_trigger: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for Tunnel {
@@ -74,7 +82,7 @@ pub fn kind(id: &str) -> &'static Kind {
 impl Tunnel {
     /// A tunnel of the kind `id` as it is usually built.
     pub fn new(id: &str) -> Tunnel {
-        Tunnel { kind: kind(id).id.into(), material: String::new(), portal: "wall".into(), portal_material: String::new(), height: 5.5, walk: 0.3, dip: 0.0, lamps: 0.0, cutting: true }
+        Tunnel { kind: kind(id).id.into(), material: String::new(), portal: "wall".into(), portal_material: String::new(), height: 5.5, walk: 0.3, dip: 0.0, lamps: 0.0, cutting: true, underground_trigger: true }
     }
 }
 
@@ -163,6 +171,9 @@ struct Site<'a> {
     outer: Vec<P>,
     /// Where the tube begins and ends; outside it the road runs in a cutting.
     tube: (f64, f64),
+    /// Indices of nearby non-tunnel road shapes in `lay.edges` whose approach may run over the
+    /// hole cells around this tunnel.
+    approaches: Vec<usize>,
 }
 
 impl<'a> Site<'a> {
@@ -170,7 +181,29 @@ impl<'a> Site<'a> {
         let half = run.parts.iter().map(|p| lay.edges[p.shape].half).fold(0.0, f64::max) + t.walk.max(0.0) as f64;
         let inner = profile(&t.kind, half, (t.height as f64).clamp(2.2, 30.0));
         let outer = grown(&inner, LINING);
-        let mut s = Site { run, lay, ground, half, inner, outer, tube: (0.0, run.length) };
+        let mut lo = [f64::MAX; 2];
+        let mut hi = [f64::MIN; 2];
+        for p in &run.parts {
+            for q in &lay.edges[p.shape].curve.pts {
+                for k in 0..2 {
+                    lo[k] = lo[k].min(q[k]);
+                    hi[k] = hi[k].max(q[k]);
+                }
+            }
+        }
+        let margin = half + LINING + ground.cell() * 3.0 + 16.0;
+        let approaches = lay
+            .edges
+            .iter()
+            .enumerate()
+            .filter(|(i, e)| {
+                e.to - e.from > 0.05
+                    && !run.parts.iter().any(|p| p.shape == *i)
+                    && e.curve.pts.iter().any(|q| q[0] >= lo[0] - margin && q[0] <= hi[0] + margin && q[1] >= lo[1] - margin && q[1] <= hi[1] + margin)
+            })
+            .map(|(i, _)| i)
+            .collect();
+        let mut s = Site { run, lay, ground, half, inner, outer, tube: (0.0, run.length), approaches };
         if t.cutting {
             let n = (run.length / 0.5).ceil() as usize;
             let at = |k: usize| run.length * k as f64 / n as f64;
@@ -290,6 +323,169 @@ impl<'a> Site<'a> {
     }
 }
 
+/// Comment tag placed on generated entries in `cfgundergroundtriggers.json` so they can be
+/// updated cleanly without touching triggers placed by hand.
+pub const TRIGGER_COMMENT: &str = "DZWE:tunnel";
+
+/// Whether any generated tunnel in `net` asks for underground triggers in the mission.
+pub fn has_underground_triggers(net: &RoadNet) -> bool {
+    net.edges.iter().any(|e| e.bridge.is_none() && e.tunnel.as_ref().is_some_and(|t| t.underground_trigger))
+}
+
+fn round3(v: f64) -> f64 {
+    (v * 1000.0).round() / 1000.0
+}
+
+/// Generates `cfgundergroundtriggers.json` entries for every tunnel whose `underground_trigger`
+/// option is enabled: an `OUTER` box outside each portal, a `TRANSITIONING` box with smooth
+/// line-point fade breadcrumbs inside each entrance, and `INNER` dark boxes along the middle.
+pub fn underground_triggers(net: &RoadNet, lay: &Layout, ground: &Ground) -> Vec<serde_json::Value> {
+    let mut out = Vec::new();
+    for run in tunnels(net, lay, ground) {
+        let Some(t) = settings(net, lay, &run).filter(|t| t.underground_trigger) else { continue };
+        let site = Site::new(&run, lay, ground, t);
+        let (from, to) = site.tube;
+        let tube_len = to - from;
+        if tube_len < 2.0 {
+            continue;
+        }
+        let width = site.half * 2.0 + 1.0;
+        let height = (t.height as f64).clamp(2.2, 30.0) + 1.5;
+        let box_json = |t0: f64, t1: f64, pad_len: f64, acco: f64, line_fade: bool, crumbs: Vec<serde_json::Value>| -> serde_json::Value {
+            let p0 = run.at(lay, t0).0;
+            let p1 = run.at(lay, t1).0;
+            let mid = [(p0[0] + p1[0]) * 0.5, (p0[1] + p1[1]) * 0.5];
+            let d = sub(p1, p0);
+            let seg_len = super::len(d).max(1.0) + pad_len;
+            let yaw = d[0].atan2(d[1]).to_degrees();
+            let y0 = run.level(t0.clamp(0.0, run.length));
+            let y1 = run.level(t1.clamp(0.0, run.length));
+            let cy = (y0 + y1) * 0.5 + height * 0.5 - 0.5;
+            let mut obj = serde_json::json!({
+                "Comment": TRIGGER_COMMENT,
+                "Position": [round3(mid[0]), round3(cy), round3(mid[1])],
+                "Orientation": [round3(yaw), 0, 0],
+                "Size": [round3(width), round3(height), round3(seg_len)],
+                "EyeAccommodation": acco,
+                "InterpolationSpeed": 1,
+                "AmbientSoundSet": "Underground_SoundSet",
+                "Breadcrumbs": crumbs
+            });
+            if line_fade {
+                if let Some(map) = obj.as_object_mut() {
+                    map.insert("UseLinePointFade".into(), serde_json::Value::Bool(true));
+                }
+            }
+            obj
+        };
+
+        let fade = (tube_len * 0.35).clamp(4.0, 14.0).min(tube_len * 0.5);
+        // At each portal: an OUTER box just outside and a TRANSITIONING box stepping from 1.0 -> 0.0.
+        for (portal_t, dir) in [(from, 1.0f64), (to, -1.0f64)] {
+            let outer_a = portal_t - dir * 6.5;
+            let outer_b = portal_t - dir * 0.25;
+            out.push(box_json(outer_a, outer_b, 0.0, 1.0, false, Vec::new()));
+
+            let tr_a = portal_t;
+            let tr_b = portal_t + dir * fade;
+            let steps_acco = [(0.0, 1.0, false), (0.25, 0.7, false), (0.50, 0.4, true), (0.75, 0.15, true), (1.0, 0.0, true)];
+            let crumbs: Vec<serde_json::Value> = steps_acco
+                .iter()
+                .map(|&(u, acco, light_lerp)| {
+                    let s = (tr_a + (tr_b - tr_a) * u).clamp(0.0, run.length);
+                    let p = run.at(lay, s).0;
+                    let y = run.level(s) + 1.6;
+                    serde_json::json!({
+                        "Position": [round3(p[0]), round3(y), round3(p[1])],
+                        "EyeAccommodation": acco,
+                        "UseRaycast": 0,
+                        "Radius": -1,
+                        "LightLerp": u8::from(light_lerp)
+                    })
+                })
+                .collect();
+            out.push(box_json(tr_a, tr_b, 0.0, 0.0, true, crumbs));
+        }
+
+        // Middle dark INNER boxes along the tube between the two transition zones.
+        let inner_a = from + fade;
+        let inner_b = to - fade;
+        if inner_b - inner_a > 0.5 {
+            // Split along curves so rotated boxes stay aligned with a curving tunnel.
+            let mut cuts = vec![inner_a];
+            let mut last_t = inner_a;
+            let mut last_dir = run.at(lay, inner_a).1;
+            for t in steps(inner_a, inner_b, 2.0).into_iter().skip(1) {
+                let d = run.at(lay, t).1;
+                let cos_turn = super::dot(last_dir, d).clamp(-1.0, 1.0);
+                if t - last_t >= 20.0 || cos_turn < 0.99 || (inner_b - t).abs() < 1e-6 {
+                    cuts.push(t);
+                    last_t = t;
+                    last_dir = d;
+                }
+            }
+            if cuts.last().is_none_or(|&v| (inner_b - v).abs() > 1e-3) {
+                cuts.push(inner_b);
+            }
+            let segs = cuts.len().saturating_sub(1);
+            for (i, w) in cuts.windows(2).enumerate() {
+                // Overlap adjacent INNER segments slightly (never into TRANSITIONING, since INNER > TRANSITIONING).
+                let pad = if segs > 1 && i > 0 && i + 1 < segs {
+                    1.2
+                } else if segs > 1 {
+                    0.6
+                } else {
+                    0.0
+                };
+                out.push(box_json(w[0], w[1], pad, 0.0, false, Vec::new()));
+            }
+        }
+    }
+    out
+}
+
+/// Updates `cfgundergroundtriggers.json` of `mission` with the underground triggers generated for
+/// all tunnels of `w` that have `underground_trigger` enabled, keeping manual triggers untouched.
+/// Returns the number of generated triggers written.
+pub fn sync_mission_triggers(w: &World, root: Option<&Path>, mission: &mut crate::mission::Mission) -> usize {
+    let generated = if has_underground_triggers(&w.road_net) {
+        let lay = super::layout(&w.road_net, &super::styles(root, &w.road_net));
+        let ground = Ground::around(&w.road_net, &lay, &w.height);
+        underground_triggers(&w.road_net, &lay, &ground)
+    } else {
+        Vec::new()
+    };
+    let count = generated.len();
+    let key = mission.key("cfgundergroundtriggers.json").unwrap_or_else(|| "cfgundergroundtriggers.json".to_string());
+    if mission.json(&key).is_none() {
+        if generated.is_empty() {
+            return 0;
+        }
+        mission.put(&key, crate::mission::FileData::Json(crate::mission::json::JsonDoc::new(serde_json::json!({ "Triggers": generated }))));
+        return count;
+    }
+    let Some(doc) = mission.json_mut(&key) else { return 0 };
+    let obj = match doc.value.as_object_mut() {
+        Some(o) => o,
+        None => {
+            doc.value = serde_json::json!({ "Triggers": [] });
+            doc.value.as_object_mut().unwrap()
+        }
+    };
+    let entry = obj.entry("Triggers").or_insert_with(|| serde_json::Value::Array(Vec::new()));
+    if !entry.is_array() {
+        *entry = serde_json::Value::Array(Vec::new());
+    }
+    let arr = entry.as_array_mut().unwrap();
+    let before = arr.clone();
+    arr.retain(|v| v.get("Comment").and_then(|c| c.as_str()) != Some(TRIGGER_COMMENT));
+    arr.extend(generated);
+    if *arr != before {
+        mission.touch(&key);
+    }
+    count
+}
+
 /// The terrain cells taken out for the tunnels of the network.
 pub fn holes(net: &RoadNet, lay: &Layout, ground: &Ground) -> Holes {
     tunnels(net, lay, ground).iter().filter_map(|r| Some((r, settings(net, lay, r)?))).flat_map(|(r, t)| Site::new(r, lay, ground, t).cells()).collect()
@@ -312,7 +508,8 @@ pub fn pieces(net: &RoadNet, lay: &Layout, styles: &HashMap<String, RoadStyle>, 
     for run in tunnels(net, lay, ground) {
         let Some(t) = settings(net, lay, &run) else { continue };
         let site = Site::new(&run, lay, ground, t);
-        out.extend(tube(net, styles, map_id, &site, t));
+        out.extend(tube(net, styles, textures, map_id, &site, t));
+        out.extend(approach(net, styles, map_id, &site));
         out.extend(around(textures, map_id, &site));
     }
     for p in &mut out {
@@ -321,28 +518,39 @@ pub fn pieces(net: &RoadNet, lay: &Layout, styles: &HashMap<String, RoadStyle>, 
     out
 }
 
-fn tube(net: &RoadNet, styles: &HashMap<String, RoadStyle>, map_id: &str, s: &Site, t: &Tunnel) -> Vec<Piece> {
+fn tube(net: &RoadNet, styles: &HashMap<String, RoadStyle>, textures: Option<&Textures>, map_id: &str, s: &Site, t: &Tunnel) -> Vec<Piece> {
     let (run, lay, ground) = (s.run, s.lay, s.ground);
     let kind = kind(&t.kind);
     let stuff = material(&t.material, kind.material);
     let mut out = Builder::new(map_id, run.length, penetration(stuff));
-    let lining = out.skin(stuff);
+    let lining = out.skin_interior(stuff);
     let face = out.skin(material(&t.portal_material, kind.portal));
     let concrete = out.skin(material("concrete", ""));
     let fallback = RoadStyle::builtin("asf2");
     let width = s.half - t.walk.max(0.0) as f64;
+    let folder = format!("{}\\{}", map_id.to_ascii_lowercase(), super::MODEL_FOLDER);
+    let mut extra_textures: Vec<(String, std::sync::Arc<junction::Image>)> = Vec::new();
     for (k, part) in run.parts.iter().enumerate() {
         let Some(edge) = net.edge(lay.edges[part.shape].edge) else { continue };
         let style = styles.get(&edge.family).unwrap_or(&fallback);
         let half = lay.edges[part.shape].half;
         let band = opaque_band(&edge.family);
+        let road_inside = band.and_then(|_| {
+            let (tex, img, normal) = textures?.opaque_road(style, &folder)?;
+            if !extra_textures.iter().any(|(n, _)| n == &tex) {
+                extra_textures.push((tex.clone(), img));
+            }
+            Some(out.road_interior(&tex, &normal))
+        });
         let rows: Vec<Row> = run.stations(lay, k).into_iter().map(|t| Row { t, left: left(run.at(lay, t).1), road: half * (1.0 - 2.0 * band.unwrap_or(0.1)), whole: half + s.half - width }).collect();
         let look = RoadLook {
             road: band.map(|u| (style, u)),
+            road_inside,
             bare: concrete,
             kerb: concrete,
             surface: if band.is_some() { road_surface(style, true) } else { "concrete_int".into() },
             kerb_surface: "concrete_int".into(),
+            indoors: Some(s.tube),
         };
         roadway(&mut out, run, lay, ground, &rows, k, &look);
     }
@@ -361,7 +569,9 @@ fn tube(net: &RoadNet, styles: &HashMap<String, RoadStyle>, map_id: &str, s: &Si
         }
         v
     };
-    // The lining, and its outside where it could be seen: where the ground is not well over it.
+    // Both the inner lining and the outer shell along the whole tube: the upward-facing outer
+    // roof blocks directional sunlight and the engine's top-down rain occlusion pass even where
+    // the terrain above has a hole or slopes steeply.
     let vi = round(&s.inner);
     for w in ts.windows(2) {
         let mid = (w[0] + w[1]) * 0.5;
@@ -373,9 +583,9 @@ fn tube(net: &RoadNet, styles: &HashMap<String, RoadStyle>, map_id: &str, s: &Si
             let q = quad(&s.inner, f64::MIN);
             let c = v_mul(v_add(q[0], q[2]), 0.5);
             out.face(mid, lining, &q, &uv(&vi), v_sub(centre, c), false);
+            let mut q = quad(&s.outer, f64::MIN);
             if seen {
-                let mut q = quad(&s.outer, f64::MIN);
-                // The outer walls reach down into the ground.
+                // Where exposed outside the hill, pull the outer feet down into the ground.
                 let foot = s.low(w[0]).min(s.low(w[1])) - 0.8;
                 if k == 1 {
                     q[0][1] = q[0][1].min(foot);
@@ -385,10 +595,10 @@ fn tube(net: &RoadNet, styles: &HashMap<String, RoadStyle>, map_id: &str, s: &Si
                     q[2][1] = q[2][1].min(foot);
                     q[3][1] = q[3][1].min(foot);
                 }
-                let c = v_mul(v_add(q[0], q[2]), 0.5);
-                let uv = [[w[0], -q[0][1]], [w[1], -q[1][1]], [w[1], -q[1][1] - v_len(v_sub(q[2], q[1]))], [w[0], -q[0][1] - v_len(v_sub(q[3], q[0]))]];
-                out.face(mid, face, &q, &uv, v_sub(c, centre), false);
             }
+            let c = v_mul(v_add(q[0], q[2]), 0.5);
+            let uv = [[w[0], -q[0][1]], [w[1], -q[1][1]], [w[1], -q[1][1] - v_len(v_sub(q[2], q[1]))], [w[0], -q[0][1] - v_len(v_sub(q[3], q[0]))]];
+            out.face(mid, face, &q, &uv, v_sub(c, centre), false);
         }
     }
     // The edge of the road where it begins over the ground.
@@ -410,7 +620,7 @@ fn tube(net: &RoadNet, styles: &HashMap<String, RoadStyle>, map_id: &str, s: &Si
     for w in steps(from, to, 4.0).windows(2) {
         let mid = (w[0] + w[1]) * 0.5;
         let n = s.inner.len() - 1;
-        let step = if n > 8 { 4 } else { 1 };
+        let step = if n > 8 { 2 } else { 1 };
         let mut k = 0;
         while k < n {
             // The walls end where the arch begins.
@@ -435,7 +645,168 @@ fn tube(net: &RoadNet, styles: &HashMap<String, RoadStyle>, map_id: &str, s: &Si
     for (at, dir) in [(from, -1.0), (to, 1.0)] {
         portal(&mut out, s, t, face, at, dir);
     }
-    out.pieces("road", "hide")
+    // Vanilla tunnels (`Tunnel_Biathlon_Left`) and bunkers (`Underground_Corridor_*`) use
+    // `class=house` so the engine's building rain occlusion and `CheckUnderRoof` shelter work.
+    let mut pcs = out.pieces("house", "hide");
+    for p in &mut pcs {
+        for (tex, img) in &extra_textures {
+            if p.model.lods.iter().flat_map(|l| &l.faces).any(|f| &f.texture == tex) {
+                p.textures.push((tex.clone(), img.clone()));
+            }
+        }
+    }
+    pcs
+}
+
+/// Bridges the gap where a normal `on surface` approach road is clipped by the tunnel's terrain
+/// hole cells: builds a `class=house`, `underground=true` road patch model over the hole cells
+/// (with overlap under the intact road and flush join at the tunnel entrance).
+fn approach(net: &RoadNet, styles: &HashMap<String, RoadStyle>, map_id: &str, s: &Site) -> Vec<Piece> {
+    if s.approaches.is_empty() {
+        return Vec::new();
+    }
+    let holes: Holes = s.cells().into_iter().collect();
+    if holes.is_empty() {
+        return Vec::new();
+    }
+    let cell = s.ground.cell();
+    let over_hole = |p: P| -> bool {
+        for dx in [-0.08, 0.08] {
+            for dz in [-0.08, 0.08] {
+                let ix = ((p[0] + dx) / cell).floor() as i64;
+                let iz = ((p[1] + dz) / cell).floor() as i64;
+                if ix >= 0 && iz >= 0 && holes.contains(&[ix as u32, iz as u32]) {
+                    return true;
+                }
+            }
+        }
+        false
+    };
+    let fallback = RoadStyle::builtin("asf2");
+    let end_a = s.run.at(s.lay, 0.0).0;
+    let end_b = s.run.at(s.lay, s.run.length).0;
+    let mut out_pieces = Vec::new();
+
+    for &idx in &s.approaches {
+        let shape = &s.lay.edges[idx];
+        let Some(edge) = net.edge(shape.edge).filter(|e| e.bridge.is_none() && e.tunnel.is_none()) else { continue };
+        let style = styles.get(&edge.family).unwrap_or(&fallback);
+        let dense = steps(shape.from, shape.to, 1.0);
+        if dense.len() < 2 {
+            continue;
+        }
+        let hits: Vec<bool> = dense
+            .iter()
+            .map(|&st| {
+                let (l, r) = shape.section(st);
+                let n = ((shape.half * 2.0 / cell.min(2.0)).ceil() as usize).max(2);
+                (0..=n).any(|k| {
+                    let t = k as f64 / n as f64;
+                    over_hole([l[0] + (r[0] - l[0]) * t, l[1] + (r[1] - l[1]) * t])
+                })
+            })
+            .collect();
+        if !hits.iter().any(|&h| h) {
+            continue;
+        }
+        // Collect contiguous hole spans and pad each by 3 m into the intact road so the patch
+        // tucks smoothly underneath without a diagonal seam at the hole boundary.
+        let mut i = 0;
+        while i < dense.len() {
+            if !hits[i] {
+                i += 1;
+                continue;
+            }
+            let mut j = i;
+            while j + 1 < dense.len() && hits[j + 1] {
+                j += 1;
+            }
+            let a = (dense[i] - 3.0).max(shape.from);
+            let z = (dense[j] + 3.0).min(shape.to);
+            i = j + 1;
+            if z - a < 0.2 {
+                continue;
+            }
+            let span = steps(a, z, 1.0);
+            let mut b = Builder::new(map_id, (z - a).max(1.0), "concrete");
+            let skin = b.road(style);
+            let rw_surf = road_surface(style, false);
+            let (ul, ur) = shape.u_pair();
+            const COLS: [f64; 5] = [-1.0, -0.5, 0.0, 0.5, 1.0];
+
+            let near_tunnel = |st: f64| -> Option<f64> {
+                let p = shape.curve.at(st).0;
+                if super::len(sub(p, end_a)) < 1.2 {
+                    Some(0.0)
+                } else if super::len(sub(p, end_b)) < 1.2 {
+                    Some(s.run.length)
+                } else {
+                    None
+                }
+            };
+            let start_at_tunnel = near_tunnel(a);
+            let end_at_tunnel = near_tunnel(z);
+
+            let pt = |st: f64, c: f64| -> (V, [f64; 2]) {
+                let (l, r) = shape.section(st);
+                // c = -1 is right, +1 is left (matching `structure::roadway`).
+                let t_left = (c + 1.0) * 0.5;
+                let p = [r[0] + (l[0] - r[0]) * t_left, r[1] + (l[1] - r[1]) * t_left];
+                let d_a = st - a;
+                let d_z = z - st;
+                // Tuck smoothly beneath the intact `on surface` road at ends not meeting the tunnel.
+                let mut lift = 0.016;
+                if start_at_tunnel.is_none() && d_a < 2.0 {
+                    let f = (d_a / 2.0).clamp(0.0, 1.0);
+                    lift = -0.008 + (0.016 + 0.008) * f;
+                }
+                if end_at_tunnel.is_none() && d_z < 2.0 {
+                    let f = (d_z / 2.0).clamp(0.0, 1.0);
+                    lift = lift.min(-0.008 + (0.016 + 0.008) * f);
+                }
+                let mut y = s.ground.height(p) + lift;
+                if let Some(t_end) = start_at_tunnel.filter(|_| d_a < 1.2) {
+                    let f = (d_a / 1.2).clamp(0.0, 1.0);
+                    let [_, d_side] = s.locate(p);
+                    let y_tun = s.run.floor(s.lay, s.ground, t_end, d_side.clamp(-s.half, s.half));
+                    y = y_tun + (y - y_tun) * f;
+                }
+                if let Some(t_end) = end_at_tunnel.filter(|_| d_z < 1.2) {
+                    let f = (d_z / 1.2).clamp(0.0, 1.0);
+                    let [_, d_side] = s.locate(p);
+                    let y_tun = s.run.floor(s.lay, s.ground, t_end, d_side.clamp(-s.half, s.half));
+                    y = y_tun + (y - y_tun) * f;
+                }
+                let u = ur as f64 + (ul as f64 - ur as f64) * t_left;
+                let v = shape.v_at(st);
+                (up(p, y), [u, v])
+            };
+
+            for w in span.windows(2) {
+                let mid = (w[0] + w[1]) * 0.5 - a;
+                for c in COLS.windows(2) {
+                    let (p0, uv0) = pt(w[0], c[0]);
+                    let (p1, uv1) = pt(w[1], c[0]);
+                    let (p2, uv2) = pt(w[1], c[1]);
+                    let (p3, uv3) = pt(w[0], c[1]);
+                    b.face(mid, skin, &[p0, p1, p2, p3], &[uv0, uv1, uv2, uv3], [0.0, 1.0, 0.0], false);
+                }
+                let (r0, _) = pt(w[0], -1.0);
+                let (r1, _) = pt(w[1], -1.0);
+                let (l1, _) = pt(w[1], 1.0);
+                let (l0, _) = pt(w[0], 1.0);
+                b.walk(mid, &rw_surf, [r0, r1, l1, l0]);
+            }
+            let mut pcs = b.pieces("house", "hide");
+            for p in &mut pcs {
+                for l in p.model.lods.iter_mut().filter(|l| l.resolution < 1000.0) {
+                    l.set_property("lodnoshadow", "1");
+                }
+            }
+            out_pieces.extend(pcs);
+        }
+    }
+    out_pieces
 }
 
 /// The walls that hold the hill back on both sides of the road from `from` to `to`.
@@ -647,7 +1018,8 @@ fn around(textures: Option<&Textures>, map_id: &str, s: &Site) -> Vec<Piece> {
     out
 }
 
-/// The ground put back lies a little lower where a road comes to the tunnel over it.
+/// The ground put back lies a little lower where a road comes to the tunnel over it, so the
+/// fixed-height approach road laid across the hole cells sits cleanly above it without z-fighting.
 fn under_road(s: &Site, p: P) -> f64 {
     let [t, d] = s.locate(p);
     let out = t.min(s.run.length - t);
@@ -655,12 +1027,22 @@ fn under_road(s: &Site, p: P) -> f64 {
     if out > 0.0 && out < 0.4 && d.abs() < s.half + LINING * 0.5 && s.ground.height(p) - s.run.level(t) - s.floor(t, d) < 0.3 {
         return 0.002 + out;
     }
-    if out > 0.1 || out < -60.0 {
-        return 0.0;
+    let mut drop = 0.0f64;
+    // Any approach road crossing these hole cells (including curved or angled approaches).
+    for &idx in &s.approaches {
+        let e = &s.lay.edges[idx];
+        let (along, off) = super::structure::nearest(&e.curve, p);
+        if along >= e.from - 0.5 && along <= e.to + 0.5 && off < e.half * 1.05 {
+            let fade = ((e.half * 1.02 - off) / (e.half * 0.18).max(0.25)).clamp(0.0, 1.0);
+            drop = drop.max(0.035 * fade);
+        }
     }
-    // Only under the paving itself, which hides the step down.
-    let road = s.run.parts.iter().map(|p| s.lay.edges[p.shape].half).fold(f64::MAX, f64::min);
-    (0.002 - out * 0.006).clamp(0.002, 0.005) * ((road * 0.7 - d.abs()) / 0.5).clamp(0.0, 1.0)
+    if out <= 0.1 && out >= -60.0 {
+        let road = s.run.parts.iter().map(|p| s.lay.edges[p.shape].half).fold(f64::MAX, f64::min);
+        let straight = 0.035 * ((road * 0.95 - d.abs()) / 0.5).clamp(0.0, 1.0);
+        drop = drop.max(straight);
+    }
+    drop
 }
 
 /// Hands the parts of triangle `tri` that are outside the tube to `keep`, in triangles as big
@@ -833,11 +1215,101 @@ mod tests {
 
     #[test]
     fn tunnels_are_kept_by_the_project_and_unknown_kinds_still_open() {
-        let (n, _) = ridge(Tunnel { dip: 2.0, ..Tunnel::new("box") });
+        let (n, _) = ridge(Tunnel { dip: 2.0, underground_trigger: false, ..Tunnel::new("box") });
         let json = serde_json::to_string(&n).unwrap();
         assert_eq!(serde_json::from_str::<RoadNet>(&json).unwrap(), n);
         let newer = json.replace("\"box\"", "\"of the future\"");
         let read: RoadNet = serde_json::from_str(&newer).unwrap();
         assert_eq!(kind(&read.edges[0].tunnel.as_ref().unwrap().kind).id, "vault");
+        // Older project without `underground_trigger` defaults to enabled.
+        let older = json.replace(",\"underground_trigger\":false", "");
+        let read_old: RoadNet = serde_json::from_str(&older).unwrap();
+        assert!(read_old.edges[0].tunnel.as_ref().unwrap().underground_trigger);
+    }
+
+    #[test]
+    fn tunnel_models_are_houses_with_upward_roadway_and_approach_over_holes() {
+        let (mut n, h) = ridge(Tunnel::new("vault"));
+        // Add an approach road leading straight into the tunnel's start node (which sits near hole cells).
+        let start_node = n.edges[0].a;
+        let approach = n.add_node([16.0, 100.0]);
+        n.connect(approach, start_node, "asf2").unwrap();
+        let st = styles(None, &n);
+        let lay = layout(&n, &st);
+        let g = Ground::around(&n, &lay, &h);
+        let list = all(&n, &st, None, &g, "m");
+
+        // Tunnel tube pieces use `class=house` (like vanilla tunnels/bunkers) and face roadway up.
+        let tube_pieces: Vec<_> = list.iter().filter(|p| p.part == super::super::packing::Part::Tunnels && p.model.property("class").as_deref() == Some("house")).collect();
+        assert!(!tube_pieces.is_empty());
+        for p in &tube_pieces {
+            let rw = p.model.lod(forest_core::mlod::LOD_ROADWAY).unwrap();
+            assert!(!rw.faces.is_empty());
+            for f in &rw.faces {
+                // MLOD convention: upward-facing roadway stores normal pointing into -Y (same as vanilla asf2_12.p3d).
+                let norm = rw.normals[f.vertices[0].normal as usize];
+                assert!(norm[1] < -0.5, "roadway face normal must point up in MLOD: {norm:?}");
+            }
+        }
+
+        // The approach road stretch over tunnel holes is patched by a `class=house`, `underground=true`
+        // model belonging to the tunnel (`Part::Tunnels`, `lodnoshadow=1`) with upward-facing roadway.
+        let approach_patches: Vec<_> = list
+            .iter()
+            .filter(|p| {
+                p.part == super::super::packing::Part::Tunnels
+                    && p.underground
+                    && p.height.is_some()
+                    && p.model.property("class").as_deref() == Some("house")
+                    && p.model.lods.first().and_then(|l| l.property("lodnoshadow")).as_deref() == Some("1")
+            })
+            .collect();
+        assert!(!approach_patches.is_empty(), "approach road over tunnel holes must be patched by a tunnel house model");
+        for p in &approach_patches {
+            let vis = p.model.lod(1.0).unwrap();
+            assert!(vis.points.iter().all(|(_, f)| *f == 0));
+            let rw = p.model.lod(forest_core::mlod::LOD_ROADWAY).unwrap();
+            assert!(!rw.faces.is_empty());
+            for f in &rw.faces {
+                let norm = rw.normals[f.vertices[0].normal as usize];
+                assert!(norm[1] < -0.5, "approach roadway face normal must point up in MLOD: {norm:?}");
+            }
+        }
+        // Every tunnel piece (tube, approach patch, ground around) carries the underground flag.
+        assert!(list.iter().filter(|p| p.part == super::super::packing::Part::Tunnels).all(|p| p.underground));
+    }
+
+    #[test]
+    fn underground_triggers_sync_with_mission_and_keep_manual_entries() {
+        let (n, h) = ridge(Tunnel::new("vault"));
+        let mut w = crate::world::World::new(crate::world::WorldMeta::new("TMap", 64, 4.0), 50.0);
+        w.height = h;
+        w.road_net = n;
+        let mut m = crate::mission::templates::new_mission(&w.meta);
+        // Add a manual trigger that must never be touched by tunnel sync.
+        if let Some(d) = m.json_mut("cfgundergroundtriggers.json") {
+            d.value["Triggers"].as_array_mut().unwrap().push(serde_json::json!({
+                "Comment": "My manual bunker",
+                "Position": [10.0, 20.0, 30.0],
+                "Orientation": [0, 0, 0],
+                "Size": [10, 5, 10],
+                "EyeAccommodation": 0,
+                "Breadcrumbs": []
+            }));
+        }
+        let added = sync_mission_triggers(&w, None, &mut m);
+        assert!(added >= 4, "expected outer + transitioning (+ inner) triggers, got {added}");
+        let arr = m.json("cfgundergroundtriggers.json").unwrap().value["Triggers"].as_array().unwrap();
+        assert_eq!(arr.len(), 1 + added);
+        assert_eq!(arr[0]["Comment"], "My manual bunker");
+        assert!(arr[1..].iter().all(|t| t["Comment"] == TRIGGER_COMMENT));
+
+        // Disabling `underground_trigger` removes only the generated entries and keeps the manual one.
+        w.road_net.edges[0].tunnel.as_mut().unwrap().underground_trigger = false;
+        let after = sync_mission_triggers(&w, None, &mut m);
+        assert_eq!(after, 0);
+        let arr = m.json("cfgundergroundtriggers.json").unwrap().value["Triggers"].as_array().unwrap();
+        assert_eq!(arr.len(), 1);
+        assert_eq!(arr[0]["Comment"], "My manual bunker");
     }
 }

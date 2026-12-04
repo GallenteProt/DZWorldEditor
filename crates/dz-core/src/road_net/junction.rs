@@ -346,6 +346,50 @@ impl Textures {
         l.made[0].clone()
     }
 
+    /// An opaque `_co.paa` copy of a road texture (alpha = 255) for tunnel interiors, paired with
+    /// its normal map path. Using `_co.paa` + `Super` keeps the road inside dark tunnels in the
+    /// opaque G-buffer pass instead of the alpha-blended road pass (which glares during night rain
+    /// inside an underground trigger).
+    pub(super) fn opaque_road(&self, style: &RoadStyle, folder: &str) -> Option<(String, Arc<Image>, String)> {
+        let normal = self.road_normal_path(&style.material);
+        let key = format!("troad|{folder}|{}|{normal}", style.texture.to_ascii_lowercase());
+        let found = self.layers.lock().unwrap().get(&key);
+        let l = match found {
+            Some(l) => l,
+            None => {
+                let src = self.get(&style.texture)?;
+                self.used
+                    .lock()
+                    .unwrap()
+                    .insert(Path::new(style.texture.trim().trim_start_matches(['\\', '/'])).with_extension("paa").to_string_lossy().to_ascii_lowercase());
+                let mut rgba = src.rgba.clone();
+                for px in rgba.chunks_exact_mut(4) {
+                    px[3] = 255;
+                }
+                let texture = format!("{folder}\\tr_{:016x}_co.paa", fnv(&rgba));
+                let image = Arc::new(Image { width: src.w as u32, height: src.h as u32, rgba });
+                let l = Arc::new(Layered { texture: texture.clone(), material: normal.clone(), made: vec![(texture, image)], materials: Vec::new() });
+                self.layers.lock().unwrap().put(key, l.clone());
+                l
+            }
+        };
+        Some((l.made[0].0.clone(), l.made[0].1.clone(), l.material.clone()))
+    }
+
+    fn road_normal_path(&self, material_path: &str) -> String {
+        let p = self.root.join(material_path.trim().trim_start_matches(['\\', '/']).replace('\\', "/"));
+        if let Ok(bytes) = std::fs::read(&p) {
+            let mat = forest_core::rvmat::material(material_path, &forest_core::rvmat::parse_text(&bytes));
+            for st in &mat.stages {
+                let t = st.texture.trim();
+                if t.to_ascii_lowercase().contains("_nohq") {
+                    return t.trim_start_matches(['\\', '/']).to_string();
+                }
+            }
+        }
+        "#(argb,8,8,3)color(0.5,0.5,1,1,NOHQ)".to_string()
+    }
+
     /// The texture of a surface of the ground, as small as still shows it `pixels` across, and
     /// its mean colour (0 to 1).
     pub(super) fn surface(&self, name: &str, pixels: f64) -> Option<(Arc<Tex>, [f64; 3])> {

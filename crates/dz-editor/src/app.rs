@@ -1965,6 +1965,11 @@ impl App {
         } else {
             SaveParts::ALL
         };
+        if let Some(mut m) = doc.world.mission.take() {
+            let root = self.settings.tools.work_drive.clone();
+            dz_core::road_net::tunnel::sync_mission_triggers(&doc.world, root.is_dir().then_some(root.as_path()), &mut m);
+            doc.world.mission = Some(m);
+        }
         match project::save(&doc.world, &dir, parts).and_then(|_| project::save_mission(&mut doc.world, &dir)) {
             Ok(()) => {
                 doc.dirty = Dirty::default();
@@ -3818,6 +3823,7 @@ impl App {
                         let target = paths.dayz.join("mpmissions").join(format!("dayzOffline.{id}"));
                         job.log(format!("Mission: {}", target.display()));
                         let mut m = (**m).clone();
+                        dz_core::road_net::tunnel::sync_mission_triggers(&w, Some(&opts.root), &mut m);
                         m.write(&target, false, false)?;
                     }
                     None => {
