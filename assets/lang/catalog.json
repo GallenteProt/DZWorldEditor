@@ -509,6 +509,11 @@
   "pl": "Dodaj preset",
   "ru": "Добавить пресет"
  },
+ "Add ring": {
+  "de": "Ring hinzufügen",
+  "pl": "Dodaj pierścień",
+  "ru": "Добавить кольцо"
+ },
  "Add rule": {
   "de": "Regel hinzufügen",
   "pl": "Dodaj regułę",
@@ -8639,6 +8644,11 @@
   "pl": "Obrót prawego skrzydła °",
   "ru": "Поворот правой створки, °"
  },
+ "Ring width m": {
+  "de": "Ringbreite m",
+  "pl": "Szerokość pierścienia m",
+  "ru": "Ширина кольца, м"
+ },
  "Ring Ø{0} m from {1} pieces, kinks of {2}° where they meet": {
   "de": "Ring Ø{0} m aus {1} Stücken, Knicke von {2}° an den Stößen",
   "pl": "Pierścień Ø{0} m z {1} części, załamania {2}° na stykach",
@@ -15673,6 +15683,11 @@
   "de": "Meter von Pfeiler zu Pfeiler.",
   "pl": "Metry od filaru do filaru.",
   "ru": "Метры от опоры до опоры."
+ },
+ "Rings behind the edge, from the edge inwards; the forest itself starts behind the last one.": {
+  "de": "Ringe hinter dem Rand, vom Rand nach innen; der eigentliche Wald beginnt hinter dem letzten.",
+  "pl": "Pierścienie za pasem granicy, od brzegu w głąb; właściwy las zaczyna się za ostatnim.",
+  "ru": "Кольца за полосой опушки, от края вглубь; сам лес начинается за последним."
  },
  "Rise": {
   "de": "Überhöhung",

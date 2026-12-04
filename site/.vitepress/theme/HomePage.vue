@@ -74,7 +74,7 @@ const tabs: ShowcaseTab[] = [
     key: '2',
     label: 'Sculpt',
     img: sculptImg,
-    caption: 'Non-destructive terrain brushes, holes, erosion, terraces and terrain stamps.',
+    caption: 'Non-destructive terrain brushes, holes, rain and landslide erosion, terraces and terrain stamps.',
     statusLeft: 'Mode: Sculpt | Ctrl inverts · Shift smooths',
     statusRight: 'Non-destructive terrain modifiers',
     color: 'var(--dz-kind-terrain)',
@@ -192,7 +192,7 @@ const features: FeatureCard[] = [
     title: 'Terrain & Modifiers',
     category: 'Sculpt',
     color: 'var(--dz-kind-terrain)',
-    desc: 'Sculpting brushes, terrain holes, procedural terrain, hydraulic & thermal erosion, terraces and terrain stamps — all stored as non-destructive modifiers.',
+    desc: 'Sculpting brushes with rain and landslide erosion, terrain holes, procedural terrain, hydraulic & thermal erosion, terraces and terrain stamps, with non-destructive modifiers.',
     link: '/terrain',
     linkLabel: 'Terrain Guide',
   },
@@ -200,7 +200,7 @@ const features: FeatureCard[] = [
     title: 'Surfaces & CfgSurfaces',
     category: 'Paint',
     color: 'var(--dz-kind-layer)',
-    desc: 'Paint up to six surfaces per tile matching DayZ engine limits, read masks from satellite imagery, and create custom map surfaces with grass, sounds and physics.',
+    desc: 'Paint up to six surfaces per tile matching DayZ engine limits, only where height, slope or wetness allow, read masks from satellite imagery, and create custom map surfaces with grass, sounds and physics.',
     link: '/surfaces',
     linkLabel: 'Surfaces Guide',
   },
@@ -216,7 +216,7 @@ const features: FeatureCard[] = [
     title: 'Roads & Railways',
     category: 'Routes',
     color: 'var(--dz-kind-road)',
-    desc: 'Fit roads and railways from vanilla Chernarus, Livonia, Sakhal and Takistan parts with embankments, bridges, crossroads (kr_*), level crossings and roundabouts.',
+    desc: 'Fit roads and railways from vanilla Chernarus, Livonia, Sakhal and Takistan parts with embankments, bridges, crossroads (kr_*), level crossings and roundabouts, or try experimental generated roads with junctions at any angle, bridges and tunnels.',
     link: '/roads',
     linkLabel: 'Roads Guide',
   },
@@ -224,7 +224,7 @@ const features: FeatureCard[] = [
     title: 'Procedural Generators',
     category: 'Content Browser',
     color: 'var(--dz-kind-generator)',
-    desc: 'Populate forests, rivers, ponds, coasts, cliffs, fields, road verges, settlements, fences and power lines, or paint forests by hand with the Forest brush. Share presets and prefabs as .dzwelib packages.',
+    desc: 'Populate forests, rivers, ponds, coasts, cliffs, fields, road verges, road damage zones, settlements, fences and power lines, or paint forests by hand with the Forest brush. Share presets and prefabs as .dzwelib packages.',
     link: '/generators',
     linkLabel: 'Generators Guide',
   },
@@ -329,7 +329,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeyDown))
             <span class="dz-badge">Windows 10 / 11</span>
             <span class="dz-badge">OpenGL 3.3</span>
             <span class="dz-badge">Written in Rust</span>
-            <span class="dz-badge">EN · PL · DE</span>
+            <span class="dz-badge">EN · PL · DE · RU</span>
           </div>
 
           <h1 class="dz-hero-title">DZ World Editor</h1>
@@ -483,7 +483,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeyDown))
                 <div class="dz-req-title">Requirements &amp; Compatibility</div>
                 <p>
                   Windows 10/11 · OpenGL 3.3 GPU · DayZ Tools &amp; <code>P:\</code> drive for models and building.
-                  Supports Terrain Builder import/export, automatic space-saving backups, and English, Polish and German UI.
+                  Supports Terrain Builder import/export, automatic space-saving backups, and English, Polish, German and Russian UI, with dark, light and custom themes.
                 </p>
               </div>
             </div>

@@ -19,8 +19,9 @@ generate forests and rivers, edit the server mission, then build the map and sta
 - **Object placement** from a searchable library of your `P:\` drive, with gizmos, angle snapping, surface snapping ("place on top of objects" and Drop onto surface), snapping objects against each other by their outlines, turning an object with Shift before placing it, hide/isolate selection, painting objects with a brush, a Forest tab that paints forests from forest presets, prefabs, replacing models and undo
 - **Rows of walls and fences**: drag copies out in a row with the copy gizmo, turn them about their joint, join them to the next piece with a gap, copy the direction of another object, and take the copies from an object preset (a broken fence now and then)
 - **Roads and railways** fitted from the game's own parts, with embankments, bridges, level crossings and roundabouts
-- **Every vanilla road type** of Chernarus, Livonia, Sakhal and Takistan, and **crossroads** (`kr_*`) that roads start from or that go into a road
-- **Generators and built-in library** for forests (with orchard, windthrow, tundra and dead forest presets), orchards, vineyards, tree alleys, rivers, ponds, wetlands and marshes, coasts and beaches, cliffs, fields, road verges, railway surroundings, wrecks and road decals, road damage zones, roadblocks and checkpoints, grid areas (cemeteries, parking lots, container yards), trenches, tourist trails, things round buildings, settlements, fences (with closed corners and corner posts), power lines, plus built-in object presets, prefabs and Surface Painting biome presets
+- **Generated roads** (experimental): road models the editor makes itself, with any curve and junctions at any angle, painted lines and signs, bridges, tunnels and railways, see [docs/roads.md](docs/roads.md#generated-roads-experimental)
+- **Every vanilla road type** of Chernarus, Livonia, Sakhal and Takistan, and **crossroads** (`kr_*`) that roads start from or that go into a road, and a **Road catalog** for road types of your own
+- **Generators and built-in library** for forests (with orchard, windthrow, tundra and dead forest presets, rings of other presets behind the edge and conditions of the ground), orchards, vineyards, tree alleys, rivers, ponds, wetlands and marshes, coasts and beaches, cliffs, fields, road verges, railway surroundings, wrecks and road decals, road damage zones, roadblocks and checkpoints, objects on bends such as guardrails, grid areas (cemeteries, parking lots, container yards), trenches, tourist trails, things round buildings, settlements, fences (with closed corners and corner posts), power lines, plus built-in object presets, prefabs and Surface Painting biome presets
 - **Library sharing**: export generators, presets and prefabs as `.dzwelib` files and import them on another computer
 - **Key points** for named places on the map, compatible with Terrain Builder
 - **Map config**: the `CfgWorlds` entry of the map, with its base world, map grid, clutter, sea waves, atmosphere, ambient sound map, navmesh settings and main menu scenes
@@ -71,11 +72,11 @@ You need Windows 10 or 11 and a graphics card with OpenGL 3.3. The model library
 | Key | Tab | What it does |
 | --- | --- | --- |
 | 1 | Select | Select objects (box or lasso), W/E/R/T gizmo, rows of walls and fences, terrain modifier under the selection, prefabs |
-| 2 | Sculpt | Raise, lower, smooth, flatten, noise, ramp, set height, terrain holes and terrain stamps; Ctrl inverts, Shift smooths |
+| 2 | Sculpt | Raise, lower, smooth, flatten, noise, ramp, set height, rain and landslide erosion, terrain holes and terrain stamps; Ctrl inverts, Shift smooths |
 | 3 | Paint | Paint mask surfaces, with layers from `P:\dz\surfaces*`; surfaces from the satellite; the map's own surfaces and layer materials |
 | 4 | Place | Click, paint a zone with a brush, or drag a model from the library |
-| 5 | Forest | Paint forests from forest presets, with max slope, size and a forest edge; the forest generators of the map |
-| 6 | Roads | Roads, railways and objects along a line, by points, live or piece by piece |
+| 5 | Forest | Paint forests from forest presets, with max slope, size, a forest edge and rings behind it; the forest generators of the map |
+| 6 | Roads | Roads, railways and objects along a line, by points, live or piece by piece; generated roads (experimental) |
 | 7 | Shapes | Draw polygons, lines and points that generators can work on |
 | 8 | Key points | Add, move and edit named places |
 | 9 | Satellite | Bake objects and realistic water into the satellite image, clone brush, colour correction, satellite from the mask |
@@ -97,7 +98,7 @@ Generators are in the Content Browser at the bottom of the window. Drop one on a
 | Terrain | Terrain shape (including volcanic island, fjords, sand desert and karst), hydraulic and thermal erosion, terraces, terrain along a line |
 | Surfaces and clean-up | Rule-based surface painting (with biome presets), removing objects by category or name |
 | Landscape | Coast, cliffs and rocks, fields, wetland and marsh |
-| Along roads | Road verges with bushes and signs, railway surroundings, wrecks and road decals, roadblocks and checkpoints, tree alleys, tourist trails |
+| Along roads | Road verges with bushes and signs, railway surroundings, wrecks and road decals, road damage zones, roadblocks and checkpoints, tree alleys, objects on bends (guardrails), tourist trails |
 | Round buildings | Things round the buildings already on the map |
 
 ## Importing
@@ -113,7 +114,8 @@ Binarised worlds (`OPRW`) cannot be opened.
 
 **Build** (F7) exports the map to `P:\<map id>` and binarises its `world`, `data` and `navmesh` folders with AddonBuilder,
 one PBO each, into `P:\Mods\@<map id>\Addons`. The map's own surfaces go into `surfaces.pbo` and its own Central Economy
-(the project's mission) into `ce.pbo`. Anything else in the folder belongs to your mod and is left alone.
+(the project's mission) into `ce.pbo`. Generated roads, bridges and tunnels get PBOs of their own (`generated_roads`,
+`generated_bridges`, `generated_tunnels`). Anything else in the folder belongs to your mod and is left alone.
 
 On the Build tab, **Also built into the mod** adds other folders of the work drive, such as your own buildings: each
 becomes a PBO of its own, binarised or packed as it is. **Signing** signs the PBOs with a `.biprivatekey` made with
@@ -137,8 +139,8 @@ The interval, the number of copies and the folder are in `Edit > Settings > Back
 
 ## Experimental features
 
-The mission editor is turned on with `Edit > Settings > General > Show experimental features`.
-It works, but may still change.
+The mission editor and generated roads are turned on with `Edit > Settings > General > Show experimental features`.
+They work, but may still change.
 
 ## Building from source
 

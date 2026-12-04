@@ -497,6 +497,14 @@ impl Patch {
 
 /// Lists whose elements have ids; the second name is their field of object references.
 const LISTS: [(&str, &str); 3] = [("modifiers", "attached"), ("routes", "objects"), ("generators", "objects")];
+/// The changed generators of kinds added after 0.6.1 travel in a list of their own: older
+/// versions skip it, and would fail on the whole patch with them among `generators`.
+const NEWER_GENERATORS: &str = "newer_generators";
+
+/// The kind of a generator in a patch, when this version knows it.
+fn generator_kind(v: &Value) -> Option<crate::library::GeneratorKind> {
+    serde_json::from_value(v.get("kind")?.clone()).ok()
+}
 /// Parts sent whole. All are merged whole too, but for the generated roads: see [`roads`].
 const PARTS: [&str; 7] = ["surfaces", "shapes", "keypoints", "holes", "road_parts", "custom_roads", "road_net"];
 
@@ -842,9 +850,16 @@ pub fn diff(base: &World, base_dir: Option<&Path>, now: &World, now_dir: Option<
     body.removed.sort();
     summary.objects_removed = body.removed.len();
     for (name, _) in LISTS {
-        let (set, removed) = list_diff(&list_values(base, name), &list_values(now, name), id_of);
+        let (mut set, removed) = list_diff(&list_values(base, name), &list_values(now, name), id_of);
         if !set.is_empty() || !removed.is_empty() {
             summary.other.push(name.to_string());
+            if name == "generators" {
+                let (newer, rest): (Vec<Value>, Vec<Value>) = set.into_iter().partition(|v| generator_kind(v).is_some_and(|k| k.is_newer()));
+                set = rest;
+                if !newer.is_empty() {
+                    body.lists.insert(NEWER_GENERATORS.to_string(), ListDiff { set: newer, removed: Vec::new() });
+                }
+            }
             body.lists.insert(name.to_string(), ListDiff { set, removed });
         }
     }
@@ -1305,9 +1320,14 @@ pub fn merge(base: &World, patch: &Patch, mine: &mut World, dirs: Dirs, choices:
     // Modifiers, roads and generators by id, after the objects they refer to.
     for (name, _) in LISTS {
         let Some(d) = b.lists.get(name) else { continue };
+        let mut set = d.set.clone();
+        if let Some(newer) = b.lists.get(NEWER_GENERATORS).filter(|_| name == "generators") {
+            // Not those of a version later than this one.
+            set.extend(newer.set.iter().filter(|v| generator_kind(v).is_some()).cloned());
+        }
         let mut list = list_values(mine, name);
         let by_author = |v: &Value| owner_default(&author_of(mine, id_of(v)), author);
-        if merge_list(name, &list_values(base, name), &mut list, &d.set, &d.removed, id_of, name_of, place_of, by_author, choices, &mut out) {
+        if merge_list(name, &list_values(base, name), &mut list, &set, &d.removed, id_of, name_of, place_of, by_author, choices, &mut out) {
             set_list(mine, name, list, &mine_ids)?;
             out.taken.other.push(name.to_string());
         }
@@ -1951,10 +1971,11 @@ fn diff_from_patch(patch: &Patch, file: PathBuf, world: &World) -> PatchMapDiff 
 
     let mut elements = Vec::new();
     for (list, diff) in &b.lists {
+        let list = if list == NEWER_GENERATORS { "generators" } else { list.as_str() };
         for v in &diff.set {
             if let Some(p) = place_of(v) {
                 let name = v.get("name").and_then(Value::as_str).unwrap_or("");
-                let label = if name.is_empty() { list.clone() } else { format!("{list}: {name}") };
+                let label = if name.is_empty() { list.to_string() } else { format!("{list}: {name}") };
                 grow_rect(&mut bounds, [p[0], p[1], p[0], p[1]]);
                 elements.push((p, label));
             }

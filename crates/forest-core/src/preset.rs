@@ -248,6 +248,45 @@ pub struct EdgeSettings {
     /// Udział pasa zajęty przez placki (0..1).
     #[serde(default = "default_patch_cover")]
     pub patch_cover: f64,
+    /// Further rings of the forest behind the band, from the edge inwards: (width in metres,
+    /// what grows there). The forest itself starts behind the last one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rings: Vec<(f64, MixEntry)>,
+}
+
+/// A part of a forest by how far it lies from the edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Band {
+    /// The band along the edge.
+    Edge,
+    /// One of the rings behind it.
+    Ring(usize),
+    /// The forest itself.
+    Forest,
+}
+
+/// Over how many metres one ring passes into the next: never more than the thinnest is wide, so
+/// each of them has a place of its own.
+pub fn ring_blend(blend: f64, widths: &[f64]) -> f64 {
+    widths.iter().copied().fold(blend, f64::min).max(0.0)
+}
+
+/// What grows `depth` metres inside the edge of a forest with rings of `widths` behind a band of
+/// `edge`. `pick` is a random number from 0 to 1, which mixes neighbours where they meet.
+pub fn band_at(edge: f64, blend: f64, widths: &[f64], depth: f64, pick: f64) -> Band {
+    let blend = ring_blend(blend, widths);
+    let (mut start, mut found) = (edge, Band::Edge);
+    for k in 0..=widths.len() {
+        let t = if blend > 0.0 { ((depth - start) / blend).clamp(0.0, 1.0) } else { f64::from(u8::from(depth >= start)) };
+        if t * t * (3.0 - 2.0 * t) <= pick {
+            break;
+        }
+        match widths.get(k) {
+            Some(w) => (found, start) = (Band::Ring(k), start + w),
+            None => found = Band::Forest,
+        }
+    }
+    found
 }
 
 fn default_patch_cover() -> f64 {
@@ -257,7 +296,13 @@ fn default_patch_cover() -> f64 {
 impl EdgeSettings {
     /// Jak głęboko w las sięga pas [m].
     pub fn inner_reach(&self) -> f64 {
+        if !self.rings.is_empty() {
+            return self.band_width_m + ring_blend(self.blend_inside_m, &self.ring_widths());
+        }
         if self.outside_m.is_some() { self.band_width_m + self.blend_inside_m.max(0.0) } else { self.band_width_m }
+    }
+    pub fn ring_widths(&self) -> Vec<f64> {
+        self.rings.iter().map(|r| r.0).collect()
     }
     /// Głębokość narastania gęstości lasu od krawędzi [m].
     pub fn fill_blend(&self) -> f64 {
@@ -294,6 +339,7 @@ impl Default for EdgeSettings {
             outside_m: None,
             patch_size_m: 0.0,
             patch_cover: 0.5,
+            rings: Vec::new(),
         }
     }
 }
@@ -608,6 +654,9 @@ impl ForestProject {
         fn remap_edges(e: &mut EdgeSettings, removed: usize) {
             remap(&mut e.species_weights, removed);
             remap_mix(&mut e.preset_mix, removed);
+            for (_, r) in &mut e.rings {
+                remap(&mut r.species_weights, removed);
+            }
         }
 
         if removed >= self.species.len() {
@@ -940,7 +989,7 @@ fn check_edge_settings(
         check_weights(&e.species_weights, species_len)
             .map_err(|er| format!("{ctx}: {er}"))?;
     }
-    for m in &e.preset_mix {
+    for m in e.preset_mix.iter().chain(e.rings.iter().map(|r| &r.1)) {
         check_weights(&m.species_weights, species_len)
             .map_err(|er| format!("{ctx} (mix '{0}'): {er}", m.name))?;
     }

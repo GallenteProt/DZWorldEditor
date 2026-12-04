@@ -157,6 +157,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         use_areas: true,
         // demo pasa granicznego: krzewy wzdłuż krawędzi lasu, wtapiane i poszarpane
         edges: EdgeSettings {
+            rings: Vec::new(),
             enabled: true,
             band_width_m: 18.0,
             density_per_ha: 140.0,

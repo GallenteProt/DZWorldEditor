@@ -60,12 +60,16 @@ To plant a forest by hand instead, use the brush of the **Forest** tab (key `5`)
 options as the forest generator, and the tab also lists the forest generators of the map and the
 forest presets to drag onto a shape. See [Forest](objects.md#forest).
 
-The rules of Surface painting and of the Scatter generator have **More conditions** besides height
-and slope: hollows and ridges (how far the ground lies below the ground round it), wetness (where
-water runs and gathers), and the distance to water and to roads, each with ragged edges if wanted.
-Moss in wet hollows, reeds along the water, dry grass on the crests, verges by the roads. Surface
-painting also includes **Biome presets** (Central Europe, Summer, Winter & Volcanic, Desert, Alpine)
-that match your existing layers automatically and can add any missing vanilla layers for you.
+The Forest generator can grow rings of other presets behind its edge, see
+[Forest edge](objects.md#forest).
+
+The rules of Surface painting, the Scatter generator and the Forest generator have **More
+conditions** besides height and slope: hollows and ridges (how far the ground lies below the ground
+round it), wetness (where water runs and gathers), and the distance to water and to roads, each with
+ragged edges if wanted. Moss in wet hollows, reeds along the water, dry grass on the crests, verges
+by the roads. Surface painting also includes **Biome presets** (Central Europe, Summer, Winter &
+Volcanic, Desert, Alpine) that match your existing layers automatically and can add any missing
+vanilla layers for you.
 
 | Generators | |
 | --- | --- |
@@ -117,7 +121,8 @@ that match your existing layers automatically and can add any missing vanilla la
   wrecks** turns them all (for models that face another way), and the random turn of cars in a
   jam and on the verge can be set. **Most metres from the middle** limits how far decals lie from
   the middle of the road, and **Keep decals inside the road** keeps wide ones nearer the middle so
-  their edges stay on the road.
+  their edges stay on the road. **Debris** throws rubble and other models beside the road: how many
+  **Per km**, **Nearest to the middle m** and **Furthest from the middle m**.
 * **Things round buildings** dresses the buildings already on the map by their kind: woodpiles,
   bins and kennels at houses, pallets, barrels and tyres at works, sandbags and crates at military
   buildings, hay and logs at farms. Some stand against the walls, along them, the others free

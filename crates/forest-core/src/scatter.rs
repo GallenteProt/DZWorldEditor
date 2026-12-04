@@ -13,7 +13,7 @@ use rand::prelude::*;
 use crate::geojson::{point_in_polygon, point_ring_distance, GeoJsonData, Polygon};
 use crate::heightmap::AscHeightmap;
 use crate::mask::{MaskImage, Rgb8};
-use crate::preset::{ElevationMode, ForestProject, MixEntry};
+use crate::preset::{band_at, Band, EdgeSettings, ElevationMode, ForestProject, MixEntry};
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct PlacedObject {
@@ -410,36 +410,33 @@ fn make_px_cand_blend<'a>(
     }
 }
 
-/// Odległość każdego piksela strefy od najbliższej krawędzi tej strefy [piks],
-/// ograniczona do `max_px` (BFS wieloźródłowy per strefa).
+/// Odległość pikseli `pixels` od najbliższej krawędzi ich strefy [piks],
+/// ograniczona do `max_px` (BFS wieloźródłowy po pikselach tej samej strefy).
 fn mask_edge_depth(
     width: u32,
     height: u32,
     zone_id: &[u8],
+    pixels: impl Iterator<Item = u32>,
     max_px: usize,
 ) -> HashMap<u32, u8> {
+    use std::collections::hash_map::Entry;
     let mut dist: HashMap<u32, u8> = HashMap::new();
     let mut frontier: Vec<u32> = Vec::new();
     let w = width as usize;
 
-    for y in 0..height {
-        for x in 0..width {
-            let i = (y * width + x) as usize;
-            let c = zone_id[i];
-            if c == 255 {
-                continue;
-            }
-            let edge = x == 0
-                || y == 0
-                || x + 1 >= width
-                || y + 1 >= height
-                || zone_id[i - 1] != c
-                || zone_id[i + 1] != c
-                || zone_id[i - w] != c
-                || zone_id[i + w] != c;
-            if edge && dist.insert(i as u32, 0).is_none() {
-                frontier.push(i as u32);
-            }
+    for idx in pixels {
+        let (x, y, i) = (idx % width, idx / width, idx as usize);
+        let c = zone_id[i];
+        let edge = x == 0
+            || y == 0
+            || x + 1 >= width
+            || y + 1 >= height
+            || zone_id[i - 1] != c
+            || zone_id[i + 1] != c
+            || zone_id[i - w] != c
+            || zone_id[i + w] != c;
+        if edge && dist.insert(idx, 0).is_none() {
+            frontier.push(idx);
         }
     }
 
@@ -449,25 +446,20 @@ fn mask_edge_depth(
         }
         let mut next = Vec::new();
         for &idx in &frontier {
-            let x = idx % width;
-            let y = idx / width;
-            let ci = idx as usize;
-            let cz = zone_id[ci];
-            let mut neigh: [Option<usize>; 4] = [None; 4];
-            if x > 0 {
-                neigh[0] = Some(ci - 1);
-            }
-            if x + 1 < width {
-                neigh[1] = Some(ci + 1);
-            }
-            if y > 0 {
-                neigh[2] = Some(ci - w);
-            }
-            if y + 1 < height {
-                neigh[3] = Some(ci + w);
-            }
+            let (x, y, i) = (idx % width, idx / width, idx as usize);
+            let neigh = [
+                (x > 0).then(|| i - 1),
+                (x + 1 < width).then(|| i + 1),
+                (y > 0).then(|| i - w),
+                (y + 1 < height).then(|| i + w),
+            ];
             for n in neigh.into_iter().flatten() {
-                if zone_id[n] == cz && dist.insert(n as u32, (level + 1) as u8).is_none() {
+                if zone_id[n] != zone_id[i] {
+                    continue;
+                }
+                // Piksel już policzony zachowuje swoją (mniejszą) odległość.
+                if let Entry::Vacant(e) = dist.entry(n as u32) {
+                    e.insert((level + 1) as u8);
                     next.push(n as u32);
                 }
             }
@@ -478,68 +470,18 @@ fn mask_edge_depth(
     dist
 }
 
-// --- Pas graniczny na masce (dylatacja BFS po pikselach strefy) ----------------
+// --- Pas graniczny na masce ----------------------------------------------------
 
 fn mask_edge_band(
     width: u32,
     height: u32,
     zone_id: &[u8],
-    zi: u8,
     zone_pixels: &[u32],
     band_px: usize,
 ) -> Vec<(u32, u8)> {
-    let mut dist: HashMap<u32, u8> = HashMap::new();
-    let mut frontier: Vec<u32> = Vec::new();
-
-    for &idx in zone_pixels {
-        let x = idx % width;
-        let y = idx / width;
-        let i = idx as usize;
-        let edge = x == 0
-            || y == 0
-            || x + 1 >= width
-            || y + 1 >= height
-            || zone_id[i - 1] != zi
-            || zone_id[i + 1] != zi
-            || zone_id[i - width as usize] != zi
-            || zone_id[i + width as usize] != zi;
-        if edge && dist.insert(idx, 0).is_none() {
-            frontier.push(idx);
-        }
-    }
-
-    for level in 0..band_px {
-        if frontier.is_empty() {
-            break;
-        }
-        let mut next = Vec::new();
-        for &idx in &frontier {
-            let x = idx % width;
-            let y = idx / width;
-            let mut neigh: [Option<usize>; 4] = [None; 4];
-            if x > 0 {
-                neigh[0] = Some(idx as usize - 1);
-            }
-            if x + 1 < width {
-                neigh[1] = Some(idx as usize + 1);
-            }
-            if y > 0 {
-                neigh[2] = Some(idx as usize - width as usize);
-            }
-            if y + 1 < height {
-                neigh[3] = Some(idx as usize + width as usize);
-            }
-            for n in neigh.into_iter().flatten() {
-                if zone_id[n] == zi && dist.insert(n as u32, (level + 1) as u8).is_none() {
-                    next.push(n as u32);
-                }
-            }
-        }
-        frontier = next;
-    }
-
     // Kandydaci są losowani po indeksie tej listy, a kolejność iteracji HashMap
     // zmienia się przy każdym uruchomieniu — bez sortowania seed nic by nie znaczył.
+    let dist = mask_edge_depth(width, height, zone_id, zone_pixels.iter().copied(), band_px);
     let mut band: Vec<(u32, u8)> = dist.into_iter().collect();
     band.sort_unstable_by_key(|(idx, _)| *idx);
     band
@@ -673,6 +615,71 @@ fn area_color_for_entry(area_cf: Option<&crate::preset::ColorFilter>, e: Option<
         .unwrap_or_else(|| (Vec::new(), 0, false))
 }
 
+/// Keeps a source of plants to its part of a forest that has rings.
+#[derive(Clone)]
+struct Gate {
+    edge: f64,
+    blend: f64,
+    widths: Vec<f64>,
+    band: Band,
+    /// The share of the ground the part takes up.
+    share: f64,
+}
+
+impl Gate {
+    fn allows(&self, depth: f64, rng: &mut StdRng) -> bool {
+        band_at(self.edge, self.blend, &self.widths, depth, rng.gen()) == self.band
+    }
+}
+
+/// The gates of a forest with rings, the forest itself first and then each ring, or none without
+/// rings. `depths` are the depths of places spread evenly over its ground.
+fn ring_gates(e: &EdgeSettings, depths: impl FnOnce() -> Vec<f64>) -> Vec<Gate> {
+    if !e.enabled || e.rings.is_empty() {
+        return Vec::new();
+    }
+    let (edge, blend, widths) = (e.band_width_m, e.blend_inside_m, e.ring_widths());
+    let depths = depths();
+    let mut found = vec![0usize; widths.len() + 1];
+    for (i, d) in depths.iter().enumerate() {
+        match band_at(edge, blend, &widths, *d, (i as f64 * 0.618_033_988_75).fract()) {
+            Band::Forest => found[0] += 1,
+            Band::Ring(k) => found[k + 1] += 1,
+            Band::Edge => {}
+        }
+    }
+    found
+        .iter()
+        .enumerate()
+        .map(|(i, n)| Gate {
+            edge,
+            blend,
+            widths: widths.clone(),
+            band: if i == 0 { Band::Forest } else { Band::Ring(i - 1) },
+            share: *n as f64 / depths.len().max(1) as f64,
+        })
+        .collect()
+}
+
+/// How deep places spread evenly over a polygon lie inside its wandering edge.
+fn polygon_depths(poly: &Polygon, ring: &[[f64; 2]], area_m2: f64, wob: &dyn Fn(f64, f64) -> f64) -> Vec<f64> {
+    let (x0, y0, x1, y1) = bbox_of(ring);
+    let step = (area_m2 / (area_m2 / 10.0).clamp(200.0, 4000.0)).sqrt().max(0.1);
+    let mut out = Vec::new();
+    let mut y = y0 + step / 2.0;
+    while y < y1 {
+        let mut x = x0 + step / 2.0;
+        while x < x1 {
+            if point_in_polygon(poly, x, y) {
+                out.push(point_ring_distance(x, y, ring) - wob(x, y));
+            }
+            x += step;
+        }
+        y += step;
+    }
+    out
+}
+
 #[allow(clippy::too_many_arguments)]
 fn push_area_interior_job<'a>(
     jobs: &mut Vec<Job<'a>>,
@@ -696,11 +703,12 @@ fn push_area_interior_job<'a>(
     cf_tol: u32,
     cf_invert: bool,
     perlin: Option<(usize, Vec<f32>, f64, u64)>,
+    gate: Option<Gate>,
 ) {
     if species_weights.is_empty() || density_per_ha <= 0.0 {
         return;
     }
-    let eff_area = (area_m2 * area_frac).max(0.0);
+    let eff_area = (area_m2 * area_frac * gate.as_ref().map_or(1.0, |g| g.share)).max(0.0);
     let target = (eff_area / 10_000.0 * f64::from(density_per_ha)).round() as usize;
     if target == 0 || eff_area <= 0.0 {
         return;
@@ -723,8 +731,13 @@ fn push_area_interior_job<'a>(
                 let inside = point_in_polygon(&poly, x, y);
                 let dist = point_ring_distance(x, y, &ring);
                 let signed = if inside { dist } else { -dist };
-                if signed > wob(x, y) {
-                    if blend_in > 0.0 && signed >= 0.0 && signed < blend_in {
+                let line = wob(x, y);
+                if signed > line {
+                    if let Some(g) = &gate {
+                        if !g.allows(signed - line, rng) {
+                            continue;
+                        }
+                    } else if blend_in > 0.0 && signed >= 0.0 && signed < blend_in {
                         let t = (signed / blend_in).clamp(0.0, 1.0);
                         if rng.gen::<f64>() > smoothstep(t) {
                             continue;
@@ -1071,10 +1084,17 @@ pub fn generate(
     // mapa głębokości od krawędzi (wtapianie pasa w głąb stref z maski)
     // blend_inside_m działa niezależnie od edges.enabled
     let blend_inside = project.edges.fill_blend();
-    let blend_depth: Option<HashMap<u32, u8>> = if blend_inside > 0.0 {
+    // Rings need the depth as far as the last of them reaches, the wandering of the edge included.
+    let ringed = project.edges.enabled && !project.edges.rings.is_empty();
+    let depth_m = if ringed {
+        project.edges.inner_reach() + project.edges.ring_widths().iter().sum::<f64>() + jag
+    } else {
+        blend_inside
+    };
+    let blend_depth: Option<HashMap<u32, u8>> = if depth_m > 0.0 {
         mask.map(|m| {
-            let max_px = ((blend_inside / ps).ceil() as usize).clamp(1, 255);
-            mask_edge_depth(m.width, m.height, &zone_id, max_px)
+            let max_px = ((depth_m / ps).ceil() as usize).clamp(1, 255);
+            mask_edge_depth(m.width, m.height, &zone_id, zone_pixels.iter().flatten().copied(), max_px)
         })
     } else {
         None
@@ -1106,6 +1126,61 @@ pub fn generate(
     if project.use_mask_zones {
         for (zi, zp) in zone_pixels.iter().enumerate() {
             let zone = &project.zones[zi];
+            let gates = match &blend_depth {
+                Some(map) if ringed => ring_gates(&project.edges, || {
+                    let w = mask.unwrap().width;
+                    zp.iter()
+                        .step_by((zp.len() / 100_000).max(1))
+                        .map(|i| {
+                            let (x, y) = ((f64::from(i % w) + 0.5) * ps, size - (f64::from(i / w) + 0.5) * ps);
+                            map.get(i).map_or(f64::MAX, |d| (f64::from(*d) + 0.5) * ps + wob(x, y))
+                        })
+                        .collect()
+                }),
+                _ => Vec::new(),
+            };
+            // The forest itself, then its rings, each on its share of the zone.
+            for (gi, gate) in gates.iter().enumerate() {
+                let (label, density, weights) = match gi.checked_sub(1).map(|k| &project.edges.rings[k].1) {
+                    None => (zone.label.clone(), zone.density_per_ha, &zone.species_weights),
+                    Some(r) => (format!("{} · {}", zone.label, r.name), r.density_per_ha, &r.species_weights),
+                };
+                let area_m2 = zp.len() as f64 * pixel_area * gate.share;
+                let target = (area_m2 / 10_000.0 * f64::from(density)).round() as usize;
+                if target == 0 || weights.is_empty() {
+                    continue;
+                }
+                let d = plan_min_dist(project.spacing_multiplier, area_m2, target);
+                max_min_dist = max_min_dist.max(d);
+                total_target += target;
+                let map = blend_depth.as_ref().unwrap();
+                // A ring is a small part of a large zone: only pixels near the edge are tried.
+                let set: Vec<u32> = if gi == 0 { zp.clone() } else { zp.iter().copied().filter(|i| map.contains_key(i)).collect() };
+                let (width, gate, wob) = (mask.unwrap().width, gate.clone(), wob.clone());
+                jobs_mask.push(Job {
+                    label,
+                    target,
+                    min_dist: d,
+                    cum: cumulative(weights),
+                    source_index: zi,
+                    is_edge: false,
+                    cand: Box::new(move |rng: &mut StdRng| {
+                        for _ in 0..24 {
+                            let idx = set[rng.gen_range(0..set.len())];
+                            let x = (f64::from(idx % width) + rng.gen_range(0.0..1.0)) * ps;
+                            let y = size - (f64::from(idx / width) + rng.gen_range(0.0..1.0)) * ps;
+                            let depth = map.get(&idx).map_or(f64::MAX, |d| (f64::from(*d) + rng.gen_range(0.0..1.0)) * ps + wob(x, y));
+                            if gate.allows(depth, rng) {
+                                return Some((x, y));
+                            }
+                        }
+                        None
+                    }),
+                });
+            }
+            if ringed {
+                continue;
+            }
             let area_m2 = zp.len() as f64 * pixel_area;
             let target =
                 (area_m2 / 10_000.0 * f64::from(zone.density_per_ha)).round() as usize;
@@ -1181,6 +1256,36 @@ pub fn generate(
             let bbox = (min_x, min_y, max_x, max_y);
             let src_idx = nz + ai;
             let spacing = project.spacing_multiplier;
+            let gates = ring_gates(eff_edges, || polygon_depths(&poly, ring, area_m2, &*wob_a));
+            let forest_gate = gates.first().cloned();
+            for (gate, (_, plants)) in gates.iter().skip(1).zip(&eff_edges.rings) {
+                let (cf_samples, cf_tol, cf_invert) =
+                    area_color_for_entry(area.color_filter.as_ref(), None);
+                push_area_interior_job(
+                    &mut jobs_per_area[ai],
+                    &mut total_target,
+                    &mut max_min_dist,
+                    spacing,
+                    format!("{} · {}", area.label, plants.name),
+                    src_idx,
+                    plants.density_per_ha,
+                    &plants.species_weights,
+                    area_m2,
+                    1.0,
+                    poly.clone(),
+                    ring.clone(),
+                    bbox,
+                    wob_a.clone(),
+                    0.0,
+                    satellite,
+                    size,
+                    cf_samples,
+                    cf_tol,
+                    cf_invert,
+                    None,
+                    Some(gate.clone()),
+                );
+            }
 
             let mixing: Vec<&MixEntry> = if area.mix_spatial {
                 area.preset_mix
@@ -1241,6 +1346,7 @@ pub fn generate(
                         cf_tol,
                         cf_invert,
                         perlin,
+                        forest_gate.clone(),
                     );
                 }
                 if let Some((dens, weights)) = blend_mix_entries(&standard) {
@@ -1268,6 +1374,7 @@ pub fn generate(
                         cf_tol,
                         cf_invert,
                         None,
+                        forest_gate,
                     );
                 }
             } else {
@@ -1298,6 +1405,7 @@ pub fn generate(
                     cf_tol,
                     cf_invert,
                     None,
+                    forest_gate,
                 );
             }
         }
@@ -1326,7 +1434,7 @@ pub fn generate(
                         continue;
                     }
                     let band_set =
-                        mask_edge_band(m.width, m.height, &zone_id, zi as u8, zp, band_px);
+                        mask_edge_band(m.width, m.height, &zone_id, zp, band_px);
                     if !band_set.is_empty() {
                         edge_bands.push((zi, band_set));
                     }
@@ -2430,6 +2538,7 @@ mod tests {
         let mut proj = zone_project(&[green]);
         proj.zones[0].species_weights = vec![(0, 1.0)]; // a_1f tylko wnętrze
         proj.edges = EdgeSettings {
+            rings: Vec::new(),
             enabled: true,
             band_width_m: 40.0,
             density_per_ha: 900.0,
@@ -2502,6 +2611,7 @@ mod tests {
             ..Default::default()
         });
         proj.edges = EdgeSettings {
+            rings: Vec::new(),
             enabled: true,
             band_width_m: 25.0,
             density_per_ha: 900.0,
@@ -2523,6 +2633,67 @@ mod tests {
         }
     }
 
+    /// A forest of species 0 with two rings of species 1 behind its edge: 20 m thin, 30 m dense.
+    fn ringed(p: &mut ForestProject) {
+        let plants = |name: &str, density_per_ha: f32| MixEntry { name: name.into(), density_per_ha, species_weights: vec![(1, 1.0)], ..Default::default() };
+        p.edges = EdgeSettings {
+            enabled: true,
+            band_width_m: 10.0,
+            density_per_ha: 1.0,
+            species_weights: vec![(1, 1.0)],
+            jagged_m: 0.0,
+            blend_inside_m: 0.0,
+            outside_m: Some(0.0),
+            rings: vec![(20.0, plants("thin", 50.0)), (30.0, plants("dense", 300.0))],
+            ..Default::default()
+        };
+    }
+
+    /// Plants a hectare of `model` between two depths of the square 300..700.
+    fn per_ha(objs: &[PlacedObject], model: &str, from: f64, to: f64) -> f64 {
+        let depth = |o: &PlacedObject| (o.x - 300.0).min(700.0 - o.x).min(o.y - 300.0).min(700.0 - o.y);
+        let n = objs.iter().filter(|o| o.model == model && (from..to).contains(&depth(o))).count();
+        n as f64 * 10_000.0 / ((400.0 - 2.0 * from).powi(2) - (400.0 - 2.0 * to).powi(2))
+    }
+
+    #[test]
+    fn rings_follow_the_edge_of_shapes_and_mask_zones() {
+        let mut area = zone_project(&[]);
+        area.zones.clear();
+        area.areas.push(AreaDef { species_weights: vec![(0, 1.0)], ..sharp_area("a", square_ring(300.0, 300.0, 700.0, 700.0), 200.0) });
+        ringed(&mut area);
+        let green = Rgb8([0, 255, 0]);
+        let mut zone = zone_project(&[green]);
+        (zone.zones[0].species_weights, zone.zones[0].density_per_ha) = (vec![(0, 1.0)], 200.0);
+        ringed(&mut zone);
+        let side = 500;
+        let k = side as f64 / zone.map_size_m;
+        let (a, b) = ((300.0 * k) as u32, (700.0 * k) as u32);
+        let mask = mask_with_rect(side, side, (a, a, b - a, b - a), green);
+        let (forest, plants) = (area.species[0].model.clone(), area.species[1].model.clone());
+        for (p, m) in [(&area, None), (&zone, Some(&mask))] {
+            let (objs, _) = generate(p, m, None, None, None, &|_| {}).unwrap();
+            // The forest keeps to the middle, at its own density; a pixel of the mask is 2 m.
+            assert!(per_ha(&objs, &forest, 0.0, 57.0) < 1.0);
+            assert!((per_ha(&objs, &forest, 63.0, 199.0) - 200.0).abs() < 25.0, "{}", per_ha(&objs, &forest, 63.0, 199.0));
+            assert!((per_ha(&objs, &plants, 13.0, 27.0) - 50.0).abs() < 20.0, "{}", per_ha(&objs, &plants, 13.0, 27.0));
+            assert!((per_ha(&objs, &plants, 33.0, 57.0) - 300.0).abs() < 45.0, "{}", per_ha(&objs, &plants, 33.0, 57.0));
+            assert!(per_ha(&objs, &plants, 63.0, 199.0) < 1.0);
+        }
+    }
+
+    #[test]
+    fn rings_pass_into_each_other_and_each_has_its_place() {
+        use crate::preset::{band_at, Band};
+        let at = |d: f64, u: f64| band_at(10.0, 40.0, &[20.0, 30.0], d, u);
+        for i in 0..100 {
+            let u = f64::from(i) / 100.0;
+            // The blend is cut to the thinnest ring, so behind it each ring is all there is.
+            assert_eq!([at(9.0, u), at(30.0, u), at(50.0, u), at(80.0, u)], [Band::Edge, Band::Ring(0), Band::Ring(1), Band::Forest]);
+        }
+        assert_eq!((at(20.0, 0.2), at(20.0, 0.8)), (Band::Ring(0), Band::Edge));
+    }
+
     #[test]
     fn area_own_edge_without_species_is_clear_error_not_panic() {
         // regresja: własna granica bez gatunków kończyła się paniką wątku
@@ -2538,6 +2709,7 @@ mod tests {
             polygon: square_ring(300.0, 300.0, 700.0, 700.0),
             preset_mix: Vec::new(),
             edges: Some(EdgeSettings {
+                rings: Vec::new(),
                 enabled: true,
                 band_width_m: 25.0,
                 density_per_ha: 900.0,
@@ -2566,6 +2738,7 @@ mod tests {
         let mut proj = zone_project(&[green]);
         proj.zones[0].species_weights = vec![(0, 1.0)]; // a_1f tylko wnętrze
         proj.edges = EdgeSettings {
+            rings: Vec::new(),
             enabled: true,
             band_width_m: 40.0,
             density_per_ha: 160.0, // ignorowane, gdy miks gotowy
@@ -2763,6 +2936,7 @@ mod tests {
         let mut proj = zone_project(&[green]);
         proj.zones[0].species_weights = vec![(0, 1.0)];
         proj.edges = EdgeSettings {
+            rings: Vec::new(),
             enabled: true,
             band_width_m: 50.0,
             density_per_ha: 1200.0,
@@ -2822,6 +2996,7 @@ mod tests {
             preset_mix: Vec::new(),
             edges: if own {
                 Some(EdgeSettings {
+                    rings: Vec::new(),
                     enabled: true,
                     band_width_m: 25.0,
                     density_per_ha: 1500.0,
