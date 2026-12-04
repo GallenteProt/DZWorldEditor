@@ -60,12 +60,16 @@ To plant a forest by hand instead, use the brush of the **Forest** tab (key `5`)
 options as the forest generator, and the tab also lists the forest generators of the map and the
 forest presets to drag onto a shape. See [Forest](objects.md#forest).
 
-The rules of Surface painting and of the Scatter generator have **More conditions** besides height
-and slope: hollows and ridges (how far the ground lies below the ground round it), wetness (where
-water runs and gathers), and the distance to water and to roads, each with ragged edges if wanted.
-Moss in wet hollows, reeds along the water, dry grass on the crests, verges by the roads. Surface
-painting also includes **Biome presets** (Central Europe, Summer, Winter & Volcanic, Desert, Alpine)
-that match your existing layers automatically and can add any missing vanilla layers for you.
+The Forest generator can grow rings of other presets behind its edge, see
+[Forest edge](objects.md#forest).
+
+The rules of Surface painting, the Scatter generator and the Forest generator have **More
+conditions** besides height and slope: hollows and ridges (how far the ground lies below the ground
+round it), wetness (where water runs and gathers), and the distance to water and to roads, each with
+ragged edges if wanted. Moss in wet hollows, reeds along the water, dry grass on the crests, verges
+by the roads. Surface painting also includes **Biome presets** (Central Europe, Summer, Winter &
+Volcanic, Desert, Alpine) that match your existing layers automatically and can add any missing
+vanilla layers for you.
 
 | Generators | |
 | --- | --- |

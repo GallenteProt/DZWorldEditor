@@ -2,8 +2,8 @@
 //! paints, with the options of the forest generator ([`ForestGen`]) that make sense for a brush:
 //! the size of the trees, clearings, the steepest slope, the margin from the edges of the map, more
 //! presets planted under the trees, the places kept free of trees, and the edge of the painted
-//! zone (a wandering line, a band with its own density, patches and presets, and the forest growing
-//! to full density behind it).
+//! zone (a wandering line, a band with its own density, patches and presets, rings behind it, and
+//! the forest growing to full density behind them).
 //!
 //! The edge is worked out for everything painted since the forest was chosen (the editor keeps
 //! those strokes together), so strokes join without seams; where a stroke meets trees that were
@@ -11,6 +11,7 @@
 use crate::assets::AssetIndex;
 use crate::library::ForestGen;
 use crate::noise::Perlin;
+use forest_core::preset::{band_at, Band};
 
 /// The trees of a forest preset, to plant one at a time. Each tree is chosen by the weights of
 /// the preset and gets a size in the range of its species, as the forest generator gives it.
@@ -109,6 +110,8 @@ pub enum EdgeFate {
     Inside,
     /// In the edge band: it stays, from an edge preset when there is one.
     Edge,
+    /// In one of the rings behind the band: it stays, from the preset of the ring.
+    Ring(usize),
     /// Outside the line of the forest, or thinned out: it goes.
     Gone,
 }
@@ -124,7 +127,8 @@ fn wander(g: &ForestGen, p: [f32; 2], noise: &Perlin) -> f32 {
 }
 
 /// What becomes of a tree of the forest at `p`, `depth` metres inside the outline of what was
-/// painted. The brush plants `density_per_ha` trees, against which the edge density is taken.
+/// painted. The brush plants `density_per_ha` trees, against which the densities of the edge and of
+/// the rings are taken.
 pub fn edge_fate(g: &ForestGen, density_per_ha: f32, p: [f32; 2], depth: f32, noise: &Perlin) -> EdgeFate {
     let e = &g.project.edges;
     let d = depth - wander(g, p, noise);
@@ -136,7 +140,18 @@ pub fn edge_fate(g: &ForestGen, density_per_ha: f32, p: [f32; 2], depth: f32, no
     }
     let chance = chance(p);
     let width = e.band_width_m.max(0.0) as f32;
-    if d < width {
+    let widths: Vec<f64> = g.rings.iter().map(|r| f64::from(r.width_m)).collect();
+    // Which band a tree falls in is drawn apart from whether it is thinned out.
+    let band = match widths.len() {
+        0 if d < width => Band::Edge,
+        0 => Band::Forest,
+        _ => band_at(f64::from(width), e.blend_inside_m, &widths, f64::from(d), f64::from(self::chance([p[1], p[0]]))),
+    };
+    if let Band::Ring(k) = band {
+        let share = g.rings[k].density_per_ha / density_per_ha.max(1e-3);
+        return if chance < share { EdgeFate::Ring(k) } else { EdgeFate::Gone };
+    }
+    if band == Band::Edge {
         // The band grows in patches, when it has them.
         if e.patch_size_m > 0.0 {
             let s = e.patch_size_m as f32;
@@ -150,7 +165,7 @@ pub fn edge_fate(g: &ForestGen, density_per_ha: f32, p: [f32; 2], depth: f32, no
     }
     let blend = e.blend_inside_m.max(0.0) as f32;
     let inner = d - width;
-    if blend > 0.0 && inner < blend && chance > inner / blend {
+    if widths.is_empty() && blend > 0.0 && inner < blend && chance > inner / blend {
         return EdgeFate::Gone;
     }
     EdgeFate::Inside
@@ -397,6 +412,22 @@ mod tests {
         }
         assert!((zone_depth(&[([0.0, 0.0], 20.0), ([10.0, 0.0], 20.0)], [10.0, 0.0]) - 20.0).abs() < 1e-5);
         assert!(zone_depth(&[([0.0, 0.0], 20.0)], [30.0, 0.0]) < 0.0);
+    }
+
+    #[test]
+    fn rings_lie_behind_the_edge() {
+        let mut g = edged();
+        g.project.edges.blend_inside_m = 0.0;
+        g.rings = vec![crate::library::ForestRing { preset: "Birches".into(), width_m: 20.0, density_per_ha: 100.0 }];
+        let noise = Perlin::new(1);
+        let fates = |depth: f32| (0..2000).map(|i| edge_fate(&g, 200.0, [i as f32 * 0.37, i as f32 * 0.11], depth, &noise)).collect::<Vec<_>>();
+        assert!(fates(5.0).iter().all(|f| matches!(f, EdgeFate::Edge | EdgeFate::Gone)));
+        // Half as many plants as the brush puts down: about half of them stay.
+        let ring = fates(20.0);
+        assert!(ring.iter().all(|f| matches!(f, EdgeFate::Ring(0) | EdgeFate::Gone)));
+        let kept = ring.iter().filter(|f| **f == EdgeFate::Ring(0)).count();
+        assert!((800..1200).contains(&kept), "{kept}");
+        assert!(fates(31.0).iter().all(|f| *f == EdgeFate::Inside));
     }
 
     #[test]

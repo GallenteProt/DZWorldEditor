@@ -6077,9 +6077,9 @@ pub fn run_script(app: &mut App, ctx: &egui::Context) {
                 app.height_changed(r);
             }
         }
-        // brushground {"slope":[0,10]}: the conditions of the surface and satellite brushes.
+        // brushground {"slope":[0,10]}: the conditions of the surface, satellite and forest brushes.
         "brushground" => match serde_json::from_str::<dz_core::analysis::Conditions>(&arg) {
-            Ok(c) => (app.paint.conditions, app.sat.conditions) = (c.clone(), c),
+            Ok(c) => (app.paint.conditions, app.sat.conditions, app.forest_tool.gen.conditions) = (c.clone(), c.clone(), c),
             Err(e) => eprintln!("BRUSHGROUND {e}"),
         },
         // paintstroke layer radius x z [x z ...]: a stroke of the surface brush.
@@ -6532,6 +6532,16 @@ pub fn run_script(app: &mut App, ctx: &egui::Context) {
             if e.enabled {
                 (e.band_width_m, e.density_per_ha, e.jagged_m, e.blend_inside_m) = (nums[0] as f64, nums[1], nums[2] as f64, nums[3] as f64);
             }
+        }
+        // `forestrings [{"preset":"...","width_m":20}]`: rings behind the edge of the forest brush.
+        "forestrings" => match serde_json::from_str(&arg) {
+            Ok(r) => app.forest_tool.gen.rings = r,
+            Err(e) => eprintln!("FORESTRINGS {e}"),
+        },
+        // `forestgen`: the last generator takes the settings of the forest brush.
+        "forestgen" => {
+            let gen = app.forest_tool.gen.clone();
+            if let Some(dz_core::library::GeneratorKind::Forest(f)) = app.doc.as_mut().and_then(|d| d.world.generators.last_mut()).map(|g| &mut g.kind) { **f = gen; }
         }
         "edgepreset" => app.forest_tool.gen.edge_presets = if arg.is_empty() { Vec::new() } else { vec![(arg, 1.0)] },
         "maxslope" if !nums.is_empty() => {

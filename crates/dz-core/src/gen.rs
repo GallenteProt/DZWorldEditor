@@ -945,6 +945,12 @@ pub struct ForestRequest {
     pub color_filter: Option<forest_core::preset::ColorFilter>,
     /// (preset, share) planted along the edges.
     pub edge_presets: Vec<(String, f32)>,
+    /// Rings behind the edge, from the edge inwards.
+    pub rings: Vec<crate::library::ForestRing>,
+    /// Where the forest grows; see [`forest_ground`].
+    pub conditions: crate::analysis::Conditions,
+    /// The water and roads the conditions are about.
+    pub marks: crate::analysis::Landmarks,
     pub user_presets: Vec<forest_core::user_presets::UserPreset>,
     /// (surface layer, margin in metres) kept free of trees.
     pub skip_surfaces: Vec<(usize, f32)>,
@@ -1052,8 +1058,38 @@ pub fn forest_needs_satellite(p: &forest_core::preset::ForestProject) -> bool {
     p.areas.iter().any(|a| a.color_filter.as_ref().is_some_and(|f| !f.samples.is_empty()) || a.preset_mix.iter().any(|m| m.color_filter.as_ref().is_some_and(|f| !f.samples.is_empty())))
 }
 
+/// The conditions of a forest together with the height limits of its project.
+pub fn forest_ground(p: &forest_core::preset::ForestProject, c: &crate::analysis::Conditions) -> crate::analysis::Conditions {
+    let mut c = c.clone();
+    if p.min_altitude.is_some() || p.max_altitude.is_some() {
+        c.height = Some([p.min_altitude.map_or(f32::MIN, |h| h as f32), p.max_altitude.map_or(f32::MAX, |h| h as f32)]);
+    }
+    c
+}
+
+/// The noise of the ragged edges of a forest's conditions.
+pub fn forest_ground_noise(p: &forest_core::preset::ForestProject) -> Perlin {
+    Perlin::new(p.seed ^ 0xed6e)
+}
+
 /// A forest and the further passes over its shapes, each with settings of its own.
 pub fn generate_forest_layers(w: &mut World, assets: &AssetIndex, req: ForestRequest, shapes: Option<crate::shapes::ShapeLayer>, layers: &[crate::library::ForestLayer], job: &Job) -> Result<(Vec<Obj>, Vec<String>)> {
+    // What grows on the wrong ground is taken out at the end. The engine would plant as many trees
+    // whatever the limits are, and crowd them all into the ground that is left.
+    let mut req = req;
+    let (ground, noise) = (forest_ground(&req.project, &req.conditions), forest_ground_noise(&req.project));
+    (req.project.min_altitude, req.project.max_altitude) = (None, None);
+    let maps = maps_for(w, &req.marks, &[&ground], job).unwrap_or_default();
+    let (mut objects, mut notes) = forest_passes(w, assets, req, shapes, layers, job)?;
+    if !ground.is_empty() {
+        let total = objects.len();
+        objects = objects.into_par_iter().filter(|o| ground.test(&w.height, &maps, &noise, o.x, o.z)).collect();
+        notes.push(format!("Left out where the conditions are not met: {}", total - objects.len()));
+    }
+    Ok((objects, notes))
+}
+
+fn forest_passes(w: &mut World, assets: &AssetIndex, req: ForestRequest, shapes: Option<crate::shapes::ShapeLayer>, layers: &[crate::library::ForestLayer], job: &Job) -> Result<(Vec<Obj>, Vec<String>)> {
     let base = (!layers.is_empty()).then(|| req.clone());
     let (mut objects, mut notes) = generate_forest(w, assets, req, job)?;
     let (Some(base), Some(shapes)) = (base, shapes) else { return Ok((objects, notes)) };
@@ -1153,6 +1189,14 @@ pub fn generate_forest(w: &mut World, assets: &AssetIndex, req: ForestRequest, j
             let preset = find_forest_preset(name, &req.user_presets).with_context(|| format!("Unknown forest preset {name}"))?;
             let species_weights = preset_weights(&mut project, &preset, &vanilla);
             project.edges.preset_mix.push(MixEntry { name: name.clone(), share: *share, spatial: false, color_filter: None, density_per_ha: project.edges.density_per_ha, species_weights });
+        }
+    }
+    if project.edges.enabled {
+        for r in req.rings.iter().filter(|r| !r.preset.is_empty() && r.width_m > 0.0) {
+            let preset = find_forest_preset(&r.preset, &req.user_presets).with_context(|| format!("Unknown forest preset {}", r.preset))?;
+            let species_weights = preset_weights(&mut project, &preset, &vanilla);
+            let density_per_ha = if r.density_per_ha > 0.0 { r.density_per_ha } else { preset.density_per_ha };
+            project.edges.rings.push((r.width_m as f64, MixEntry { name: r.preset.clone(), density_per_ha, species_weights, ..Default::default() }));
         }
     }
     project.sanitize();
@@ -3461,6 +3505,49 @@ mod tests {
             assert!(((w[0].to[0] - w[1].from[0]).hypot(w[0].to[1] - w[1].from[1]) - 3.0).abs() < 0.01);
         }
         assert!(chain.center.windows(2).all(|w| w[1][1] > w[0][1]));
+    }
+
+    #[test]
+    fn a_forest_keeps_to_its_ground_at_the_same_density() {
+        // Ground rising to the east, from 4 m under the sea.
+        let mut w = World::new(crate::world::WorldMeta::new("A", 256, 4.0), 10.0);
+        let cols = w.height.cols;
+        for (i, v) in w.height.data.iter_mut().enumerate() {
+            *v = (i % cols) as f32 * 0.4 - 4.0;
+        }
+        let gen = crate::library::ForestGen::default();
+        let preset = find_forest_preset(&gen.preset, &[]).unwrap();
+        let assets = crate::assets::from_paths(preset.weights.iter().map(|(m, _)| format!("dz\\plants\\tree\\{}.p3d", m.to_lowercase())).collect());
+        let ring = vec![[200.0, 200.0], [800.0, 200.0], [800.0, 800.0], [200.0, 800.0]];
+        let shapes = crate::shapes::ShapeLayer { name: "S".into(), visible: true, shapes: vec![crate::shapes::MapShape { holes: Vec::new(), kind: crate::shapes::ShapeKind::Polygon, points: ring, attributes: Vec::new() }] };
+        let mut run = |low: Option<f64>, conditions: crate::analysis::Conditions| {
+            let mut project = gen.project.clone();
+            project.min_altitude = low;
+            let req = ForestRequest { project, zones: Vec::new(), areas: vec![(shapes.clone(), gen.preset.clone())], area_density: None, satellite: None, color_filter: None, edge_presets: Vec::new(), rings: Vec::new(), conditions, marks: Default::default(), user_presets: Vec::new(), skip_surfaces: Vec::new(), keep_out: None };
+            generate_forest_layers(&mut w, &assets, req, None, &[], &Job::default()).unwrap().0
+        };
+        let all = run(None, Default::default());
+        let east = all.iter().filter(|o| o.x >= 500.0).count();
+        let high = run(Some(46.0), Default::default());
+        assert!(east > 100 && high.iter().all(|o| o.x >= 499.0));
+        assert!((high.len() as f32 / east as f32 - 1.0).abs() < 0.02, "{} {east}", high.len());
+        // The sea is the western edge of the map, where the ground lies below 0.
+        let mut none = crate::analysis::Conditions { water_dist: Some([0.0, 30.0]), ..Default::default() };
+        assert!(run(None, none.clone()).is_empty());
+        none.water_dist = Some([30.0, 5000.0]);
+        assert_eq!(run(None, none).len(), all.len());
+    }
+
+    #[test]
+    fn forests_of_older_versions_open() {
+        let mut v = serde_json::to_value(crate::library::ForestGen::default()).unwrap();
+        for new in ["rings", "conditions"] {
+            assert!(v.as_object_mut().unwrap().remove(new).is_some());
+        }
+        // Older versions know nothing of the rings of the engine.
+        assert!(v["project"]["edges"].get("rings").is_none());
+        let g: crate::library::ForestGen = serde_json::from_value(v).unwrap();
+        assert!(g.rings.is_empty() && g.conditions.is_empty());
     }
 
     #[test]

@@ -218,6 +218,13 @@ pub(crate) fn dab(app: &mut App, x: f32, z: f32, erase: bool) {
     }
     let seed = g.project.seed;
     let slope = g.project.max_slope_deg.unwrap_or(90.0) as f32;
+    let ground = dz_core::gen::forest_ground(&g.project, &g.conditions);
+    let maps = crate::brush_ground::maps(app, &ground);
+    let noise = dz_core::gen::forest_ground_noise(&g.project);
+    let spots: Vec<[f32; 2]> = match &app.doc {
+        Some(d) => spots.into_iter().filter(|p| ground.test(&d.world.height, &maps, &noise, p[0], p[1])).collect(),
+        None => return,
+    };
     let mut placed = 0usize;
     for &p in &spots {
         if placed >= want {
@@ -294,10 +301,10 @@ pub(crate) fn dab(app: &mut App, x: f32, z: f32, erase: bool) {
     }
 }
 
-/// How far in from the outline the edge reaches: its band, the wandering line and the blend.
+/// How far in from the outline the edge reaches: its band, its rings, the wandering line and the blend.
 fn edge_reach(g: &ForestGen) -> f32 {
     let e = &g.project.edges;
-    (e.band_width_m.max(0.0) + e.jagged_m.max(0.0) + e.blend_inside_m.max(0.0)) as f32 + 1.0
+    (e.band_width_m.max(0.0) + e.jagged_m.max(0.0) + e.blend_inside_m.max(0.0)) as f32 + g.rings.iter().map(|r| r.width_m).sum::<f32>() + 1.0
 }
 
 /// Plants one tree, turned at random, as part of the stroke and of the forest being painted.
@@ -374,8 +381,13 @@ fn record(stroke: &mut Vec<(u32, Option<Obj>, Option<Obj>)>, id: u32, before: Op
 /// edge of everything painted so far wants them: inside, in the edge band (from an edge preset),
 /// or gone; a tree the edge took away comes back when more painting puts it inside again.
 fn shape(app: &mut App, area: [f32; 4]) {
-    let g = app.forest_tool.gen.clone();
+    let mut g = app.forest_tool.gen.clone();
     let per_ha = app.forest_tool.density * 100.0;
+    g.rings.retain(|r| !r.preset.is_empty() && r.width_m > 0.0);
+    let rings: Vec<Option<Arc<ForestBrush>>> = g.rings.iter().map(|r| forest_brush_named(app, &r.preset)).collect();
+    for (r, brush) in g.rings.iter_mut().zip(&rings) {
+        if r.density_per_ha <= 0.0 { r.density_per_ha = brush.as_ref().map_or(per_ha, |b| b.density_per_ha); }
+    }
     let edges: HashMap<String, Arc<ForestBrush>> = g.edge_presets.iter().filter(|e| !e.0.is_empty()).filter_map(|(n, _)| Some((n.clone(), forest_brush_named(app, n)?))).collect();
     let noise = dz_core::noise::Perlin::new(g.project.seed);
     let reach = edge_reach(&g);
@@ -412,9 +424,13 @@ fn shape(app: &mut App, area: [f32; 4]) {
             let want: Option<Obj> = match (fate, joined) {
                 (_, true) | (EdgeFate::Inside, _) => Some(b),
                 (EdgeFate::Gone, false) => None,
-                (EdgeFate::Edge, false) => {
+                (EdgeFate::Edge | EdgeFate::Ring(_), false) => {
                     let seed = (fb::chance(p) * u32::MAX as f32) as u32;
-                    match fb::edge_preset(&g, seed).and_then(|n| edges.get(n)).and_then(|brush| brush.pick_sized(seed, g.project.scale_min, g.project.scale_max)) {
+                    let plants = match fate {
+                        EdgeFate::Ring(k) => rings[k].as_ref(),
+                        _ => fb::edge_preset(&g, seed).and_then(|n| edges.get(n)),
+                    };
+                    match plants.and_then(|brush| brush.pick_sized(seed, g.project.scale_min, g.project.scale_max)) {
                         Some((model, size)) => {
                             let info = app.db.get(model);
                             let mut o = crate::viewport::posed_object(&world.height, &info, b.x, b.z, None, b.yaw, size, false);

@@ -377,8 +377,18 @@ fn kind_ui(ui: &mut egui::Ui, kind: &mut GeneratorKind, cx: &KindContext) -> boo
                 let mut slope = p.max_slope_deg.unwrap_or(90.0);
                 number64(ui, t("Max slope"), &mut slope, 5.0..=90.0);
                 p.max_slope_deg = (slope < 90.0).then_some(slope);
+                // The ends of the range stand for no limit.
+                const HEIGHTS: [f32; 2] = [-200.0, 9000.0];
+                let (mut lo, mut hi) = (p.min_altitude.map_or(HEIGHTS[0], |h| h as f32), p.max_altitude.map_or(HEIGHTS[1], |h| h as f32));
+                let before = (lo, hi);
+                range_row(ui, t("Height m"), &mut lo, &mut hi, HEIGHTS[0]..=HEIGHTS[1], 1.0);
+                if (lo, hi) != before {
+                    p.min_altitude = (lo > HEIGHTS[0]).then_some(f64::from(lo));
+                    p.max_altitude = (hi < HEIGHTS[1]).then_some(f64::from(hi));
+                }
                 number64(ui, t("Edge padding m"), &mut p.edge_padding_m, 0.0..=200.0);
                 row(ui, &t("Seed"), |ui| { ui.add(egui::DragValue::new(&mut p.seed)); });
+                conditions_ui(ui, &mut g.conditions);
             });
             // The ground under the trees, with the settings DayZ Forests has for its tree layer.
             let ground = if g.ground.enabled { t("Ground under the trees") + " ✔" } else { t("Ground under the trees") };
@@ -488,6 +498,21 @@ fn kind_ui(ui: &mut egui::Ui, kind: &mut GeneratorKind, cx: &KindContext) -> boo
                     if let Some(i) = remove { g.edge_presets.remove(i); }
                     if !g.edge_presets.is_empty() && ui.button(format!("+ {}", t("Add edge preset"))).clicked() {
                         g.edge_presets.push((cx.presets.first().cloned().unwrap_or_default(), 0.5));
+                    }
+                    ui.weak(t("Rings behind the edge, from the edge inwards; the forest itself starts behind the last one."));
+                    let mut remove = None;
+                    for (i, r) in g.rings.iter_mut().enumerate() {
+                        ui.push_id(("ring", i), |ui| egui::Frame::group(ui.style()).show(ui, |ui| {
+                            let mut gone = false;
+                            forest_field(ui, &t("Preset"), "preset", &mut r.preset, cx, None, Some(&mut gone));
+                            if gone { remove = Some(i); }
+                            number(ui, t("Ring width m"), &mut r.width_m, 1.0..=200.0);
+                            number(ui, t("Density per ha (0 = from the preset)"), &mut r.density_per_ha, 0.0..=5000.0);
+                        }));
+                    }
+                    if let Some(i) = remove { g.rings.remove(i); }
+                    if ui.button(format!("+ {}", t("Add ring"))).clicked() {
+                        g.rings.push(dz_core::library::ForestRing { preset: cx.presets.first().cloned().unwrap_or_default(), ..Default::default() });
                     }
                 });
             });
@@ -2310,7 +2335,7 @@ pub fn run_generator(app: &mut App, id: u64) {
             });
             let ground = forest.ground.clone();
             let species_layers = forest.project.species_layers.clone();
-            let req = gen::ForestRequest { project: forest.project, zones, areas, area_density: None, satellite, color_filter: forest.color_filter, edge_presets: forest.edge_presets, user_presets: forest.user_presets, skip_surfaces, keep_out };
+            let req = gen::ForestRequest { project: forest.project, zones, areas, area_density: None, satellite, color_filter: forest.color_filter, edge_presets: forest.edge_presets, rings: forest.rings, marks: landmarks(world, [&forest.conditions]), conditions: forest.conditions, user_presets: forest.user_presets, skip_surfaces, keep_out };
             app.spawn(label, move |job| {
                 let (objects, notes) = gen::generate_forest_layers(&mut lite, &assets, req, layer_shapes, &layers, job)?;
                 let models = model_list(&lite);

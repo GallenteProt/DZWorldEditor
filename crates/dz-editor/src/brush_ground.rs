@@ -1,4 +1,4 @@
-//! Where the surface and satellite brushes paint: only on ground that meets conditions (height,
+//! Where the surface, satellite and forest brushes paint: only on ground that meets conditions (height,
 //! slope, hollows, wetness, water and roads near by), as the rules of the generators.
 use crate::app::{App, Mode};
 use crate::i18n::t;
@@ -33,7 +33,12 @@ fn key(app: &mut App, needs: Needs) -> Option<u64> {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     (height, d.world.meta.sea_level.to_bits(), needs.hollow, needs.wetness, needs.water, needs.roads).hash(&mut h);
     if needs.water {
-        d.world.objects.revision.hash(&mut h);
+        // Only water counts, so planting trees or placing houses leaves the maps as they are.
+        let objects = &d.world.objects;
+        let water: Vec<bool> = objects.models.iter().map(|m| dz_core::objects::is_water_model(&m.path)).collect();
+        for (_, o) in objects.iter().filter(|(_, o)| water.get(o.model as usize) == Some(&true)) {
+            (o.x.to_bits(), o.z.to_bits()).hash(&mut h);
+        }
     }
     if needs.roads {
         for r in d.world.road_lines() {
@@ -49,7 +54,7 @@ fn key(app: &mut App, needs: Needs) -> Option<u64> {
 
 /// Brings the maps up to date: in the background, or at once with `wait`.
 fn update(app: &mut App, wait: bool) {
-    let needs = app.paint.conditions.needs().or(app.sat.conditions.needs());
+    let needs = app.paint.conditions.needs().or(app.sat.conditions.needs()).or(app.forest_tool.gen.conditions.needs());
     if !needs.any() {
         return;
     }
@@ -82,9 +87,17 @@ fn update(app: &mut App, wait: bool) {
 
 /// Keeps the maps ready while one of the brushes is in use, so a stroke starts at once.
 pub fn keep(app: &mut App) {
-    if matches!(app.mode, Mode::Paint | Mode::Satellite) {
+    if matches!(app.mode, Mode::Paint | Mode::Satellite | Mode::Forest) {
         update(app, false);
     }
+}
+
+/// The maps that testing these conditions needs.
+pub fn maps(app: &mut App, conditions: &Conditions) -> Arc<TerrainMaps> {
+    if conditions.needs().any() {
+        update(app, true);
+    }
+    app.ground.maps.clone()
 }
 
 /// Where a stroke with these conditions may paint on an image of the map of `width` by `height`
@@ -93,8 +106,7 @@ pub fn mask(app: &mut App, conditions: &Conditions, width: usize, height: usize)
     if conditions.is_empty() {
         return None;
     }
-    update(app, true);
-    Some(GroundMask::new(conditions.clone(), app.ground.maps.clone(), width, height))
+    Some(GroundMask::new(conditions.clone(), maps(app, conditions), width, height))
 }
 
 /// Tells that a stroke or fill with conditions painted nothing.

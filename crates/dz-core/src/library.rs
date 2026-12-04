@@ -23,6 +23,10 @@ pub struct ForestGen {
     pub color_filter: Option<ColorFilter>,
     /// (preset, share) planted along the edges of zones.
     pub edge_presets: Vec<(String, f32)>,
+    /// Rings behind the forest edge, from the edge inwards.
+    pub rings: Vec<ForestRing>,
+    /// Where the forest grows, besides the height and slope of the project.
+    pub conditions: crate::analysis::Conditions,
     /// Further passes over the same shapes, such as undergrowth under the trees.
     pub layers: Vec<ForestLayer>,
     pub user_presets: Vec<UserPreset>,
@@ -58,6 +62,8 @@ impl Default for ForestGen {
             zones: Vec::new(),
             color_filter: None,
             edge_presets: Vec::new(),
+            rings: Vec::new(),
+            conditions: Default::default(),
             layers: Vec::new(),
             user_presets: Vec::new(),
             skip_surfaces: Vec::new(),
@@ -508,6 +514,22 @@ const JOIN: f32 = 0.5;
 impl Default for RiverGen {
     fn default() -> Self {
         Self { width: 24.0, depth: 3.0, falloff: 8.0, model: r"dz\water\streams\river_24_24.p3d".into(), join_offset: JOIN, water_offset: 0.0, reverse_flow: false, modify_terrain: true, line: LineOptions { mode: LineMode::Bezier, offset: 0.0 } }
+    }
+}
+
+/// What grows at some distance from the edge of a forest.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ForestRing {
+    pub preset: String,
+    pub width_m: f32,
+    /// Plants per hectare; 0 takes the density of the preset.
+    pub density_per_ha: f32,
+}
+
+impl Default for ForestRing {
+    fn default() -> Self {
+        Self { preset: String::new(), width_m: 15.0, density_per_ha: 0.0 }
     }
 }
 

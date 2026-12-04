@@ -143,7 +143,9 @@ edge either.
 Under the brush settings are the forest generator's own options, as the generator shows them:
 
 * **Trees**: **Scale** (left at 1 to 1, each species keeps its sizes), **Clearings** and **Clearing
-  size m**, **Max slope**, **Edge padding m** (kept free along the edges of the map) and **Seed**.
+  size m**, **Max slope**, **Height m** (how high the ground may lie), **Edge padding m** (kept free
+  along the edges of the map) and **Seed**. **More conditions** keeps the trees to hollows or ridges,
+  to wet or dry ground, or to a distance from water and roads, as in the other generators.
 * **Ground under the trees**: paints a surface under the trees, as a mask modifier of the forest.
 * **More presets**: further presets planted where you paint as well, such as undergrowth, each with
   its density, spacing, sizes, distance from the trees and its own clearings and slope.
@@ -151,7 +153,9 @@ Under the brush settings are the forest generator's own options, as the generato
   edge m** (the line of the forest wanders in from the round outline of the brush), **Blend inward
   m** (the forest grows to full density behind the band), **Edge patch size m** and **Patch
   coverage** (the band grows in patches), and **Edge preset** with further edge presets and their
-  share.
+  share. **Add ring** puts a ring of another preset behind the band, with its own width and density:
+  bushes at the edge, then birches, then the old forest. Add as many as you need, from the edge
+  inwards; **Blend inward m** mixes them where they meet.
 * **Keep free of trees**: surfaces of the mask with a margin, and margins from roads and buildings.
 
 What only shapes and masks have (zones from the mask, satellite colours, *Beyond the outline* and
