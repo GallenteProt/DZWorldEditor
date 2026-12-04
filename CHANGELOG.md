@@ -25,6 +25,7 @@
 
 ### Fixed
 
+- Roads, objects and grass no longer disappear from the view after you change the terrain resolution in Sculpt.
 - The edge of forests grown from mask zones now lies where it should.
 - The density of further forest presets and of the forest edge now works over its whole range. With the forest brush, undergrowth no longer thins out the forest where strokes overlap.
 - Generator rules with conditions such as wetness or distance to water get smoother edges.

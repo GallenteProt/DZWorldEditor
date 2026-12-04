@@ -1752,10 +1752,17 @@ unsafe fn set_filter(gl: &glow::Context, target: u32, min: u32, mag: u32, wrap: 
 }
 
 impl Renderer {
+    /// The terrain of another project: nothing of the one before stays, its models neither. The
+    /// model loader has to be reset along with it, or it will not load them again.
     pub fn reset_terrain(&mut self, h: &Heightmap) {
         self.uploads.retain(|u| matches!(u, Upload::Palette { .. } | Upload::Layer { .. } | Upload::MapConfigTextures(_)));
-        self.height_rev += 1;
         self.uploads.push(Upload::ClearModels);
+        self.replace_height(h);
+    }
+    /// The same terrain on another grid; the models and the rest of the map stay.
+    pub fn replace_height(&mut self, h: &Heightmap) {
+        self.uploads.retain(|u| !matches!(u, Upload::Reset { .. } | Upload::Height { .. } | Upload::Holes { .. }));
+        self.height_rev += 1;
         self.uploads.push(Upload::Reset { cols: h.cols as i32, rows: h.rows as i32, cell: h.cell, data: h.data.clone() });
     }
     pub fn update_height(&mut self, h: &Heightmap, r: Rect) {
