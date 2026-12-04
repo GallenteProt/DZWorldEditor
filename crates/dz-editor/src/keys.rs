@@ -169,12 +169,16 @@ pub enum Action {
     ShowHidden,
     /// Hides everything except the selected objects (or restores all when already isolated).
     IsolateSelection,
+    /// The list of all commands.
+    Commands,
+    /// The window that finds objects by what they are and where they stand.
+    FindObjects,
 }
 
 impl Action {
-    pub const ALL: [Action; 67] = [
-        Action::NewProject, Action::Open, Action::Save, Action::SaveAs, Action::Undo, Action::Redo, Action::Settings, Action::Shortcuts, Action::Build, Action::Play,
-        Action::SelectAll, Action::Deselect, Action::Duplicate, Action::CopyAhead, Action::CopyBehind, Action::JoinNeighbour, Action::DropOnSurface, Action::HideSelected, Action::ShowHidden, Action::IsolateSelection, Action::PasteHere, Action::PasteLast, Action::Delete, Action::Focus, Action::GoTo, Action::Underground,
+    pub const ALL: [Action; 69] = [
+        Action::NewProject, Action::Open, Action::Save, Action::SaveAs, Action::Undo, Action::Redo, Action::Settings, Action::Commands, Action::Shortcuts, Action::Build, Action::Play,
+        Action::SelectAll, Action::FindObjects, Action::Deselect, Action::Duplicate, Action::CopyAhead, Action::CopyBehind, Action::JoinNeighbour, Action::DropOnSurface, Action::HideSelected, Action::ShowHidden, Action::IsolateSelection, Action::PasteHere, Action::PasteLast, Action::Delete, Action::Focus, Action::GoTo, Action::Underground,
         Action::ModeSelect, Action::ModeSculpt, Action::ModePaint, Action::ModePlace, Action::ModeForest, Action::ModeRoads, Action::ModeShapes, Action::ModeKeyPoints, Action::ModeSatellite, Action::ModeMission,
         Action::GizmoMove, Action::GizmoRotate, Action::GizmoScale, Action::GizmoCopy, Action::GizmoSpace, Action::TogglePlaceOnSurface, Action::ToggleObjectSnap, Action::ToggleSnapFaces,
         Action::View3d, Action::View2d, Action::ViewSplit, Action::CameraBelow, Action::ToggleGrass, Action::ToggleObjects, Action::ToggleShapes,
@@ -191,6 +195,8 @@ impl Action {
             Action::Undo => "Undo",
             Action::Redo => "Redo",
             Action::Settings => "Settings",
+            Action::Commands => "All commands",
+            Action::FindObjects => "Find objects",
             Action::Shortcuts => "Keyboard shortcuts",
             Action::Build => "Build PBO",
             Action::Play => "Build and play",
@@ -256,8 +262,8 @@ impl Action {
     pub fn group(self) -> &'static str {
         use Action::*;
         match self {
-            NewProject | Open | Save | SaveAs | Undo | Redo | Settings | Shortcuts | Build | Play => "General",
-            SelectAll | Deselect | Duplicate | CopyAhead | CopyBehind | JoinNeighbour | DropOnSurface | HideSelected | ShowHidden | IsolateSelection | PasteHere | PasteLast | Delete | Focus | Underground => "Selection",
+            NewProject | Open | Save | SaveAs | Undo | Redo | Settings | Commands | Shortcuts | Build | Play => "General",
+            SelectAll | FindObjects | Deselect | Duplicate | CopyAhead | CopyBehind | JoinNeighbour | DropOnSurface | HideSelected | ShowHidden | IsolateSelection | PasteHere | PasteLast | Delete | Focus | Underground => "Selection",
             ModeSelect | ModeSculpt | ModePaint | ModePlace | ModeForest | ModeRoads | ModeShapes | ModeKeyPoints | ModeSatellite | ModeMission | GizmoMove | GizmoRotate | GizmoScale | GizmoCopy | GizmoSpace | TogglePlaceOnSurface | ToggleObjectSnap | ToggleSnapFaces => "Tools",
             GoTo | View3d | View2d | ViewSplit | CameraBelow | ToggleGrass | ToggleObjects | ToggleShapes | SearchAssets | ToggleHints => "View",
             RoadPieceAdd | RoadPiecePrev | RoadPieceNext | RoadPieceSide => "Roads piece by piece",
@@ -275,7 +281,9 @@ impl Action {
             Undo => Shortcut::ctrl(Key::Z),
             Redo => Shortcut::ctrl(Key::Y),
             Settings => Shortcut::ctrl(Key::Comma),
-            Shortcuts => Shortcut::new(Key::F1),
+            Commands => Shortcut::new(Key::F1),
+            Shortcuts => Shortcut::shift(Key::F1),
+            FindObjects => Shortcut::ctrl_shift(Key::F),
             Build => Shortcut::new(Key::F7),
             Play => Shortcut::new(Key::F5),
             SelectAll => Shortcut::ctrl(Key::A),
@@ -499,7 +507,7 @@ impl KeyMap {
     }
 }
 
-fn group_icon(group: &str) -> &'static str {
+pub(crate) fn group_icon(group: &str) -> &'static str {
     match group {
         "General" => crate::icons::GEAR,
         "Selection" => crate::icons::CURSOR,
@@ -518,7 +526,7 @@ fn fit_frame(ui: &mut egui::Ui, frame: egui::Frame, add: impl FnOnce(&mut egui::
 }
 
 /// Captures a pressed key when `capture` is active and renders the shortcuts editor inside `ui`.
-/// Used both in the standalone Keyboard shortcuts window (`F1`) and in the Settings tab.
+/// Used both in the standalone Keyboard shortcuts window (`Shift+F1`) and in the Settings tab.
 pub fn panel(ctx: &egui::Context, ui: &mut egui::Ui, keys: &mut KeyMap, capture: &mut Option<Action>) {
     // The next key pressed becomes the shortcut; Esc gives up, Backspace takes the key away.
     if let Some(a) = *capture {
@@ -547,25 +555,7 @@ pub fn panel(ctx: &egui::Context, ui: &mut egui::Ui, keys: &mut KeyMap, capture:
     // Top toolbar: search bar, custom counter, and Reset all button.
     ui.horizontal(|ui| {
         let reset_label = crate::icons::with(crate::icons::ARROW_COUNTER_CLOCKWISE, &t("Reset all to defaults"));
-        egui::Frame::new()
-            .fill(theme::pal().field)
-            .stroke(Stroke::new(1.0_f32, theme::pal().border))
-            .corner_radius(3)
-            .inner_margin(egui::Margin::symmetric(6, 2))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(crate::icons::MAGNIFYING_GLASS).color(theme::pal().text_dim));
-                    ui.add(
-                        egui::TextEdit::singleline(&mut query)
-                            .hint_text(t("Search shortcuts..."))
-                            .frame(false)
-                            .desired_width(180.0),
-                    );
-                    if !query.is_empty() && ui.add(egui::Button::new(RichText::new(crate::icons::X).color(theme::pal().text_dim)).frame(false)).clicked() {
-                        query.clear();
-                    }
-                });
-            });
+        theme::search_field(ui, &mut query, &t("Search shortcuts..."), 240.0);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui.add_enabled(custom_count > 0, egui::Button::new(reset_label).min_size(egui::vec2(0.0, 24.0))).clicked() {
                 *keys = KeyMap::default();

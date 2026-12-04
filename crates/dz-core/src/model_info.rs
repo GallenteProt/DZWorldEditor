@@ -64,6 +64,11 @@ impl ModelInfo {
     pub fn footprint(&self) -> (f32, f32) {
         (((self.max[0] - self.min[0]) * 0.5).max(0.25), ((self.max[2] - self.min[2]) * 0.5).max(0.25))
     }
+    /// Height over the ground origin of what the model stands on: its land contact, or the
+    /// bottom of its box.
+    pub fn bottom(&self) -> f32 {
+        if self.contact_count > 0 { self.contact_y } else { self.min[1] }
+    }
 }
 
 fn f(b: &[u8], p: usize) -> Option<f32> {

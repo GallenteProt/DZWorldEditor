@@ -412,6 +412,14 @@ pub struct LogLine {
     pub level: u8,
 }
 
+/// What happens to the selection when objects are picked.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Pick {
+    Replace,
+    Add,
+    Remove,
+}
+
 /// The measuring tool.
 #[derive(Default)]
 pub struct Measure {
@@ -478,6 +486,12 @@ pub struct App {
     /// Whether the view holds the surfaces as the game shows them.
     shown_game_surfaces: bool,
     pub goto: crate::goto::GoTo,
+    /// The window that finds objects, and the values that change all selected ones.
+    pub find: crate::find_ui::FindObjects,
+    pub bulk: crate::find_ui::Bulk,
+    /// The list of all commands, and the action chosen in it.
+    pub palette: crate::commands::Palette,
+    pub asked_action: Option<crate::keys::Action>,
     /// The measuring tool: on, and the points clicked.
     pub measure: Measure,
     /// Terrain stamps: the user's own, and the one a click on the map lays next.
@@ -779,7 +793,7 @@ impl App {
         let mut app = Self {
             ctx, db, loader, thumbs, updater, surfaces,
             assets: Arc::new(AssetIndex::default()), assets_rx: None,
-            doc: None, renderer: Default::default(), layer_rx: None, layer_averages: Vec::new(), map_cfg_assets_key: Default::default(), map_cfg_assets_rx: None, map_cfg_asset_status: Default::default(), map_cfg_ocean_nice: None, map_cfg_ocean_storm: None, check: Default::default(), shown_game_surfaces: false, goto: Default::default(), measure: Default::default(), stamps: Default::default(), time_of_day: 10.0, overcast: 0.2, flow_key: 0, flow_at: None, density_rev: u64::MAX, layer_thumbs: Vec::new(),
+            doc: None, renderer: Default::default(), layer_rx: None, layer_averages: Vec::new(), map_cfg_assets_key: Default::default(), map_cfg_assets_rx: None, map_cfg_asset_status: Default::default(), map_cfg_ocean_nice: None, map_cfg_ocean_storm: None, check: Default::default(), shown_game_surfaces: false, goto: Default::default(), find: Default::default(), bulk: Default::default(), palette: Default::default(), asked_action: None, measure: Default::default(), stamps: Default::default(), time_of_day: 10.0, overcast: 0.2, flow_key: 0, flow_at: None, density_rev: u64::MAX, layer_thumbs: Vec::new(),
             road_catalog: Arc::new(Vec::new()), road_families: Vec::new(), road_rx: None,
             mode: Mode::Select, gizmo: Gizmo::Move, gizmo_local: false, view_mode: ViewMode::Perspective,
             shading3: Shading::Lit, shading2: Shading::Lit, wireframe: false, show_objects: true, show_grass: true, show_proxies: false, proxies: Default::default(), show_shadows: true, surface_catalog, step_sounds, surface_edit: None, material_edit: None, last_click: None, clutter_layers: Vec::new(), clutter_models: Vec::new(), show_water: true, show_lines: true, show_road_markers: true,
@@ -2665,21 +2679,7 @@ impl App {
 
     /// Sets the selected objects back to their own size.
     pub fn reset_selection_scale(&mut self) {
-        let Some(doc) = &mut self.doc else { return };
-        let mut change = Vec::new();
-        for id in self.selection.iter() {
-            let Some(o) = doc.world.objects.get(*id).copied() else { continue };
-            if o.scale != 1.0 {
-                let n = dz_core::objects::Obj { scale: 1.0, ..o };
-                doc.world.objects.update(*id, n);
-                change.push((*id, Some(o), Some(n)));
-            }
-        }
-        if !change.is_empty() {
-            doc.history.push(t("Reset scale"), Change::Objects(change));
-            doc.dirty.objects = true;
-            self.selection_rev += 1;
-        }
+        self.change_selection(t("Reset scale"), |o, _| dz_core::objects::Obj { scale: 1.0, ..*o });
     }
 
     /// Turns the selected objects the way `source` faces. With "Stick to the ground" they take
@@ -3301,28 +3301,74 @@ impl App {
         self.shape.selection.iter().filter(|(l, s)| doc.world.shape_layers.get(*l).and_then(|l| l.shapes.get(*s)).is_some_and(|s| s.kind == dz_core::shapes::ShapeKind::Polygon)).count()
     }
 
-    /// Selects the objects inside the selected area shapes and goes to the Select tool, where they
-    /// can be moved or deleted. With `add` they join what is already selected.
-    pub fn select_inside_shapes(&mut self, add: bool) {
-        let Some(doc) = &self.doc else { return };
-        let world = &doc.world;
-        let mut found = Vec::new();
-        for (l, s) in &self.shape.selection {
-            if let Some(shape) = world.shape_layers.get(*l).and_then(|l| l.shapes.get(*s)).filter(|s| s.kind == dz_core::shapes::ShapeKind::Polygon) {
-                found.extend(world.objects_inside(&shape.points));
-            }
-        }
-        if !add {
+    /// The outlines of the selected area shapes.
+    pub fn selected_rings(&self) -> Vec<Vec<[f32; 2]>> {
+        let Some(doc) = &self.doc else { return Vec::new() };
+        let shapes = self.shape.selection.iter().filter_map(|(l, s)| doc.world.shape_layers.get(*l)?.shapes.get(*s));
+        shapes.filter(|s| s.kind == dz_core::shapes::ShapeKind::Polygon).map(|s| s.points.clone()).collect()
+    }
+
+    /// Selects objects, adds them to the selection or takes them out of it, and goes to the
+    /// Select tool, where they can be changed.
+    pub fn pick_objects(&mut self, ids: Vec<u32>, pick: Pick) {
+        if pick == Pick::Replace {
             self.selection.clear();
-            self.selected_modifier = None;
-            self.selected_generator = None;
-            self.whole = None;
         }
-        self.selection.extend(found);
+        match pick {
+            Pick::Remove => ids.iter().for_each(|id| { self.selection.remove(id); }),
+            _ => self.selection.extend(ids),
+        }
+        self.leave_browser();
+        self.leave_world_details();
         self.selection_rev += 1;
         self.mode = Mode::Select;
         let n = self.selection.len().to_string();
         self.info(tf("{0} objects selected", &[&n]));
+    }
+
+    /// Picks every object of a model that the tools may change.
+    pub fn select_model(&mut self, model: u32, pick: Pick) {
+        let Some(d) = &self.doc else { return };
+        let ids = d.world.objects.iter().filter(|(id, o)| o.model == model && d.world.object_interactive(o) && !self.hidden_objects.contains(id)).map(|(id, _)| id).collect();
+        self.pick_objects(ids, pick);
+    }
+
+    /// Puts each selected object as `change` gives it, as one undo step.
+    pub fn change_selection(&mut self, label: String, mut change: impl FnMut(&dz_core::objects::Obj, &World) -> dz_core::objects::Obj) {
+        let Some(doc) = &mut self.doc else { return };
+        let w = &mut doc.world;
+        let mut changes = Vec::new();
+        for &id in &self.selection {
+            let Some(old) = w.objects.get(id).copied() else { continue };
+            let new = change(&old, w);
+            if new != old {
+                w.objects.update(id, new);
+                changes.push((id, Some(old), Some(new)));
+            }
+        }
+        if changes.is_empty() {
+            return;
+        }
+        // Modifiers that level the ground under an object go with it.
+        let with_ground: std::collections::HashSet<u32> = w.modifiers.iter().filter_map(|m| m.attached).collect();
+        let mut area: Option<Rect> = None;
+        for (id, _, _) in changes.iter().filter(|c| with_ground.contains(&c.0)) {
+            if let Some(r) = w.sync_attached(*id) { area = Some(area.map_or(r, |a| a.union(r))); }
+        }
+        let n = changes.len().to_string();
+        doc.history.push(label, Change::Objects(changes));
+        doc.dirty.objects = true;
+        self.selection_rev += 1;
+        if let Some(r) = area { self.height_changed(r); }
+        self.status = tf("Changed {0} objects", &[&n]);
+    }
+
+    /// Selects the objects inside the selected area shapes and goes to the Select tool, where they
+    /// can be moved or deleted. With `add` they join what is already selected.
+    pub fn select_inside_shapes(&mut self, add: bool) {
+        let Some(doc) = &self.doc else { return };
+        let found = self.selected_rings().iter().flat_map(|ring| doc.world.objects_inside(ring)).collect();
+        self.pick_objects(found, if add { Pick::Add } else { Pick::Replace });
     }
 
     /// Removes the selected vertex, or the selected shapes.

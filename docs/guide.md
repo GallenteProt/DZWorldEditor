@@ -171,9 +171,16 @@ Generators for forests, water, fields, settlements, fences and more, and the Con
 ### Edit
 
 Undo and Redo name what they undo. **Settings** (Ctrl+,) has the paths of DayZ and DayZ Tools, the
-display and graphics, backups, experimental features and **Shortcuts**. **Keyboard shortcuts** (F1)
+display and graphics, backups, experimental features and **Shortcuts**. **Keyboard shortcuts** (Shift+F1)
 opens the shortcuts window directly; both let you search, spot conflicts, change every key and set
 which modifier keys the brushes use.
+
+**All commands** (F1, also in the Help menu) is a list you search by typing. It has the commands of
+the menus and the keyboard, with their keys. It also finds recent projects, key points and
+positions, and the models on the map. The arrow keys choose, Enter runs, Esc closes. With nothing
+typed, the commands you used last are on top; those that cannot run now are grey.
+
+**Find objects** (Ctrl+Shift+F) selects many objects at once; see [Objects](objects.md#find-objects).
 
 The colours of the editor are in **Settings > Display**. **Theme** is *Dark* (the default),
 *Light*, *Midnight*, *Olive*, *Like Windows* (light or dark as Windows is set) or *Own colours*,

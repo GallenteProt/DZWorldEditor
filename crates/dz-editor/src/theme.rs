@@ -745,6 +745,24 @@ pub fn take<T: std::any::Any + Send + Sync>(resp: &egui::Response) -> Option<std
     }
 }
 
+/// A field to search with, `width` wide: a magnifying glass before it, and a cross that empties it.
+pub fn search_field(ui: &mut egui::Ui, text: &mut String, hint: &str, width: f32) -> egui::Response {
+    egui::Frame::new().fill(pal().field).stroke(Stroke::new(1.0_f32, pal().border)).corner_radius(3).inner_margin(Margin::symmetric(6, 2)).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(crate::icons::MAGNIFYING_GLASS).color(pal().text_dim));
+            // Room for the cross is kept, so the field does not jump once something is typed.
+            let mut field = ui.add(egui::TextEdit::singleline(text).hint_text(hint).frame(false).desired_width((width - 62.0).max(60.0)));
+            let cross = egui::Button::new(egui::RichText::new(crate::icons::X).color(pal().text_dim)).frame(false);
+            if ui.add_visible(!text.is_empty(), cross).clicked() {
+                text.clear();
+                field.request_focus();
+                field.mark_changed();
+            }
+            field
+        }).inner
+    }).inner
+}
+
 /// One choice of [`search_pick`].
 pub struct PickItem<K> {
     pub key: K,

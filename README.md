@@ -86,7 +86,9 @@ You need Windows 10 or 11 and a graphics card with OpenGL 3.3. The model library
 **2D view:** the wheel zooms, and the middle or right button pans.
 **Views:** Ctrl+1 is the 3D view, Ctrl+2 the 2D view and Ctrl+3 both side by side; F11 is full screen.
 
-Every shortcut can be changed in `Edit > Keyboard shortcuts` (F1) or `Edit > Settings > Shortcuts`. F2 shows the keys of the current tool in the view.
+**F1** lists every command: type part of its name, a place or a model on the map, and press Enter. **Ctrl+Shift+F** finds objects by model, layer, ground, size and more, and selects them all.
+
+Every shortcut can be changed in `Edit > Keyboard shortcuts` (Shift+F1) or `Edit > Settings > Shortcuts`. F2 shows the keys of the current tool in the view.
 
 Generators are in the Content Browser at the bottom of the window. Drop one on a shape or a road, or select the shape first and double-click the generator.
 

@@ -57,6 +57,8 @@ pub fn ui(app: &mut App, ctx: &egui::Context) {
     crate::loot_proto_ui::window(app, ctx);
     crate::map_check::window(app, ctx);
     crate::goto::window(app, ctx);
+    crate::find_ui::window(app, ctx);
+    crate::commands::window(app, ctx);
     crate::team_ui::window(app, ctx);
     app.updater.window(ctx);
     saving_overlay(app, ctx);
@@ -352,17 +354,9 @@ pub(crate) fn menu_contents(app: &mut App, ui: &mut egui::Ui) {
                     if ui.button(t("WRP world...")).clicked() { ui.close_menu(); app.import_wrp(); }
                     ui.separator();
                     ui.add_enabled_ui(has, |ui| {
-                        if ui.button(t("Heightmap (ASC)...")).clicked() { ui.close_menu(); app.import_heightmap(); }
-                        if ui.button(t("Satellite image...")).clicked() { ui.close_menu(); app.import_satellite(); }
-                        if ui.button(t("Mask image...")).clicked() { ui.close_menu(); app.import_mask(); }
-                        if ui.button(t("layers.cfg...")).clicked() { ui.close_menu(); app.import_layers_cfg(); }
-                        if ui.button(t("Terrain Builder layers (TV4L)...")).clicked() { ui.close_menu(); app.import_tv4l(); }
-                        if ui.button(t("Terrain Builder objects (TXT)...")).clicked() { ui.close_menu(); app.import_objects_txt(); }
-                        if ui.button(t("DayZ Editor / Object Spawner (.dze, .json)...")).clicked() { ui.close_menu(); app.import_dayz_objects(); }
-                        if ui.button(t("DayZForests project...")).clicked() { ui.close_menu(); app.import_forest(); }
-                        if ui.button(t("Road Studio project...")).clicked() { ui.close_menu(); app.import_road_project(); }
-                        if ui.button(t("Roads from TV4P...")).clicked() { ui.close_menu(); app.import_tv4p(); }
-                        if ui.button(t("Shapes (SHP, TV4S)...")).clicked() { ui.close_menu(); app.import_shapes(); }
+                        for c in crate::commands::IMPORTS {
+                            if ui.button(t(c.name)).clicked() { ui.close_menu(); (c.run)(app); }
+                        }
                     });
                 });
                 ui.add_enabled_ui(has, |ui| {
@@ -381,6 +375,8 @@ pub(crate) fn menu_contents(app: &mut App, ui: &mut egui::Ui) {
                 if ui.add(egui::Button::new(icons::with(icons::COPY, &t("Duplicate"))).shortcut_text(keys.text(Action::Duplicate))).clicked() { app.duplicate_selection(); ui.close_menu(); }
                 if ui.add_enabled(!app.selection.is_empty(), egui::Button::new(icons::with(icons::ARROW_DOWN, &t("Drop onto surface"))).shortcut_text(keys.text(Action::DropOnSurface))).clicked() { crate::viewport::drop_selection_on_surface(app); ui.close_menu(); }
                 if ui.add(egui::Button::new(icons::with(icons::TRASH, &t("Delete"))).shortcut_text(keys.text(Action::Delete))).clicked() { app.delete_selection(); ui.close_menu(); }
+                ui.separator();
+                if ui.add_enabled(has, egui::Button::new(icons::with(icons::BINOCULARS, &t("Find objects..."))).shortcut_text(keys.text(Action::FindObjects))).on_hover_text(t("Select objects by model, layer, ground, size and more.")).clicked() { crate::find_ui::open(app, None); ui.close_menu(); }
                 ui.separator();
                 if ui.add(egui::Button::new(icons::with(icons::GEAR, &t("Settings..."))).shortcut_text(keys.text(Action::Settings))).clicked() { app.dialog = Dialog::Settings; ui.close_menu(); }
                 if ui.add(egui::Button::new(icons::with(icons::KEYBOARD, &t("Keyboard shortcuts..."))).shortcut_text(keys.text(Action::Shortcuts))).clicked() { app.dialog = Dialog::Shortcuts; ui.close_menu(); }
@@ -447,6 +443,7 @@ pub(crate) fn menu_contents(app: &mut App, ui: &mut egui::Ui) {
             });
             ui.menu_button(t("Help"), |ui| { ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend); 
                 if ui.add(egui::Button::new(icons::with(icons::KEYBOARD, &t("Keyboard shortcuts..."))).shortcut_text(keys.text(Action::Shortcuts))).clicked() { app.dialog = Dialog::Shortcuts; ui.close_menu(); }
+                if ui.add(egui::Button::new(icons::with(icons::TERMINAL_WINDOW, &t("All commands..."))).shortcut_text(keys.text(Action::Commands))).on_hover_text(t("Type to find any command, place or model on the map.")).clicked() { crate::commands::open(app, ""); ui.close_menu(); }
                 if ui.button(icons::with(icons::INFO, &t("About"))).clicked() { app.dialog = Dialog::About; ui.close_menu(); }
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -3002,12 +2999,7 @@ fn outliner(app: &mut App, ui: &mut egui::Ui) {
     }
     if let Some(m) = select_model {
         let shift = ui.input(|i| i.modifiers.shift);
-        if !shift { app.selection.clear(); }
-        app.selected_generator = None;
-        app.selected_modifier = None;
-        let d = app.doc.as_ref().unwrap();
-        app.selection.extend(d.world.objects.iter().filter(|(_, o)| o.model == m && d.world.object_interactive(o)).map(|(id, _)| id));
-        app.selection_rev += 1;
+        app.select_model(m, if shift { crate::app::Pick::Add } else { crate::app::Pick::Replace });
     }
     if let Some(a) = layer_action {
         if matches!(a, LayerAction::Rename(..)) { app.layer_rename = None; }
@@ -3135,6 +3127,7 @@ fn details(app: &mut App, ui: &mut egui::Ui) {
         } else if app.selection.len() > 1 {
             theme::details_head(ui, icons::SELECTION, theme::pal().kind_model, &selected_text(app.selection.len()), "");
             placement_section(app, ui, true);
+            crate::find_ui::bulk_section(app, ui);
             replace_section(app, ui);
         } else {
             map_summary(app, ui);

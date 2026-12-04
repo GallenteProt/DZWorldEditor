@@ -19,6 +19,9 @@
 - **Brushes that keep to the ground you choose.** **Paint only where** limits the surface brush, and the clone, adjust and colour brushes of the satellite and **Fill shapes**, to a height, slope, hollows or ridges, wetness, or a distance from water and roads.
 - **Forest rings and conditions.** **Add ring** grows rings of other presets behind the edge of a forest, each with its own width and density. Forests can also keep to ground of a chosen height, wetness, hollows or distance from water and roads. Both work in the generator and in the forest brush.
 - **Rain and Landslide brushes** in Sculpt wear down only the ground under the brush: hydraulic and thermal erosion.
+- **Find objects** (Ctrl+Shift+F) selects objects by model name, layer, who placed them, size, lean, height over the ground and the ground they stand on, such as all trees closer than 4 m to a road.
+- **Change together.** With several objects selected, the Details can turn, size, move and raise each at random, give all the same yaw, scale or height, and keep or delete a random part of them.
+- **All commands** (F1) is a list you search by typing. It runs any command, opens recent projects, goes to places and selects models on the map.
 - **Themes.** **Settings > Display** has *Dark*, *Light*, *Midnight*, *Olive*, *Like Windows* and your own colours, and an accent colour of the theme, of Windows or your own.
 - **Russian interface.**
 - **A notice while the project is saved or autosaved**, so a short pause does not look like a freeze.
@@ -35,6 +38,7 @@
 
 ### Good to know
 
+- **F1 now opens All commands.** Keyboard shortcuts moved to Shift+F1.
 - **Generated roads are experimental** and may still change. Check them in the game before you publish a map.
 - **Textures of generated junctions.** The textures of junctions, road ends, markings and the ground round tunnels are changed copies of DayZ textures, which belong to Bohemia Interactive. Use them for DayZ only and not for commercial purposes, and say where they come from in the description of a published map. Build writes `NOTICE.txt` beside them. If you are not sure that you may share them, ask Bohemia Interactive. See [Roads](https://mrkamil404.github.io/DZWorldEditor/roads#generated-roads-experimental).
 - Projects from 0.6.1 open in 0.7.0.
