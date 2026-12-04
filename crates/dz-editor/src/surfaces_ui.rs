@@ -69,10 +69,10 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
     let mut read_cfg: Option<std::path::PathBuf> = None;
     section(ui, &icons::with(icons::FOOTPRINTS, &t("Surfaces in the game")), true, |ui| {
         if cat.surfaces.is_empty() {
-            theme::card(ui, theme::WARN.gamma_multiply(0.75), |ui| {
+            theme::card(ui, theme::pal().warn.gamma_multiply(0.75), |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.colored_label(theme::WARN, icons::WARNING);
-                    ui.colored_label(theme::WARN, t("No surfaces of the game were found on the work drive"));
+                    ui.colored_label(theme::pal().warn, icons::WARNING);
+                    ui.colored_label(theme::pal().warn, t("No surfaces of the game were found on the work drive"));
                 });
             });
             ui.add_space(4.0);
@@ -82,12 +82,12 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
             let (mine, game) = surface_of(&l.texture, own, &cat);
             let mine = mine.and_then(|m| own.iter().position(|o| std::ptr::eq(o, m)));
             let stroke = match (mine, game) {
-                (Some(_), _) => theme::ACCENT.gamma_multiply(0.7),
-                (None, Some(_)) => theme::BORDER,
-                (None, None) => theme::WARN.gamma_multiply(0.75),
+                (Some(_), _) => theme::pal().accent.gamma_multiply(0.7),
+                (None, Some(_)) => theme::pal().border,
+                (None, None) => theme::pal().warn.gamma_multiply(0.75),
             };
             theme::card(ui, stroke, |ui| {
-                ui.label(RichText::new(tf("Layer {0}", &[&l.name])).font(icons::strong(13.0)).color(theme::TEXT_BRIGHT));
+                ui.label(RichText::new(tf("Layer {0}", &[&l.name])).font(icons::strong(13.0)).color(theme::pal().text_bright));
                 match (mine, game) {
                     (Some(i), _) => {
                         let s = &own[i];
@@ -96,14 +96,14 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
                         } else {
                             tf("Surface of the map {0}, based on {1}", &[&s.name, &s.base])
                         };
-                        ui.add(egui::Label::new(RichText::new(desc).small().color(theme::TOGGLE_ON_TEXT)).wrap());
+                        ui.add(egui::Label::new(RichText::new(desc).small().color(theme::pal().toggle_on_text)).wrap());
                         ui.add_space(4.0);
                         if ui.add(egui::Button::new(icons::with(icons::PENCIL_SIMPLE, &t("Edit"))).min_size(egui::vec2(0.0, 24.0))).clicked() {
                             open_editor = Some(i);
                         }
                     }
                     (None, Some(g)) => {
-                        ui.add(egui::Label::new(RichText::new(tf("Surface of the game {0}", &[&g.class])).small().color(theme::TEXT_DIM)).wrap());
+                        ui.add(egui::Label::new(RichText::new(tf("Surface of the game {0}", &[&g.class])).small().color(theme::pal().text_dim)).wrap());
                         ui.add_space(4.0);
                         if ui.add(egui::Button::new(icons::with(icons::SLIDERS_HORIZONTAL, &t("Change it for this map"))).min_size(egui::vec2(0.0, 24.0))).on_hover_text(t("Writes the class of the game again in the map's config, with the changes: everywhere the mod is loaded.")).clicked() {
                             own.push(MapSurface { base: g.class.clone(), replaces: true, ..Default::default() });
@@ -118,11 +118,11 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
                     }
                     (None, None) => {
                         ui.horizontal_wrapped(|ui| {
-                            ui.colored_label(theme::WARN, icons::WARNING);
-                            ui.add(egui::Label::new(RichText::new(t("No surface of the game is named like this texture: in the game it has no grass, and the sounds and physics of the default ground.")).small().color(theme::WARN)).wrap());
+                            ui.colored_label(theme::pal().warn, icons::WARNING);
+                            ui.add(egui::Label::new(RichText::new(t("No surface of the game is named like this texture: in the game it has no grass, and the sounds and physics of the default ground.")).small().color(theme::pal().warn)).wrap());
                         });
                         ui.add_space(4.0);
-                        if ui.add(egui::Button::new(RichText::new(icons::with(icons::PLUS, &t("Make a surface for this layer"))).color(egui::Color32::WHITE)).fill(theme::ACCENT).stroke(egui::Stroke::NONE).min_size(egui::vec2(0.0, 24.0))).clicked() {
+                        if ui.add(egui::Button::new(RichText::new(icons::with(icons::PLUS, &t("Make a surface for this layer"))).color(theme::pal().on_accent)).fill(theme::pal().accent).stroke(egui::Stroke::NONE).min_size(egui::vec2(0.0, 24.0))).clicked() {
                             own.push(new_for(&l.texture, "en_grass1"));
                             open_editor = Some(own.len() - 1);
                             changed = true;
@@ -134,13 +134,13 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
         }
         let mut remove = None;
         if own.is_empty() {
-            theme::card(ui, theme::BORDER, |ui| {
-                ui.label(RichText::new(t("The map has no surfaces of its own.")).small().color(theme::TEXT_DIM));
+            theme::card(ui, theme::pal().border, |ui| {
+                ui.label(RichText::new(t("The map has no surfaces of its own.")).small().color(theme::pal().text_dim));
             });
         } else {
             egui::Frame::new()
-                .fill(theme::DARK)
-                .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+                .fill(theme::pal().card)
+                .stroke(egui::Stroke::new(1.0_f32, theme::pal().border))
                 .corner_radius(4)
                 .inner_margin(egui::Margin::same(4))
                 .show(ui, |ui| {
@@ -149,7 +149,7 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
                         let name = if s.replaces { format!("{} ({})", s.base, t("changed")) } else { s.name.clone() };
                         let selected = app.surface_edit == Some(i);
                         let tip = if s.replaces { String::new() } else { format!("{}*  ← {}", s.files, s.base) };
-                        let row_bg = if selected { theme::ACCENT_SOFT } else if i % 2 == 1 { theme::ROW_ALT } else { egui::Color32::TRANSPARENT };
+                        let row_bg = if selected { theme::pal().accent_soft } else if i % 2 == 1 { theme::pal().row_alt } else { egui::Color32::TRANSPARENT };
                         egui::Frame::new().fill(row_bg).corner_radius(3).inner_margin(egui::Margin::symmetric(4, 2)).show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -293,7 +293,7 @@ fn thumb(ui: &mut egui::Ui, thumbs: &mut crate::models::Thumbnails, model: &str,
         Some(t) => ui.add(egui::Image::new((t.id(), egui::vec2(side, side))).sense(egui::Sense::hover())),
         None => {
             let (rect, r) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
-            ui.painter().rect_filled(rect, 3.0, egui::Color32::from_rgb(48, 48, 50));
+            ui.painter().rect_filled(rect, 3.0, theme::pal().tile);
             r
         }
     };
@@ -303,7 +303,7 @@ fn thumb(ui: &mut egui::Ui, thumbs: &mut crate::models::Thumbnails, model: &str,
             ui.add(egui::Image::new((t.id(), egui::vec2(160.0, 160.0))));
         }
         ui.label(RichText::new(name).strong());
-        ui.label(RichText::new(file).small().color(theme::TEXT_DIM));
+        ui.label(RichText::new(file).small().color(theme::pal().text_dim));
     });
 }
 
@@ -318,7 +318,7 @@ fn previews(ui: &mut egui::Ui, layers: &[&(String, String, Option<egui::TextureH
             }
             ui.vertical(|ui| {
                 ui.label(RichText::new(name.as_str()).strong());
-                ui.label(RichText::new(texture.as_str()).small().color(theme::TEXT_DIM));
+                ui.label(RichText::new(texture.as_str()).small().color(theme::pal().text_dim));
             });
         });
     }
@@ -350,7 +350,7 @@ fn editor(ui: &mut egui::Ui, s: &mut MapSurface, cat: &SurfaceCatalog, sounds: O
         ui.weak(t("Layers whose colour texture's file name starts with this get the surface (my_grass for my_grass_ca.paa)."));
         let users: Vec<_> = layers.iter().filter(|l| s.matches(&l.1)).collect();
         if users.is_empty() {
-            ui.colored_label(theme::WARN, t("No layer of the project has a texture named like this."));
+            ui.colored_label(theme::pal().warn, t("No layer of the project has a texture named like this."));
         } else {
             previews(ui, &users);
         }
@@ -370,7 +370,7 @@ fn editor(ui: &mut egui::Ui, s: &mut MapSurface, cat: &SurfaceCatalog, sounds: O
             Some(st) => {
                 let n = st.count(s.sound_source());
                 if n == 0 {
-                    ui.colored_label(theme::WARN, t("That surface has no footsteps in the sound tables of the game; pick another."));
+                    ui.colored_label(theme::pal().warn, t("That surface has no footsteps in the sound tables of the game; pick another."));
                 } else {
                     ui.weak(tf("Its sounds are copied into {0} step sound tables (walking, running, animals...).", &[&n.to_string()]));
                 }
@@ -480,7 +480,7 @@ fn editor(ui: &mut egui::Ui, s: &mut MapSurface, cat: &SurfaceCatalog, sounds: O
             }
             let sum: f32 = list.iter().map(|c| c.probability).sum();
             if sum > 1.0001 {
-                ui.colored_label(theme::WARN, tf("The odds add up to {0}; over 1 the last kinds never grow.", &[&format!("{sum:.2}")]));
+                ui.colored_label(theme::pal().warn, tf("The odds add up to {0}; over 1 the last kinds never grow.", &[&format!("{sum:.2}")]));
             } else {
                 ui.weak(tf("The odds add up to {0}; the rest of the ground stays bare.", &[&format!("{sum:.2}")]));
             }

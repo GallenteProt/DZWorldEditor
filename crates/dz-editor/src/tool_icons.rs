@@ -40,8 +40,8 @@ pub enum Glyph {
 pub fn segmented<T: PartialEq + Clone>(ui: &mut egui::Ui, value: &mut T, choices: &[(T, Glyph, String)]) -> bool {
     let mut changed = false;
     egui::Frame::new()
-        .fill(Color32::from_rgb(18, 18, 18))
-        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(44, 44, 44)))
+        .fill(theme::pal().plate)
+        .stroke(Stroke::new(1.0_f32, theme::pal().plate_edge))
         .corner_radius(4)
         .inner_margin(egui::Margin::same(2))
         .show(ui, |ui| {
@@ -51,7 +51,7 @@ pub fn segmented<T: PartialEq + Clone>(ui: &mut egui::Ui, value: &mut T, choices
                     let on = *value == *v;
                     let (rect, resp) = ui.allocate_exact_size(vec2(30.0, 24.0), egui::Sense::click());
                     if ui.is_rect_visible(rect) {
-                        let fill = if on { theme::ACCENT } else if resp.hovered() { theme::HOVER } else { Color32::TRANSPARENT };
+                        let fill = if on { theme::pal().accent } else if resp.hovered() { theme::pal().hover } else { Color32::TRANSPARENT };
                         ui.painter().rect_filled(rect, 3.0, fill);
                         draw(ui.painter(), rect.shrink2(vec2(4.0, 3.0)), *glyph, on);
                     }
@@ -73,9 +73,9 @@ pub fn tile(ui: &mut egui::Ui, active: bool, glyph: Glyph, name: &str, tip: Stri
 
 /// One picture in `rect`.
 pub fn draw(painter: &egui::Painter, rect: Rect, glyph: Glyph, active: bool) {
-    let fg = if active { Color32::WHITE } else { theme::TEXT };
+    let fg = if active { theme::pal().on_accent } else { theme::pal().text };
     let ghost = fg.gamma_multiply(0.45);
-    let hot = if active { Color32::from_rgb(255, 224, 150) } else { Color32::from_rgb(240, 170, 70) };
+    let hot = if active { Color32::from_rgb(255, 224, 150) } else { theme::pal().tool_hot };
     let at = |x: f32, y: f32| pos2(rect.left() + x * rect.width(), rect.top() + y * rect.height());
     let line = |pts: Vec<Pos2>, c: Color32, w: f32| painter.add(Shape::line(pts, Stroke::new(w, c)));
     let dashed = |pts: Vec<Pos2>| { painter.extend(Shape::dashed_line(&pts, Stroke::new(1.2_f32, ghost), 2.5, 2.0)); };

@@ -60,9 +60,9 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
         .min_size([380.0, 320.0])
         .vscroll(true)
         .show(ctx, &mut open, |ui| {
-        ui.label(RichText::new(&layer.material).small().color(theme::TEXT_DIM));
+        ui.label(RichText::new(&layer.material).small().color(theme::pal().text_dim));
         if !editable {
-            ui.colored_label(theme::WARN, t("This material is not in the map's folder: the game's and other mods' files are not changed here."));
+            ui.colored_label(theme::pal().warn, t("This material is not in the map's folder: the game's and other mods' files are not changed here."));
             if ui.button(icons::with(icons::COPY, &t("Make the map's own copy"))).on_hover_text(t("Copies the textures and the material into the map's folder of surfaces; the layer then uses the copies")).clicked() {
                 copy_in = true;
             }

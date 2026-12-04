@@ -280,7 +280,7 @@ pub fn filter_ui(app: &mut App, ui: &mut egui::Ui) {
             ui.selectable_value(&mut app.team.filter, Some(p.clone()), name(&Some(p.clone())));
         }
     });
-    ui.label(egui::RichText::new(icons::USERS).color(crate::theme::TEXT_DIM)).on_hover_text(t("Whose work the outliner shows: layers by their owner, modifiers, roads and generators by who made them."));
+    ui.label(egui::RichText::new(icons::USERS).color(crate::theme::pal().text_dim)).on_hover_text(t("Whose work the outliner shows: layers by their owner, modifiers, roads and generators by who made them."));
 }
 
 /// A copy of the world without the pixels of the satellite image, which team work leaves out.
@@ -697,7 +697,7 @@ fn team_window(app: &mut App, ui: &mut egui::Ui) {
     }
     if let Some(active) = app.team.diff_overlay.clone() {
         ui.horizontal(|ui| {
-            ui.colored_label(egui::Color32::from_rgb(255, 185, 70), tf("Map preview: {0}", &[&active.author]));
+            ui.colored_label(crate::theme::pal().warn, tf("Map preview: {0}", &[&active.author]));
             if let Some(c) = active.center() {
                 if ui.small_button(icons::with(icons::CROSSHAIR, &t("Jump to area"))).clicked() {
                     show_at(app, c);

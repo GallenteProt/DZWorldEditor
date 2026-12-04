@@ -16598,5 +16598,70 @@
   "de": "Keine neuen Schilder zu platzieren.",
   "pl": "Brak nowych znaków do postawienia.",
   "ru": "Нет новых знаков для расстановки."
+ },
+ "Theme": {
+  "de": "Design",
+  "pl": "Motyw",
+  "ru": "Тема"
+ },
+ "Dark": {
+  "de": "Dunkel",
+  "pl": "Ciemny",
+  "ru": "Тёмная"
+ },
+ "Light": {
+  "de": "Hell",
+  "pl": "Jasny",
+  "ru": "Светлая"
+ },
+ "Midnight": {
+  "de": "Mitternacht",
+  "pl": "Północ",
+  "ru": "Полночь"
+ },
+ "Olive": {
+  "de": "Oliv",
+  "pl": "Oliwkowy",
+  "ru": "Оливковая"
+ },
+ "Like Windows": {
+  "de": "Wie Windows",
+  "pl": "Jak w Windows",
+  "ru": "Как в Windows"
+ },
+ "Own colours": {
+  "de": "Eigene Farben",
+  "pl": "Własne kolory",
+  "ru": "Свои цвета"
+ },
+ "Background": {
+  "de": "Hintergrund",
+  "pl": "Tło",
+  "ru": "Фон"
+ },
+ "Text colour": {
+  "de": "Textfarbe",
+  "pl": "Kolor tekstu",
+  "ru": "Цвет текста"
+ },
+ "Accent colour": {
+  "de": "Akzentfarbe",
+  "pl": "Kolor akcentu",
+  "ru": "Цвет акцента"
+ },
+ "Of the theme": {
+  "de": "Vom Design",
+  "pl": "Z motywu",
+  "ru": "Из темы"
+ },
+ "Of Windows": {
+  "de": "Von Windows",
+  "pl": "Z Windows",
+  "ru": "Из Windows"
+ },
+ "Own": {
+  "de": "Eigene",
+  "pl": "Własny",
+  "ru": "Свой"
  }
 }

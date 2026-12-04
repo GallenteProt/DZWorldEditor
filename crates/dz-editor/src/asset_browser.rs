@@ -672,9 +672,9 @@ fn shortcut_badge(p: &egui::Painter, art: Rect) {
 
 fn draw_tile(ui: &egui::Ui, rect: Rect, side: f32, look: &Look, selected: bool, hovered: bool, folder: bool) {
     let p = ui.painter();
-    p.rect_filled(rect, 3.0, if selected { theme::ACCENT_SOFT } else if hovered { theme::HOVER } else if folder { Color32::TRANSPARENT } else { Color32::from_rgb(30, 30, 30) });
+    p.rect_filled(rect, 3.0, if selected { theme::pal().accent_soft } else if hovered { theme::pal().hover } else if folder { Color32::TRANSPARENT } else { theme::pal().tile_deep });
     if selected {
-        p.rect_stroke(rect, 3.0, Stroke::new(1.0f32, theme::ACCENT), egui::StrokeKind::Inside);
+        p.rect_stroke(rect, 3.0, Stroke::new(1.0f32, theme::pal().accent), egui::StrokeKind::Inside);
     }
     let art = Rect::from_min_size(rect.min + vec2(4.0, 4.0), vec2(side, side));
     let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
@@ -688,12 +688,12 @@ fn draw_tile(ui: &egui::Ui, rect: Rect, side: f32, look: &Look, selected: bool, 
                 p.text(art.center(), egui::Align2::CENTER_CENTER, look.letter, egui::FontId::proportional(side * 0.42), Color32::from_white_alpha(210));
             }
             1 => {
-                p.rect_filled(art, 2.0, Color32::from_rgb(52, 52, 52));
+                p.rect_filled(art, 2.0, theme::pal().tile_art);
                 p.image(look.images[0], art, uv, Color32::WHITE);
             }
             n => {
                 // A preset shows the models in it.
-                p.rect_filled(art, 2.0, Color32::from_rgb(52, 52, 52));
+                p.rect_filled(art, 2.0, theme::pal().tile_art);
                 let half = side * 0.5;
                 for (k, img) in look.images.iter().take(4).enumerate() {
                     let cell = Rect::from_min_size(art.min + vec2((k % 2) as f32 * half, (k / 2) as f32 * half), vec2(half, half)).shrink(1.0);
@@ -720,10 +720,10 @@ fn draw_tile(ui: &egui::Ui, rect: Rect, side: f32, look: &Look, selected: bool, 
         p.rect_stroke(mark, 2.0, Stroke::new(1.0f32, Color32::BLACK), egui::StrokeKind::Outside);
     }
     // The name cut to the width of the tile, so that names of narrow tiles do not run together.
-    let mut job = egui::text::LayoutJob::simple_singleline(look.name.clone(), egui::FontId::proportional(11.0), theme::TEXT);
+    let mut job = egui::text::LayoutJob::simple_singleline(look.name.clone(), egui::FontId::proportional(11.0), theme::pal().text);
     job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 6.0);
     let galley = p.layout_job(job);
-    p.galley(pos2(rect.center().x - galley.size().x * 0.5, rect.bottom() - 10.0 - galley.size().y * 0.5), galley, theme::TEXT);
+    p.galley(pos2(rect.center().x - galley.size().x * 0.5, rect.bottom() - 10.0 - galley.size().y * 0.5), galley, theme::pal().text);
 }
 
 /// Models of a forest preset, the heaviest first.
@@ -1264,7 +1264,7 @@ fn locked_row(ui: &mut egui::Ui, current: &Source, s: Source, text: String, acts
     if s.locked() {
         // A quiet padlock in the tree; the yellow one marks locked tiles.
         let (r, _) = ui.allocate_exact_size(vec2(12.0, 14.0), egui::Sense::hover());
-        ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, crate::icons::LOCK_SIMPLE, egui::FontId::proportional(11.0), theme::TEXT_DIM);
+        ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, crate::icons::LOCK_SIMPLE, egui::FontId::proportional(11.0), theme::pal().text_dim);
     }
     source_row(ui, current, s, text, acts)
 }
@@ -1602,7 +1602,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 // The size of the tiles, as in the Unreal content browser.
                 ui.spacing_mut().slider_width = 70.0;
                 ui.add(crate::theme::ValueField::new(&mut app.settings.library_tile, 48.0..=240.0).show_value(false)).on_hover_text(t("Tile size"));
-                ui.label(egui::RichText::new(crate::icons::MAGNIFYING_GLASS_PLUS).color(crate::theme::TEXT_DIM));
+                ui.label(egui::RichText::new(crate::icons::MAGNIFYING_GLASS_PLUS).color(crate::theme::pal().text_dim));
                 egui::ComboBox::from_id_salt("asset_kind").width(110.0).selected_text(t(["All models", "Trees and bushes", "Other models"][app.browser.kind as usize])).show_ui(ui, |ui| {
                     for (k, n) in ["All models", "Trees and bushes", "Other models"].iter().enumerate() {
                         ui.selectable_value(&mut app.browser.kind, k as u8, t(n));
@@ -1611,7 +1611,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 // Proxy parts of buildings and vehicles, shown or left out.
                 let hide = app.settings.library_hide_proxy;
                 let text = format!("{} proxy", if hide { crate::icons::EYE_SLASH } else { crate::icons::EYE });
-                if ui.add(egui::Button::new(egui::RichText::new(text).color(if hide { theme::TEXT_DIM } else { theme::TEXT })).min_size(vec2(0.0, H)))
+                if ui.add(egui::Button::new(egui::RichText::new(text).color(if hide { theme::pal().text_dim } else { theme::pal().text })).min_size(vec2(0.0, H)))
                     .on_hover_text(if hide { t("Models in folders named proxy are hidden. Click to show them.") } else { t("Models in folders named proxy are shown. Click to hide them.") })
                     .clicked()
                 {
@@ -1633,7 +1633,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 // Keeps the folder shown in the user's folders; gold when it is there already.
                 if let Some(link) = source_link(&source) {
                     let kept = app.library.asset_folders.iter().any(|f| f.links.contains(&link));
-                    let star = egui::RichText::new(crate::icons::STAR).color(if kept { Color32::from_rgb(240, 200, 90) } else { theme::TEXT_DIM });
+                    let star = egui::RichText::new(crate::icons::STAR).color(if kept { theme::pal().gold } else { theme::pal().text_dim });
                     let folders = folder_names(app);
                     ui.menu_button(star, |ui| folder_menu(ui, &folders, &[], &[], &[link], &mut acts))
                         .response.on_hover_text(if kept { t("In My folders. Click to add it to another of them.") } else { t("Add this folder to My folders") });
@@ -1642,7 +1642,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 let n = crumbs.len();
                 for (k, (label, s)) in crumbs.into_iter().enumerate() {
                     if s.locked() && k == 0 {
-                        ui.label(egui::RichText::new(crate::icons::LOCK_SIMPLE).size(11.0).color(theme::TEXT_DIM));
+                        ui.label(egui::RichText::new(crate::icons::LOCK_SIMPLE).size(11.0).color(theme::pal().text_dim));
                     }
                     let r = ui.add(egui::Button::new(egui::RichText::new(label).strong()).frame(false));
                     if r.clicked() { acts.push(Act::Go(s.clone())); }
@@ -2405,7 +2405,7 @@ fn preview(app: &mut App, ui: &mut egui::Ui, model: &str) {
     p.request(model, &ctx, &db);
     let w = ui.available_width().clamp(120.0, PREVIEW as f32);
     let (rect, resp) = ui.allocate_exact_size(vec2(w, w), egui::Sense::click_and_drag());
-    ui.painter().rect_filled(rect, 4.0, Color32::from_rgb(30, 32, 36));
+    ui.painter().rect_filled(rect, 4.0, theme::pal().tile);
     if resp.dragged() {
         let d = resp.drag_delta();
         p.yaw = (p.yaw - d.x * 0.6).rem_euclid(360.0);
@@ -2420,7 +2420,7 @@ fn preview(app: &mut App, ui: &mut egui::Ui, model: &str) {
             ui.painter().image(tex.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         }
         _ if p.failed.as_deref() == Some(model) => {
-            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, t("The model could not be read"), egui::FontId::proportional(12.0), theme::TEXT_DIM);
+            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, t("The model could not be read"), egui::FontId::proportional(12.0), theme::pal().text_dim);
         }
         _ => {
             if let Some(tex) = app.thumbs.get(model) {
@@ -2478,12 +2478,12 @@ fn model_strip(app: &mut App, ui: &mut egui::Ui, models: &[(String, Option<f32>)
         for (m, weight) in models.iter().take(60) {
             let (rect, resp) = ui.allocate_exact_size(vec2(54.0, 54.0), egui::Sense::click());
             let chosen = app.browser.preview_item.as_deref() == Some(m.as_str());
-            ui.painter().rect_filled(rect, 3.0, if chosen { theme::ACCENT_SOFT } else { Color32::from_rgb(46, 46, 48) });
+            ui.painter().rect_filled(rect, 3.0, if chosen { theme::pal().accent_soft } else { theme::pal().tile });
             if let Some(tex) = app.thumbs.get(m) {
                 ui.painter().image(tex.id(), rect.shrink(2.0), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
             }
             if let Some(w) = weight {
-                ui.painter().text(rect.right_bottom() - vec2(3.0, 2.0), egui::Align2::RIGHT_BOTTOM, format!("{w:.0}"), egui::FontId::proportional(10.0), Color32::WHITE);
+                ui.painter().text(rect.right_bottom() - vec2(3.0, 2.0), egui::Align2::RIGHT_BOTTOM, format!("{w:.0}"), egui::FontId::proportional(10.0), theme::pal().text_bright);
             }
             let name = m.rsplit('\\').next().unwrap_or(m).trim_end_matches(".p3d");
             if resp.on_hover_text(name).clicked() { app.browser.preview_item = Some(m.clone()); }
@@ -2668,15 +2668,15 @@ pub fn drag_ghost(app: &mut App, ctx: &egui::Context) {
                 }
                 for (k, img) in images.iter().enumerate().rev() {
                     let r = Rect::from_min_size(rect.min + vec2(k as f32 * 10.0, k as f32 * 6.0), vec2(SIDE, SIDE));
-                    ui.painter().rect_filled(r, 3.0, Color32::from_rgb(46, 46, 50));
+                    ui.painter().rect_filled(r, 3.0, theme::pal().tile);
                     ui.painter().image(*img, r, uv, Color32::WHITE);
-                    ui.painter().rect_stroke(r, 3.0, Stroke::new(1.0f32, Color32::from_gray(90)), egui::StrokeKind::Inside);
+                    ui.painter().rect_stroke(r, 3.0, Stroke::new(1.0f32, theme::pal().outline), egui::StrokeKind::Inside);
                 }
                 ui.vertical(|ui| {
                     ui.label(egui::RichText::new(text).strong());
                     match &hint {
-                        Some(Ok(h)) => { ui.label(egui::RichText::new(format!("{} {h}", crate::icons::ARROW_DOWN)).color(Color32::from_rgb(90, 190, 255))); }
-                        Some(Err(e)) => { ui.label(egui::RichText::new(format!("{} {e}", crate::icons::PROHIBIT)).color(Color32::from_rgb(240, 120, 90))); }
+                        Some(Ok(h)) => { ui.label(egui::RichText::new(format!("{} {h}", crate::icons::ARROW_DOWN)).color(theme::pal().link)); }
+                        Some(Err(e)) => { ui.label(egui::RichText::new(format!("{} {e}", crate::icons::PROHIBIT)).color(theme::pal().danger)); }
                         None => {}
                     }
                 });
@@ -2722,7 +2722,7 @@ pub fn drop_preview(app: &App, painter: &egui::Painter, v: &crate::camera::View,
     let picks = dragged_picks(painter.ctx());
     let Some(d) = &app.doc else { return };
     let h = &d.world.height;
-    let color = Color32::from_rgb(90, 190, 255);
+    let color = theme::pal().link;
     let line = |a: [f32; 3], b: [f32; 3], w: f32| {
         if let (Some(p), Some(q)) = (v.project(a), v.project(b)) {
             painter.line_segment([p, q], Stroke::new(w, color));
@@ -2936,7 +2936,7 @@ fn locked_note(ui: &mut egui::Ui) {
     ui.horizontal_wrapped(|ui| {
         // A quiet padlock in the tree; the yellow one marks locked tiles.
         let (r, _) = ui.allocate_exact_size(vec2(12.0, 14.0), egui::Sense::hover());
-        ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, crate::icons::LOCK_SIMPLE, egui::FontId::proportional(11.0), theme::TEXT_DIM);
+        ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, crate::icons::LOCK_SIMPLE, egui::FontId::proportional(11.0), theme::pal().text_dim);
         ui.weak(t("Built in: it cannot be changed, only duplicated."));
     });
 }

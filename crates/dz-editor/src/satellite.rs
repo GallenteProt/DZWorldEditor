@@ -557,8 +557,8 @@ fn bake_skip_ui(app: &mut App, ui: &mut egui::Ui) {
                 ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
                 for (i, s) in list.iter().enumerate() {
                     let chip = egui::Button::new(egui::RichText::new(format!("{s}  {}", crate::icons::X)).small())
-                        .fill(crate::theme::SECTION)
-                        .stroke(egui::Stroke::new(1.0_f32, crate::theme::BORDER))
+                        .fill(crate::theme::pal().section)
+                        .stroke(egui::Stroke::new(1.0_f32, crate::theme::pal().border))
                         .corner_radius(3.0);
                     if ui.add(chip).on_hover_text(t("Bake it again")).clicked() {
                         remove = Some(i);
@@ -638,7 +638,7 @@ pub fn outliner(app: &mut App, ui: &mut egui::Ui, filter: &str, fold: Option<boo
                     return;
                 }
                 let icon = if kind.is_brush() { crate::icons::PAINT_BRUSH } else if *kind == SatKind::Correct { crate::icons::SLIDERS_HORIZONTAL } else { crate::icons::IMAGE };
-                let tint = if *enabled { crate::theme::KIND_IMAGE } else { crate::theme::TEXT_DIM };
+                let tint = if *enabled { crate::theme::pal().kind_image } else { crate::theme::pal().text_dim };
                 let label = if *enabled { egui::RichText::new(name.as_str()) } else { egui::RichText::new(name.as_str()).weak() };
                 let badge = sat_kind_badge(*kind, *opacity);
                 let row = crate::theme::list_row(ui, app.sat.active == Some(*id), icon, tint, label, &badge);
@@ -799,8 +799,8 @@ fn preview(app: &mut App, ui: &mut egui::Ui) {
     let file = app.sat.file.as_ref().filter(|_| app.sat.from_file).map(|f| f.1.clone());
     let current = app.doc.as_ref().and_then(|d| d.world.satellite.as_ref());
     let Some(img) = file.as_deref().or(current) else {
-        ui.painter().rect_filled(rect, 2.0, egui::Color32::from_gray(30));
-        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, t("No picture"), egui::FontId::proportional(13.0), egui::Color32::GRAY);
+        ui.painter().rect_filled(rect, 2.0, crate::theme::pal().well);
+        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, t("No picture"), egui::FontId::proportional(13.0), crate::theme::pal().text_dim);
         return;
     };
     let (w, h) = (img.width as f32, img.height as f32);
@@ -876,7 +876,7 @@ fn preview(app: &mut App, ui: &mut egui::Ui) {
             painter.line_segment([at - egui::vec2(0.0, 6.0), at + egui::vec2(0.0, 6.0)], egui::Stroke::new(width, color));
         }
     }
-    painter.rect_stroke(rect, 2.0, egui::Stroke::new(1.0f32, egui::Color32::from_gray(70)), egui::StrokeKind::Inside);
+    painter.rect_stroke(rect, 2.0, egui::Stroke::new(1.0f32, crate::theme::pal().outline), egui::StrokeKind::Inside);
 }
 
 /// Size, softness and strength of the brush, shared by both brushes.
@@ -1494,10 +1494,10 @@ pub fn classify_fields(ui: &mut egui::Ui, c: &mut dz_core::satgen::SatClassify, 
 pub fn classify_section(app: &mut App, ui: &mut egui::Ui) {
     section(ui, &crate::icons::with(crate::icons::PALETTE, &t("Surfaces from the satellite")), false, |ui| {
         let Some(sat) = app.doc.as_ref().and_then(|d| d.world.satellite.as_ref()) else {
-            crate::theme::card(ui, crate::theme::WARN.gamma_multiply(0.75), |ui| {
+            crate::theme::card(ui, crate::theme::pal().warn.gamma_multiply(0.75), |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.colored_label(crate::theme::WARN, crate::icons::WARNING);
-                    ui.colored_label(crate::theme::WARN, t("The project has no satellite image"));
+                    ui.colored_label(crate::theme::pal().warn, crate::icons::WARNING);
+                    ui.colored_label(crate::theme::pal().warn, t("The project has no satellite image"));
                 });
             });
             return;
@@ -1631,7 +1631,7 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
             }
             match app.sat.source {
                 Some(s) => ui.weak(tf("Source: {0}, {1}", &[&(s[0] as i64).to_string(), &(s[1] as i64).to_string()])),
-                None => ui.colored_label(crate::theme::WARN, t("No source point yet")),
+                None => ui.colored_label(crate::theme::pal().warn, t("No source point yet")),
             };
         });
         brush_size_rows(app, ui);
@@ -1702,8 +1702,8 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
             };
         });
         ui.add_space(4.0);
-        let bake_btn = egui::Button::new(egui::RichText::new(crate::icons::with(crate::icons::STAMP, &t("Bake"))).color(egui::Color32::WHITE))
-            .fill(crate::theme::ACCENT)
+        let bake_btn = egui::Button::new(egui::RichText::new(crate::icons::with(crate::icons::STAMP, &t("Bake"))).color(crate::theme::pal().on_accent))
+            .fill(crate::theme::pal().accent)
             .min_size(egui::vec2(ui.available_width(), 26.0));
         if ui.add(bake_btn).clicked() {
             bake(app);
@@ -1736,8 +1736,8 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
         });
         ui.add_space(4.0);
         let ready = app.sat.water_ocean || app.sat.water_parts;
-        let btn = egui::Button::new(egui::RichText::new(crate::icons::with(crate::icons::WAVES, &t("Paint water"))).color(egui::Color32::WHITE))
-            .fill(crate::theme::ACCENT)
+        let btn = egui::Button::new(egui::RichText::new(crate::icons::with(crate::icons::WAVES, &t("Paint water"))).color(crate::theme::pal().on_accent))
+            .fill(crate::theme::pal().accent)
             .min_size(egui::vec2(ui.available_width(), 26.0));
         if ui.add_enabled(ready, btn).clicked() {
             bake_water_layer(app);

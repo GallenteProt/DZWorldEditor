@@ -155,7 +155,7 @@ pub fn window(app: &mut App, ctx: &egui::Context, plan: &mut Plan, open: &mut bo
     let mut done = false;
     egui::Window::new(format!("{} {}", crate::icons::TRASH, plan.title)).collapsible(false).resizable(false).open(open).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
         if let Some((_, owner)) = &plan.owner {
-            ui.colored_label(crate::theme::WARN, tf("{0} made this. Delete it anyway? It goes from their copy too when they merge your changes.", &[owner]));
+            ui.colored_label(crate::theme::pal().warn, tf("{0} made this. Delete it anyway? It goes from their copy too when they merge your changes.", &[owner]));
             ui.add_space(4.0);
         }
         if plan.parts.iter().any(|p| p.kind != Kind::KeepTerrain) {
@@ -177,7 +177,7 @@ pub fn window(app: &mut App, ctx: &egui::Context, plan: &mut Plan, open: &mut bo
         }
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if ui.add(egui::Button::new(egui::RichText::new(format!("{} {}", crate::icons::TRASH, t("Delete"))).color(egui::Color32::WHITE)).fill(crate::theme::ERROR)).clicked() {
+            if ui.add(egui::Button::new(egui::RichText::new(format!("{} {}", crate::icons::TRASH, t("Delete"))).color(egui::Color32::WHITE)).fill(crate::theme::pal().error)).clicked() {
                 execute(app, plan);
                 done = true;
             }

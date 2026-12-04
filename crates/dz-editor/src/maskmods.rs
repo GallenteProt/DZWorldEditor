@@ -330,7 +330,7 @@ pub fn outliner(app: &mut App, ui: &mut egui::Ui, filter: &str, fold: Option<boo
                     return;
                 }
                 let icon = if strokes { crate::icons::PAINT_BRUSH } else { crate::icons::STACK };
-                let tint = if *enabled { crate::theme::KIND_LAYER } else { crate::theme::TEXT_DIM };
+                let tint = if *enabled { crate::theme::pal().kind_layer } else { crate::theme::pal().text_dim };
                 let label = if *enabled { egui::RichText::new(name.as_str()) } else { egui::RichText::new(name.as_str()).weak() };
                 let badge = kind_label(*kind);
                 let mut row = crate::theme::list_row(ui, strokes && app.paint.target == Some(*id), icon, tint, label, &badge);

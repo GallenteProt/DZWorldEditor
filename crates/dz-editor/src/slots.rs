@@ -65,17 +65,17 @@ fn dropped(resp: &egui::Response) -> Vec<Pick> {
 fn picture(ui: &mut egui::Ui, model: Option<&str>, thumbs: &ThumbPeek, takes: bool, hover: &str) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(PICTURE, PICTURE), egui::Sense::hover());
     let p = ui.painter();
-    p.rect_filled(rect, 3.0, Color32::from_gray(24));
+    p.rect_filled(rect, 3.0, theme::pal().well);
     let tex = model.and_then(|m| thumbs.get(m));
     match tex {
         Some(tex) => {
             p.image(tex, rect.shrink(1.0), egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
         }
         None => {
-            p.text(rect.center(), egui::Align2::CENTER_CENTER, crate::icons::CUBE, egui::FontId::proportional(18.0), Color32::from_gray(70));
+            p.text(rect.center(), egui::Align2::CENTER_CENTER, crate::icons::CUBE, egui::FontId::proportional(18.0), theme::pal().outline);
         }
     }
-    p.rect_stroke(rect, 3.0, Stroke::new(1.0_f32, Color32::from_gray(60)), egui::StrokeKind::Inside);
+    p.rect_stroke(rect, 3.0, Stroke::new(1.0_f32, theme::pal().edge), egui::StrokeKind::Inside);
     theme::drop_zone(&resp, takes);
     match tex {
         Some(tex) => resp.on_hover_ui(|ui| {
@@ -90,7 +90,7 @@ fn picture(ui: &mut egui::Ui, model: Option<&str>, thumbs: &ThumbPeek, takes: bo
 /// A small picture of a model in a list, larger under the pointer.
 pub fn small_picture(ui: &mut egui::Ui, model: &str, thumbs: &ThumbPeek) {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
-    ui.painter().rect_filled(rect, 2.0, Color32::from_gray(24));
+    ui.painter().rect_filled(rect, 2.0, theme::pal().well);
     if let Some(tex) = thumbs.get(model) {
         ui.painter().image(tex, rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
         resp.on_hover_ui(|ui| { ui.image((tex, egui::vec2(192.0, 192.0))); ui.label(model); });
@@ -147,8 +147,8 @@ pub fn model_slot(ui: &mut egui::Ui, label: &str, value: &mut String, selected: 
             let name = value.rsplit('\\').next().unwrap_or("").trim_end_matches(".p3d").to_string();
             let shown = if name.is_empty() { t("Drop a model here") } else { name };
             let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 22.0), egui::Sense::hover());
-            ui.painter().rect_filled(rect, 3.0, Color32::from_gray(30));
-            let colour = if value.is_empty() { theme::TEXT_DIM } else { theme::TEXT };
+            ui.painter().rect_filled(rect, 3.0, theme::pal().well);
+            let colour = if value.is_empty() { theme::pal().text_dim } else { theme::pal().text };
             let galley = ui.painter().layout(shown, egui::FontId::proportional(13.0), colour, rect.width() - 8.0);
             ui.painter().with_clip_rect(rect.shrink(2.0)).galley(rect.left_center() + egui::vec2(4.0, -galley.size().y * 0.5), galley, colour);
             theme::drop_zone(&resp, takes);

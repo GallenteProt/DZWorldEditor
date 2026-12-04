@@ -316,7 +316,7 @@ fn unseen(app: &App) -> (usize, usize) {
 fn tab_ui(app: &mut App, ui: &mut egui::Ui, tab: Tab) {
     if tab.needs_project() && app.doc.is_none() {
         ui.add_space(16.0);
-        ui.vertical_centered(|ui| ui.label(egui::RichText::new(t("Open or create a project")).color(theme::TEXT_DIM)));
+        ui.vertical_centered(|ui| ui.label(egui::RichText::new(t("Open or create a project")).color(theme::pal().text_dim)));
         return;
     }
     match tab {
@@ -350,7 +350,7 @@ pub fn docked(app: &mut App, ctx: &egui::Context) {
     state.translations.tab_context_menu.close_button = t("Close");
     state.translations.tab_context_menu.eject_button = t("Float in a window");
     state.translations.leaf.close_button_disabled_tooltip = t("The view cannot be closed.");
-    egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::GAP).inner_margin(egui::Margin::same(3))).show(ctx, |ui| {
+    egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::pal().gap).inner_margin(egui::Margin::same(3))).show(ctx, |ui| {
         let generation = app.settings.layout.generation;
         let mut viewer = Viewer { app: &mut *app, buttons: Vec::new(), clicked: None };
         DockArea::new(&mut state)
@@ -411,16 +411,16 @@ fn decorate(app: &App, ui: &egui::Ui, state: &DockState<Tab>, buttons: &[(Tab, R
         let Some(front) = tabs.get(active.0) else { continue };
         let view = *front == Tab::Viewport;
         if let Some((_, r)) = buttons.iter().find(|(t, _)| t == front) {
-            p.hline(r.x_range(), r.top() + 1.0, egui::Stroke::new(2.0_f32, if view { theme::FOCUS } else { theme::ACCENT }));
+            p.hline(r.x_range(), r.top() + 1.0, egui::Stroke::new(2.0_f32, if view { theme::pal().focus } else { theme::pal().accent }));
         }
         if view && !app.detached && app.doc.is_some() {
-            p.rect_stroke(*viewport, 0.0, egui::Stroke::new(1.0_f32, theme::FOCUS), egui::StrokeKind::Inside);
+            p.rect_stroke(*viewport, 0.0, egui::Stroke::new(1.0_f32, theme::pal().focus), egui::StrokeKind::Inside);
         }
     }
     let (errors, warnings) = unseen(app);
     if errors + warnings > 0 {
         if let Some((_, r)) = buttons.iter().find(|(t, _)| *t == Tab::Output) {
-            let (n, color, glyph) = if errors > 0 { (errors, theme::ERROR, icons::X_CIRCLE) } else { (warnings, theme::WARN, icons::WARNING) };
+            let (n, color, glyph) = if errors > 0 { (errors, theme::pal().error, icons::X_CIRCLE) } else { (warnings, theme::pal().warn, icons::WARNING) };
             let galley = p.layout_no_wrap(format!("{glyph} {n}"), egui::FontId::proportional(11.0), egui::Color32::BLACK);
             let pill = Rect::from_min_size(pos2(r.right() - galley.size().x - 16.0, r.center().y - 7.5), vec2(galley.size().x + 8.0, 15.0));
             p.rect_filled(pill, 7.5, color);
@@ -452,7 +452,7 @@ pub fn menu(app: &mut App, ui: &mut egui::Ui) {
             app.settings.save();
         }
         ui.separator();
-        ui.label(egui::RichText::new(t("Drag a tab by its title to move it, to the edge of a panel to split it, or out of the window to float.")).small().color(theme::TEXT_DIM));
+        ui.label(egui::RichText::new(t("Drag a tab by its title to move it, to the edge of a panel to split it, or out of the window to float.")).small().color(theme::pal().text_dim));
         if ui.button(icons::with(icons::ARROW_COUNTER_CLOCKWISE, &t("Default layout"))).on_hover_text(t("Puts every panel back where it was at first, at its first size.")).clicked() {
             reset(app);
             ui.close_menu();
@@ -488,7 +488,7 @@ fn pin(ui: &mut egui::Ui, pinned: &mut bool) -> bool {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let icon = if *pinned { icons::PUSH_PIN } else { icons::PUSH_PIN_SLASH };
             let tip = if *pinned { t("Pinned: stays on screen. Click to let it slide away again.") } else { t("Pin: keep this panel on screen.") };
-            let text = egui::RichText::new(icon).color(if *pinned { theme::ACCENT } else { egui::Color32::from_gray(150) });
+            let text = egui::RichText::new(icon).color(if *pinned { theme::pal().accent } else { theme::pal().text_dim });
             if ui.add(egui::Button::new(text).small().frame(*pinned)).on_hover_text(tip).clicked() {
                 *pinned = !*pinned;
                 changed = true;
@@ -549,7 +549,7 @@ pub fn edge_panels(app: &mut App, ctx: &egui::Context) {
             app.edge_open[k] = false;
         }
     }
-    let frame = egui::Frame::new().fill(theme::PANEL).stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_gray(60))).inner_margin(egui::Margin::same(6)).corner_radius(4.0);
+    let frame = egui::Frame::new().fill(theme::pal().panel).stroke(egui::Stroke::new(1.0_f32, theme::pal().edge)).inner_margin(egui::Margin::same(6)).corner_radius(4.0);
     let area = |key: &str, r: Rect| egui::Area::new(egui::Id::new(("edge", key))).order(egui::Order::Foreground).fixed_pos(r.min).constrain(false);
     let mut pins_changed = false;
     for (p, k, r) in rects.iter().copied() {
