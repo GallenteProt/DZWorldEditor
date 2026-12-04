@@ -12,6 +12,8 @@ pub enum Target {
     Generator(u64),
     /// A road or track, by its id.
     Route(u64),
+    /// A generated road, or some of its parts.
+    NetRoad(Vec<u64>),
     /// A terrain modifier.
     Modifier(u64),
     MaskModifier(u32),
@@ -90,6 +92,12 @@ fn plan(app: &App, target: Target) -> Option<Plan> {
             if followers > 0 { part(Kind::Followers, tf("The generators along it and what they made ({0})", &[&followers.to_string()]), true); }
             tf("Delete route {0}", &[&r.name])
         }
+        Target::NetRoad(parts_of_it) => {
+            let first = parts_of_it.iter().filter_map(|e| w.road_net.edge(*e)).min_by_key(|e| e.id)?;
+            let followers = w.generators.iter().filter(|g| on_parts(&g.target, parts_of_it)).count();
+            if followers > 0 { part(Kind::Followers, tf("The generators along it and what they made ({0})", &[&followers.to_string()]), true); }
+            tf("Delete route {0}", &[&dz_core::team::road_name(&first.family, first.id)])
+        }
         Target::Modifier(id) => {
             let m = w.modifiers.iter().find(|m| m.id == *id)?;
             if let Some(r) = w.routes.iter().find(|r| r.modifier == Some(*id)) {
@@ -113,11 +121,21 @@ fn plan(app: &App, target: Target) -> Option<Plan> {
     };
     // Made by someone else in team work.
     let (key, author) = match &target {
+        // Of several people who made parts of it, someone else than this one.
+        Target::NetRoad(parts) => {
+            let mine = |e: &&u64| [w.team_me.as_str(), ""].contains(&w.net_road_author(**e));
+            (String::new(), parts.iter().find(|e| !mine(e)).map_or("", |e| w.net_road_author(*e)))
+        }
         Target::Generator(id) | Target::Route(id) | Target::Modifier(id) => (format!("id:{id}"), w.author(*id)),
         Target::MaskModifier(id) => (format!("mask:{id}"), w.mask_mod_author(*id)),
     };
     let owner = (!w.team_me.is_empty() && !author.is_empty() && author != w.team_me).then(|| (key, author.to_string()));
     Some(Plan { target, title, parts, owner })
+}
+
+/// Whether a generator follows one of these parts of a generated road.
+fn on_parts(target: &GenTarget, parts: &[u64]) -> bool {
+    matches!(target, GenTarget::Route(id) if parts.contains(id))
 }
 
 /// Deletes `target`; when anything else hangs on it, a window first asks what to keep.
@@ -187,6 +205,7 @@ pub fn execute(app: &mut App, plan: &Plan) {
     let mut drop_masks: Vec<u32> = Vec::new();
     let mut drop_gens: Vec<u64> = Vec::new();
     let mut drop_route: Option<u64> = None;
+    let net_before = matches!(plan.target, Target::NetRoad(_)).then(|| w.road_net.clone());
     // A generator with everything it made, as far as the plan lets it go.
     let take_generator = |w: &dz_core::world::World, id: u64, all: bool, objects: &mut Vec<u32>, restore: &mut Vec<dz_core::library::RemovedObject>, drop_mods: &mut Vec<u64>, drop_masks: &mut Vec<u32>, drop_gens: &mut Vec<u64>| {
         let Some(g) = w.generators.iter().find(|g| g.id == id) else { return };
@@ -206,6 +225,13 @@ pub fn execute(app: &mut App, plan: &Plan) {
             }
             if plan.removes(Kind::Followers) {
                 let followers: Vec<u64> = w.generators.iter().filter(|g| g.target == GenTarget::Route(*id)).map(|g| g.id).collect();
+                for g in followers { take_generator(w, g, true, &mut objects, &mut restore, &mut drop_mods, &mut drop_masks, &mut drop_gens); }
+            }
+        }
+        Target::NetRoad(parts) => {
+            parts.iter().for_each(|e| w.road_net.remove_edge(*e));
+            if plan.removes(Kind::Followers) {
+                let followers: Vec<u64> = w.generators.iter().filter(|g| on_parts(&g.target, parts)).map(|g| g.id).collect();
                 for g in followers { take_generator(w, g, true, &mut objects, &mut restore, &mut drop_mods, &mut drop_masks, &mut drop_gens); }
             }
         }
@@ -280,6 +306,11 @@ pub fn execute(app: &mut App, plan: &Plan) {
     if objects_changed { doc.history.push(label.clone(), Change::Objects(change)); steps += 1; doc.dirty.objects = true; }
     doc.history.push(label.clone(), Change::Generators(gens_before)); steps += 1;
     doc.history.push(label.clone(), Change::Routes(routes_before)); steps += 1;
+    if let Some(before) = net_before {
+        doc.history.push(label.clone(), Change::RoadNet(before)); steps += 1;
+        app.net.selected_edge = None;
+        app.net.mark(None);
+    }
     if let Some((before, _)) = baked {
         doc.history.push(label.clone(), Change::Height(before));
         doc.dirty.height = true;

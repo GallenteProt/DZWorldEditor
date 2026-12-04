@@ -681,6 +681,8 @@ uniform sampler2D u_tex, u_m1, u_m2, u_m3, u_m4, u_m5, u_m6, u_m7, u_m8, u_m9, u
 uniform vec4 u_xf[15];
 uniform vec3 u_xo[15];
 uniform int u_textured, u_mode;
+// A top view looks straight down everywhere, not from one point above.
+uniform int u_ortho;
 uniform vec3 u_eye, u_sun, u_sun_col, u_amb;
 uniform float u_alpha, u_exposure, u_bias, u_f0;
 // Material colours: emissive, ambient, diffuse, forced diffuse, specular.
@@ -774,7 +776,7 @@ void main(){
   float cut = u_decal != 0 ? 0.02 : (u_cut > 0.0 ? u_cut : mix(0.42, 0.1, clamp(dist / 350.0, 0.0, 1.0)));
   vec3 G = normalize(v_n);
   vec3 N = G;
-  vec3 V = normalize(u_eye - v_world);
+  vec3 V = u_ortho != 0 ? vec3(0.0, 1.0, 0.0) : normalize(u_eye - v_world);
   vec4 c = vec4(0.62,0.62,0.6,1.0);
   // From the SMDI map: green the specular strength, blue the smoothness, which sets how sharp
   // the highlight is (with the material's specular power) and how clearly the surface mirrors.
@@ -1299,7 +1301,7 @@ pub struct MeshData {
     /// Vertices follow the terrain, as road parts do in the game.
     pub conform: bool,
     pub water: bool,
-    /// Lies flat on the ground and is blended over it.
+    /// Lies flat on the ground (or, when it does not `conform`, on another model) and is blended over it.
     pub decal: bool,
 }
 
@@ -1786,11 +1788,12 @@ impl Renderer {
     pub fn set_density(&mut self, width: usize, height: usize, data: Vec<u8>) {
         self.uploads.push(Upload::Density { width: width as i32, height: height as i32, data });
     }
-    pub fn set_holes(&mut self, holes: &dz_core::holes::Holes, cols: usize, rows: usize) {
+    pub fn set_holes(&mut self, w: &dz_core::world::World) {
+        let (cols, rows) = (w.height.cols, w.height.rows);
         let mut data = Vec::new();
-        if !holes.is_empty() {
+        if !w.holes.is_empty() || !w.tunnel_holes.is_empty() {
             data = vec![0u8; cols * rows];
-            for [x, y] in holes {
+            for [x, y] in w.holes.iter().chain(&w.tunnel_holes) {
                 if let Some(cell) = data.get_mut(*y as usize * cols + *x as usize) { *cell = 1; }
             }
         }
@@ -2776,7 +2779,7 @@ impl Renderer {
         for (key, first, count) in f.objects.shadow_groups.iter() {
             // Road parts and decals are laid on the ground when drawn; as they stand in the model
             // they would throw shadows from above it.
-            let Some(m) = self.models.get(key).filter(|m| !m.water && !m.conform && m.passes & (PASS_OPAQUE | PASS_DECAL) != 0) else { continue };
+            let Some(m) = self.models.get(key).filter(|m| !m.water && !m.conform && !m.decal && m.passes & (PASS_OPAQUE | PASS_DECAL) != 0) else { continue };
             gl.bind_vertex_array(Some(m.vao));
             Self::bind_mesh_instances(gl, buffer, *first);
             for ((start, n, tex, _), pass) in m.batches.iter().zip(&m.batch_pass) {
@@ -3063,6 +3066,7 @@ impl Renderer {
         gl.uniform_matrix_4_f32_slice(u(mesh_prog, "u_vp").as_ref(), false, &vp);
         gl.uniform_3_f32_slice(u(mesh_prog, "u_cam").as_ref(), &cam);
         gl.uniform_3_f32(u(mesh_prog, "u_eye").as_ref(), f.view.eye[0], f.view.eye[1], f.view.eye[2]);
+        gl.uniform_1_i32(u(mesh_prog, "u_ortho").as_ref(), f.view.ortho as i32);
         gl.uniform_1_i32(u(mesh_prog, "u_tex").as_ref(), 0);
         gl.uniform_1_f32(u(mesh_prog, "u_alpha").as_ref(), 1.0);
         gl.uniform_1_f32(u(mesh_prog, "u_clip_y").as_ref(), 1e9);
@@ -3136,7 +3140,7 @@ impl Renderer {
                     }
                     gl.bind_vertex_array(Some(m.vao));
                     Self::bind_mesh_instances(gl, buffer, *first);
-                    gl.uniform_1_i32(conform_u.as_ref(), if m.decal { 2 } else { m.conform as i32 });
+                    gl.uniform_1_i32(conform_u.as_ref(), if m.decal && m.conform { 2 } else { m.conform as i32 });
                     gl.uniform_1_f32(decal_lift_u.as_ref(), m.decal_lift);
                     for (((start, n, tex, mat), batch_pass), flip) in m.batches.iter().zip(&m.batch_pass).zip(&m.batch_inv) {
                         if *batch_pass != pass {

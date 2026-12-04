@@ -202,6 +202,13 @@ mod tests {
             .chain(built_in_pfs.iter().map(|p| p.name.as_str()))
             .chain(dz_core::terrain_stamps::StampForm::ALL.iter().map(|f| f.name()))
             .chain(dz_core::gen::TerrainKind::ALL.iter().map(|k| k.name()))
+            .chain(dz_core::road_net::signs::PRESETS.iter().map(|(n, _)| *n))
+            .chain(dz_core::road_net::marks::KINDS.iter().map(|k| k.name))
+            .chain(dz_core::road_net::bridge::KINDS.iter().map(|k| k.name))
+            .chain(dz_core::road_net::tunnel::KINDS.iter().map(|k| k.name))
+            .chain(dz_core::road_net::bridge::RAILS.iter().chain(dz_core::road_net::tunnel::PORTALS).map(|(_, n)| *n))
+            .chain(dz_core::road_net::structure::MATERIALS.iter().map(|m| m.name))
+            .chain(["Road signs", "Road markings", "On the ground", "On a bridge", "Through a tunnel", "Bridge or tunnel"])
             .chain(dz_core::gen::SURFACE_BIOMES.iter().flat_map(|b| [b.name, b.summary].into_iter().chain(b.rules.iter().map(|r| r.role))));
         let missing: Vec<&str> = names.filter(|n| !complete(&raw, n)).collect();
         assert!(missing.is_empty(), "untranslated: {missing:?}");

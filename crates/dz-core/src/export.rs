@@ -523,22 +523,160 @@ pub fn wrp_objects(w: &World, db: &ModelDb) -> (Vec<WrpObject>, Vec<String>) {
         if !i.known {
             missing.insert(w.objects.models[o.model as usize].path.clone());
         }
-        let m = rotation(o.yaw, o.pitch, o.roll, o.scale);
         let y = ObjectStore::origin_y(o, &w.height) - w.meta.sea_level;
-        let c = i.center;
-        let mut matrix = [0.0f32; 12];
-        for k in 0..3 {
-            matrix[k] = m[0][k];
-            matrix[3 + k] = m[1][k];
-            matrix[6 + k] = m[2][k];
-            matrix[9 + k] = m[0][k] * c[0] + m[1][k] * c[1] + m[2][k] * c[2];
-        }
-        matrix[9] += o.x;
-        matrix[10] += y;
-        matrix[11] += o.z;
-        out.push(WrpObject { matrix, id: out.len() as u32, model: w.objects.models[o.model as usize].path.clone(), underground: o.flags & FLAG_UNDERGROUND != 0 });
+        out.push(WrpObject { matrix: object_matrix(o, i.center, y), id: out.len() as u32, model: w.objects.models[o.model as usize].path.clone(), underground: o.flags & FLAG_UNDERGROUND != 0 });
     }
     (out, missing.into_iter().collect())
+}
+
+/// The WRP matrix of object `o` whose model's mesh origin lies `c` from its ground origin,
+/// with that origin at height `y` above the sea.
+fn object_matrix(o: &crate::objects::Obj, c: [f32; 3], y: f32) -> [f32; 12] {
+    let m = rotation(o.yaw, o.pitch, o.roll, o.scale);
+    let mut matrix = [0.0f32; 12];
+    for k in 0..3 {
+        matrix[k] = m[0][k];
+        matrix[3 + k] = m[1][k];
+        matrix[6 + k] = m[2][k];
+        matrix[9 + k] = m[0][k] * c[0] + m[1][k] * c[1] + m[2][k] * c[2];
+    }
+    matrix[9] += o.x;
+    matrix[10] += y;
+    matrix[11] += o.z;
+    matrix
+}
+
+/// Writes the models of the generated roads into the map's folder, so they go into the PBO,
+/// and returns them as WRP objects numbered from `first`. They stand unturned on the ground:
+/// the game lays their points on the terrain. The signs beside them follow, standing on the
+/// ground as placed objects do, with the models of them `db` does not know.
+pub fn generated_road_objects(w: &World, db: &ModelDb, root: &Path, first: u32) -> Result<(Vec<WrpObject>, Vec<String>)> {
+    let styles = crate::road_net::styles_for(Some(root), w);
+    let lay = crate::road_net::layout(&w.road_net, &styles);
+    let ground = crate::road_net::structure::Ground::of(w, &lay);
+    let placed = crate::road_net::packing::write_models(&w.road_net, &styles, root, &w.meta.map_id, &w.pictures, &ground)?;
+    let mut out: Vec<WrpObject> = placed
+        .into_iter()
+        .map(|p| {
+            let [x, z] = p.origin;
+            let y = p.height.unwrap_or_else(|| w.height.sample(x, z)) - w.meta.sea_level;
+            WrpObject { matrix: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, x, y, z], id: 0, model: p.model, underground: p.underground }
+        })
+        .collect();
+    let mut missing = BTreeSet::new();
+    for s in crate::road_net::signs::placed(&w.road_net, &lay, &ground) {
+        let info = db.get(&s.model);
+        if !info.known {
+            missing.insert(s.model.clone());
+        }
+        let o = crate::objects::Obj { x: s.x, z: s.z, elevation: s.elevation, yaw: s.yaw, pitch: 0.0, roll: 0.0, scale: 1.0, model: 0, flags: 0 };
+        let y = ObjectStore::origin_y(&o, &w.height) - w.meta.sea_level;
+        out.push(WrpObject { matrix: object_matrix(&o, info.center, y), id: 0, model: s.model, underground: false });
+    }
+    for (k, o) in out.iter_mut().enumerate() {
+        o.id = first + k as u32;
+    }
+    Ok((out, missing.into_iter().collect()))
+}
+
+/// Generated road, bridge, tunnel, railway and sign data formatted for Terrain Builder import.
+pub struct TbGeneratedRoads {
+    /// Terrain Builder object list lines (`"name";x;y;yaw;pitch;roll;scale;rel_height;underground;\n`).
+    pub lines: String,
+    /// Template library XML (`.tml`) registering every generated `.p3d` model.
+    pub tml: String,
+    /// Number of placed instances written into `lines`.
+    pub count: usize,
+}
+
+/// Computes the `(min, max, center)` bounds of an MLOD `.p3d` file on disk for Terrain Builder `.tml`.
+fn mlod_bounds(path: &Path) -> Option<([f32; 3], [f32; 3], [f32; 3])> {
+    let bytes = std::fs::read(path).ok()?;
+    let m = forest_core::mlod::Model::read(&bytes).ok()?;
+    let visual = m.lods.iter().filter(|l| l.resolution < 1000.0 && !l.points.is_empty()).min_by(|a, b| a.resolution.total_cmp(&b.resolution))?;
+    let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+    for (p, _) in &visual.points {
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    if !lo[0].is_finite() {
+        return None;
+    }
+    Some((lo, hi, [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5, (lo[2] + hi[2]) * 0.5]))
+}
+
+/// Writes the models of generated roads under `model_root` and builds Terrain Builder object lines
+/// plus a ready-to-import `.tml` template library. Returns `None` when the world has no generated
+/// roads.
+pub fn export_tb_generated_roads(w: &World, db: &ModelDb, model_root: &Path, full_path: bool, offset: bool) -> Result<Option<TbGeneratedRoads>> {
+    if w.road_net.edges.is_empty() {
+        return Ok(None);
+    }
+    use std::fmt::Write;
+    let styles = crate::road_net::styles_for(Some(db.root()), w);
+    let lay = crate::road_net::layout(&w.road_net, &styles);
+    let ground = crate::road_net::structure::Ground::of(w, &lay);
+    let placed = crate::road_net::packing::write_models(&w.road_net, &styles, model_root, &w.meta.map_id, &w.pictures, &ground)?;
+    let (ex, ey) = if offset { (w.meta.easting, w.meta.northing) } else { (0.0, 0.0) };
+    let mut lines = String::with_capacity(placed.len() * 80);
+    let mut unique_models: BTreeSet<String> = BTreeSet::new();
+    let mut count = 0usize;
+    for p in &placed {
+        unique_models.insert(p.model.clone());
+        let name = if full_path {
+            p.model.as_str()
+        } else {
+            p.model.rsplit('\\').next().unwrap_or(&p.model).trim_end_matches(".p3d")
+        };
+        let [x, z] = p.origin;
+        let rel_y = p.height.map_or(0.0, |h| h - w.height.sample(x, z));
+        let _ = writeln!(
+            lines,
+            "\"{name}\";{:.6};{:.6};0.000000;0.000000;0.000000;1.000000;{:.6};{};",
+            x as f64 + ex,
+            z as f64 + ey,
+            rel_y,
+            u32::from(p.underground)
+        );
+        count += 1;
+    }
+    for s in crate::road_net::signs::placed(&w.road_net, &lay, &ground) {
+        let name = if full_path {
+            s.model.as_str()
+        } else {
+            s.model.rsplit('\\').next().unwrap_or(&s.model).trim_end_matches(".p3d")
+        };
+        let (yaw, pitch, roll) = crate::objects::to_terrain_builder(s.yaw, 0.0, 0.0);
+        let o = crate::objects::Obj { x: s.x, z: s.z, elevation: s.elevation, yaw: s.yaw, pitch: 0.0, roll: 0.0, scale: 1.0, model: 0, flags: 0 };
+        let rel_y = ObjectStore::origin_y(&o, &w.height) - w.height.sample(o.x, o.z);
+        let _ = writeln!(
+            lines,
+            "\"{name}\";{:.6};{:.6};{:.6};{:.6};{:.6};1.000000;{:.6};0;",
+            s.x as f64 + ex,
+            s.z as f64 + ey,
+            yaw,
+            pitch,
+            roll,
+            rel_y
+        );
+        count += 1;
+    }
+    let templates: Vec<crate::tv4l::NewTemplate> = unique_models
+        .into_iter()
+        .map(|file| {
+            let disk = model_root.join(file.replace('\\', "/"));
+            let bounds = mlod_bounds(&disk);
+            crate::tv4l::NewTemplate { file, bounds }
+        })
+        .collect();
+    let lib_name = format!("{}_generated_roads", w.meta.map_id);
+    let empty = crate::tv4l::new_library(&lib_name);
+    let mut taken = std::collections::HashSet::new();
+    let unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let (tml, _) = crate::tv4l::add_templates(&empty, &templates, &mut taken, unix);
+    Ok(Some(TbGeneratedRoads { lines, tml, count }))
 }
 
 /// A text value for a config, with its quotes doubled as the config format wants.
@@ -664,8 +802,8 @@ fn indented(text: &str, indent: &str) -> String {
 }
 
 /// The world config (config.cpp of the world folder) of a map, from the project and the
-/// settings of its config.
-pub fn world_config_text(w: &World, has_navmesh: bool) -> String {
+/// settings of its config. `root` is the work drive.
+pub fn world_config_text(w: &World, root: Option<&Path>, has_navmesh: bool) -> String {
     let id = &w.meta.map_id;
     let cfg = &w.meta.config;
     let size = w.meta.size_m();
@@ -713,7 +851,8 @@ pub fn world_config_text(w: &World, has_navmesh: bool) -> String {
         nm += "\t\t};\n";
         nm
     };
-    let holes = if w.holes.is_empty() { String::new() } else { crate::holes::class_text(&w.holes, "\t\t") };
+    let holes = crate::road_net::tunnel::all_holes(w, root);
+    let holes = if holes.is_empty() { String::new() } else { crate::holes::class_text(&holes, "\t\t") };
     let names = crate::keypoints::names_text(&w.keypoints, "\t\t\t");
     let base = cfg.base.class();
     let mut addons = vec!["DZ_Data".to_string(), cfg.base.addon().to_string()];
@@ -832,6 +971,7 @@ pub fn write_ce(w: &World, target: &Path) -> Result<bool> {
         std::fs::remove_dir_all(&dir)?;
     }
     let mut copy = (**m).clone();
+    crate::road_net::tunnel::sync_mission_triggers(w, target.parent(), &mut copy);
     copy.write(&dir, false, false)?;
     for rel in ["init.c"] {
         let _ = std::fs::remove_file(dir.join(rel));
@@ -844,7 +984,7 @@ pub fn write_ce(w: &World, target: &Path) -> Result<bool> {
 
 pub fn write_configs(w: &World, target: &Path, has_navmesh: bool) -> Result<()> {
     let id = &w.meta.map_id;
-    let world = world_config_text(w, has_navmesh);
+    let world = world_config_text(w, target.parent(), has_navmesh);
     atomic_write(&target.join("world").join("config.cpp"), world.as_bytes())?;
     let data = format!(
         "class CfgPatches\n{{\n\tclass {id}_data\n\t{{\n\t\tunits[]={{}};\n\t\tweapons[]={{}};\n\t\trequiredVersion=0.1;\n\t\trequiredAddons[]={{}};\n\t}};\n}};\n"
@@ -937,13 +1077,18 @@ fn run_within(w: &World, db: &ModelDb, opts: &ExportOptions, job: &Job, max_mate
             material_index[(*j * land + *i) as usize] = *m;
         }
         let elevations: Vec<f32> = w.height.data.par_iter().map(|h| h - w.meta.sea_level).collect();
-        let (objects, missing) = wrp_objects(w, db);
+        let (mut objects, mut missing) = wrp_objects(w, db);
+        let (generated, signs_missing) = generated_road_objects(w, db, &opts.root, objects.len() as u32)?;
+        objects.extend(generated);
+        missing.extend(signs_missing.into_iter().filter(|m| !missing.contains(m)).collect::<Vec<_>>());
         report.objects = objects.len();
         report.missing_models = missing;
+        let has_underground = objects.iter().any(|o| o.underground);
+        let newer_format = w.meta.write_underground_flag || has_underground;
         let wrp = Wrp {
             land_x: land, land_y: land, terrain_x: w.meta.terrain_size, terrain_y: w.meta.terrain_size,
             land_cell: w.meta.land_cell(), elevations, material_index, materials: names, objects,
-            newer_format: w.meta.write_underground_flag,
+            newer_format,
             zd_signature: false,
         };
         let mut buf = Vec::with_capacity(wrp.elevations.len() * 4 + wrp.objects.len() * 110 + (1 << 20));
@@ -959,7 +1104,11 @@ fn run_within(w: &World, db: &ModelDb, opts: &ExportOptions, job: &Job, max_mate
         write_configs(w, &target, nm)?;
         match write_ce(w, &target) {
             Ok(true) => job.log(format!("Mission written as the Central Economy of the map ({}).", ce_folder(&id))),
-            Ok(false) => {}
+            Ok(false) => {
+                if crate::road_net::tunnel::has_underground_triggers(&w.road_net) {
+                    report.warnings.push("Generated tunnels have underground triggers enabled, but this project has no mission. Add a mission to write cfgundergroundtriggers.json.".to_string());
+                }
+            }
             Err(e) => report.warnings.push(format!("{e:#}")),
         }
         report.warnings.extend(crate::surfaces::check_layers(&opts.root, &id, &w.layers, &w.meta.build_folders));
@@ -988,8 +1137,9 @@ pub fn write_source(w: &World, db: &ModelDb, dir: &Path) -> Result<()> {
         s.save_png(&dir.join("satellite.png"))?;
     }
     atomic_write(&dir.join("layers.cfg"), crate::layers_cfg::write(&w.layers, "mapLegend.png").as_bytes())?;
-    if !w.holes.is_empty() {
-        atomic_write(&dir.join("holes.cfg"), crate::holes::class_text(&w.holes, "").as_bytes())?;
+    let holes = crate::road_net::tunnel::all_holes(w, Some(db.root()));
+    if !holes.is_empty() {
+        atomic_write(&dir.join("holes.cfg"), crate::holes::class_text(&holes, "").as_bytes())?;
     }
     use std::fmt::Write;
     let mut text = String::with_capacity(w.objects.len() * 80);
@@ -1002,6 +1152,11 @@ pub fn write_source(w: &World, db: &ModelDb, dir: &Path) -> Result<()> {
         let center_y = if o.pitch == 0.0 && o.roll == 0.0 { 0.0 } else { db.get(path).center[1] };
         let _ = writeln!(text, "\"{stem}\";{:.6};{:.6};{:.6};{:.6};{:.6};{:.6};{:.6};{};",
             o.x as f64 + (up[0] * center_y) as f64 + w.meta.easting, o.z as f64 + (up[2] * center_y) as f64 + w.meta.northing, yaw, pitch, roll, o.scale, crate::objects::ObjectStore::origin_y(o, &w.height) - w.height.sample(o.x, o.z), u32::from(o.flags & FLAG_UNDERGROUND != 0));
+    }
+    let model_root = if db.root().is_dir() { db.root() } else { dir };
+    if let Some(gen) = export_tb_generated_roads(w, db, model_root, false, true)? {
+        text.push_str(&gen.lines);
+        atomic_write(&dir.join("generated_roads.tml"), gen.tml.as_bytes())?;
     }
     atomic_write(&dir.join("objects.txt"), text.as_bytes())
 }
@@ -1148,6 +1303,51 @@ mod tests {
     }
 
     #[test]
+    fn generated_roads_go_into_the_map_folder_and_the_wrp() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = world();
+        let a = w.road_net.add_node([300.0, 300.0]);
+        let b = w.road_net.add_node([400.0, 330.0]);
+        let e = w.road_net.connect(a, b, "asf2").unwrap();
+        // A sign where the road comes to its end at `b`.
+        let sign = crate::road_net::signs::preset_model("sign_stop_new");
+        w.road_net.set_signs(e, b, vec![crate::road_net::RoadSign::new(&sign)]);
+        // A picture of one's own kept in the project, painted on the road.
+        let pic = d.path().join("logo.png");
+        image::RgbaImage::from_pixel(8, 8, image::Rgba([255, 255, 255, 255])).save(&pic).unwrap();
+        let kind = crate::pictures::import(&mut w.pictures, &pic).unwrap();
+        w.road_net.edges[0].marks.push(crate::road_net::RoadMark { kind, along: 50.0, across: 0.0, angle: 0.0, width: 2.0, length: 2.0 });
+        let db = ModelDb::new(d.path());
+        let opts = ExportOptions { root: d.path().to_path_buf(), layers: false, world: true, config: false, source: true };
+        run(&w, &db, &opts, &Job::default()).unwrap();
+        let wrp = Wrp::parse(&std::fs::read(d.path().join("TestMap/world/testmap.wrp")).unwrap()).unwrap();
+        let roads: Vec<_> = wrp.objects.iter().filter(|o| o.model.starts_with("testmap\\generated_roads\\")).collect();
+        // The road strip, its two fading end caps, and the model of its marking.
+        assert_eq!(roads.len(), 4);
+        // Terrain Builder source files also include the generated road models, sign and `.tml`.
+        let src_dir = d.path().join("TestMap_Source");
+        let tb_objects = std::fs::read_to_string(src_dir.join("objects.txt")).unwrap();
+        assert!(tb_objects.contains("\"r_") && tb_objects.contains("\"sign_stop_new\""), "{tb_objects}");
+        let tb_tml = std::fs::read_to_string(src_dir.join("generated_roads.tml")).unwrap();
+        assert!(tb_tml.contains("testmap\\generated_roads\\r_"), "{tb_tml}");
+        let o = roads.iter().find(|o| o.matrix[9] > 345.0 && o.matrix[9] < 355.0 && (o.matrix[11] - 315.0).abs() < 1.0).copied().unwrap_or(roads[0]);
+        // The picture is packed into the map with it.
+        let packed: Vec<String> = std::fs::read_dir(d.path().join("TestMap/generated_roads")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        assert!(packed.iter().any(|n| n.starts_with("u_") && n.ends_with("_ca.paa")), "{packed:?}");
+        // The work drive is not case sensitive: `testmap\...` is the `TestMap` folder.
+        assert!(d.path().join(o.model.replace('\\', "/")).is_file(), "{}", o.model);
+        // Unturned, on the ground halfway between the nodes.
+        assert_eq!(&o.matrix[..9], &[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
+        assert!((o.matrix[9] - 350.0).abs() < 1.0 && (o.matrix[11] - 315.0).abs() < 1.0, "{:?}", o.matrix);
+        // The sign stands beside the road near `b`, facing back along it, as an object.
+        let s = wrp.objects.iter().find(|o| o.model == sign).expect("the sign");
+        assert!((s.matrix[9] - 400.0).abs() < 8.0 && (s.matrix[11] - 330.0).abs() < 8.0, "{:?}", s.matrix);
+        // Ids go on after the map's own objects.
+        let ids: BTreeSet<u32> = wrp.objects.iter().map(|o| o.id).collect();
+        assert_eq!(ids.len(), wrp.objects.len());
+    }
+
+    #[test]
     fn export_produces_consistent_files() {
         let d = tempfile::tempdir().unwrap();
         let w = world();
@@ -1185,7 +1385,7 @@ mod tests {
     #[test]
     fn the_world_config_takes_its_settings() {
         let mut w = World::new(WorldMeta::new("Isle", 64, 8.0), 10.0);
-        let plain = world_config_text(&w, false);
+        let plain = world_config_text(&w, None, false);
         assert!(plain.contains("class Isle: Enoch") && plain.contains("\"DZ_Data\",\"DZ_Worlds_Enoch\"") && plain.contains("description=\"Isle\"") && plain.contains("hasOcean=1"), "{plain}");
         assert!(plain.contains("centerPosition[]={256.0,256.0,"), "{plain}");
         w.meta.config.base = crate::world::BaseWorld::ChernarusPlus;
@@ -1196,7 +1396,7 @@ mod tests {
         w.meta.config.required_addons = vec!["MyMod_Data".into(), "DZ_Data".into()];
         w.meta.config.extra_world = "minTreesInForestSquare=10;\n\nclass Ambient {};".into();
         w.meta.config.extra_file = "class CfgMods {};".into();
-        let cfg = world_config_text(&w, false);
+        let cfg = world_config_text(&w, None, false);
         assert!(cfg.contains("class ChernarusPlus: CAWorld") && cfg.contains("class Isle: ChernarusPlus"), "{cfg}");
         assert!(cfg.contains("requiredAddons[]={\"DZ_Data\",\"DZ_Worlds_Chernarusplus\",\"MyMod_Data\"};"), "{cfg}");
         assert!(cfg.contains("description=\"The isle\"") && cfg.contains("hasOcean=0") && cfg.contains("centerPosition[]={100.0,200.0,"), "{cfg}");
@@ -1219,11 +1419,11 @@ mod tests {
         w.meta.config.stars_intensity = Some(0.3);
         w.meta.config.sound_map = Some(crate::world::SoundMapConfig { forest: 1.2, ..Default::default() });
         w.meta.config.navmesh_max_slope = Some(55.0);
-        let cfg = world_config_text(&w, false);
+        let cfg = world_config_text(&w, None, false);
         assert!(cfg.contains("MaxTide=2;") && cfg.contains("starsIntensity=0.3;"), "{cfg}");
         assert!(cfg.contains("class SoundMapValues: SoundMapValues") && cfg.contains("forest=1.2;"), "{cfg}");
         assert!(cfg.contains("maxSlope=55;"), "{cfg}");
-        let cfg = world_config_text(&w, false);
+        let cfg = world_config_text(&w, None, false);
         assert!(cfg.contains("class cfgCharacterScenes\n{\n\tclass Isle\n\t{\n\t\tclass harbour") && cfg.contains("position[]={100.0,200.0,1.5};") && cfg.contains("date[]={1984,10,28,9,0};"), "{cfg}");
         assert!(cfg.contains("cutscenes[]={\"IsleIntro\"};") && cfg.contains("startTime=\"6:30\";") && cfg.contains("ceFiles=\"Isle\\ce\";"), "{cfg}");
         assert!(cfg.contains("mapTextureClosed=\"Isle\\data\\map_co.paa\";") && cfg.contains("clutterDist=150;") && cfg.contains("minTreesInForestSquare=8;"), "{cfg}");
@@ -1239,10 +1439,10 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let mut w = World::new(WorldMeta::new("Ab", 64, 8.0), 10.0);
         // Without a mission the base world's economy stays.
-        assert!(!world_config_text(&w, false).contains("ceFiles"));
+        assert!(!world_config_text(&w, None, false).contains("ceFiles"));
         assert!(!write_ce(&w, d.path()).unwrap());
         w.mission = Some(Box::new(crate::mission::templates::new_mission(&w.meta)));
-        assert!(world_config_text(&w, false).contains("ceFiles=\"Ab\\ce\";"));
+        assert!(world_config_text(&w, None, false).contains("ceFiles=\"Ab\\ce\";"));
         assert!(write_ce(&w, d.path()).unwrap());
         let ce = d.path().join("ce");
         assert!(ce.join("db/types.xml").is_file() && ce.join("cfgeconomycore.xml").is_file() && ce.join("areaflags.map").is_file());
@@ -1250,7 +1450,7 @@ mod tests {
         assert!(std::fs::read_to_string(ce.join("config.cpp")).unwrap().contains("class Ab_CE"));
         // A folder named elsewhere wins.
         w.meta.config.ce_files = "Other\\ce".into();
-        assert!(world_config_text(&w, false).contains("ceFiles=\"Other\\ce\";"));
+        assert!(world_config_text(&w, None, false).contains("ceFiles=\"Other\\ce\";"));
         // Without the mission again, the folder goes; one the user made stays.
         w.mission = None;
         write_ce(&w, d.path()).unwrap();
@@ -1271,6 +1471,24 @@ mod tests {
         write_configs(&w, d.path(), false).unwrap();
         let cfg = std::fs::read_to_string(d.path().join("world/config.cpp")).unwrap();
         assert!(cfg.contains("class Holes") && cfg.contains("tiles[]={{3,4}};"), "{cfg}");
+    }
+
+    #[test]
+    fn the_holes_of_tunnels_go_into_the_world_config_too() {
+        let mut w = World::new(WorldMeta::new("Isle", 64, 8.0), 10.0);
+        // A ridge with a road through it.
+        for j in 0..64 {
+            for i in 28..36 {
+                w.height.set(i, j, 40.0);
+            }
+        }
+        assert!(!world_config_text(&w, None, false).contains("class Holes"));
+        let (a, b) = (w.road_net.add_node([190.0, 256.0]), w.road_net.add_node([320.0, 256.0]));
+        let e = w.road_net.connect(a, b, "asf2").unwrap();
+        w.road_net.set_built(e, None, Some(Default::default()));
+        assert!(world_config_text(&w, None, false).contains("class Holes"));
+        // They are worked out, not kept.
+        assert!(w.holes.is_empty());
     }
 
     #[test]

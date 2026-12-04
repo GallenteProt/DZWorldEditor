@@ -1,0 +1,1452 @@
+//! Generated 3D railway tracks for `Rail_Track*` families (`Rail_Track`, `Rail_TrackE`,
+//! `Rail_TrackSmall`).
+//!
+//! Unlike flat asphalt roads (`class=road`, `POINT_ON_SURFACE`), vanilla DayZ railways
+//! (`dz\structures\rail\Tracks\Rail_Track*.p3d`, `dz\structures_bliss\rail\Tracks\Rail_TrackSmall_*.p3d`)
+//! are rigid 3D `HouseNoDestruct` models with `map=railway`, `damage=no`, `lodnoshadow=1`,
+//! a gravel ballast embankment, 3D sleepers, twin I-beam steel rails with tie-plates,
+//! `gravel_large_ext` roadway surfaces and dirt/iron penetration geometry.
+//!
+//! Generated tracks build their own 3D geometry following the curve and terrain height (or the
+//! deck of a bridge / floor of a tunnel) while referencing vanilla DayZ textures from `P:\`
+//! (`gravel_dayz`, `rubble02`, `ground_01`, `wood_planks_brown_old`, `wood_barkstripped`,
+//! `Concrete_dirty`, `Metalrust1`, `Metalclean1`, `bridge_wood_planks`) through `Super` materials.
+
+use super::structure::{steps, up, Builder, Ground, Run, Skin, V};
+use super::{add, left, mul, sub, EdgeShape, Layout, NetEdge, Piece, RoadNet, RoadStyle, P};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+/// Whether `family` is a railway track family (`Rail_Track`, `Rail_TrackE`, `Rail_TrackSmall`, ...).
+pub fn is_rail(family: &str) -> bool {
+    dayz_road_tool::rails::is_track_family(family)
+}
+
+/// Ballast surface presets: `(id, label)`.
+pub const BALLASTS: &[(&str, &str)] = &[
+    ("gravel", "Crushed gravel"),
+    ("rubble", "Dark crushed stone"),
+    ("dirt", "Earth / dirt"),
+    ("concrete", "Concrete slab"),
+    ("none", "No embankment"),
+];
+
+/// Sleeper material presets: `(id, label)`.
+pub const SLEEPERS: &[(&str, &str)] = &[
+    ("wood", "Weathered wood"),
+    ("timber", "Dark timber"),
+    ("concrete", "Concrete"),
+    ("none", "No sleepers"),
+];
+
+/// Rail metal finish presets: `(id, label)`.
+pub const RAIL_FINISHES: &[(&str, &str)] = &[
+    ("worn", "Worn steel"),
+    ("rusty", "Rusty"),
+    ("clean", "Clean steel"),
+];
+
+/// Per-track customization stored on `NetEdge::rail` (kept optional so older versions open the
+/// project cleanly and untouched tracks inherit their family defaults).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Rail {
+    /// One of `BALLASTS` (`"gravel"`, `"rubble"`, `"dirt"`, `"concrete"`, `"none"`), or empty for default.
+    pub ballast: String,
+    /// One of `SLEEPERS` (`"wood"`, `"timber"`, `"concrete"`, `"none"`), or empty for default.
+    pub sleepers: String,
+    /// One of `RAIL_FINISHES` (`"worn"`, `"rusty"`, `"clean"`), or empty for default.
+    pub rails: String,
+    /// Track gauge (distance between rail centrelines), m; 0 uses the family default.
+    pub gauge: f32,
+    /// Ballast embankment height above ground, m; negative uses the family default.
+    pub ballast_height: f32,
+    /// Total embankment width at its base, m; 0 uses the family default.
+    pub ballast_width: f32,
+    /// Distance between consecutive sleepers, m; 0 uses the family default.
+    pub sleeper_spacing: f32,
+    /// Place a 3D railway buffer stop at free dead ends of this track.
+    pub buffer_stop: bool,
+}
+
+impl Default for Rail {
+    fn default() -> Self {
+        Self::for_family("Rail_Track")
+    }
+}
+
+impl Rail {
+    /// Default customization values for a given railway family.
+    pub fn for_family(family: &str) -> Self {
+        let spec = RailSpec::of(family);
+        Self {
+            ballast: spec.ballast_kind.to_string(),
+            sleepers: spec.sleeper_kind.to_string(),
+            rails: spec.rail_kind.to_string(),
+            gauge: spec.gauge as f32,
+            ballast_height: spec.ballast_height as f32,
+            ballast_width: (spec.ballast_bot_half * 2.0) as f32,
+            sleeper_spacing: spec.sleeper_spacing as f32,
+            buffer_stop: false,
+        }
+    }
+}
+
+/// Resolved geometry and look of one railway track.
+#[derive(Clone, Debug)]
+pub struct RailSpec {
+    pub ballast_kind: &'static str,
+    pub sleeper_kind: &'static str,
+    pub rail_kind: &'static str,
+    /// Distance between the centrelines of the two rails, m.
+    pub gauge: f64,
+    /// Half-width of the flat ballast crown, m.
+    pub ballast_top_half: f64,
+    /// Half-width of the embankment foot where it meets the terrain, m.
+    pub ballast_bot_half: f64,
+    /// Height of the ballast top above ground on open track, m.
+    pub ballast_height: f64,
+    /// How far the embankment skirt reaches below ground so slopes never show gaps, m.
+    pub skirt_depth: f64,
+    /// Total sleeper length across the track, m.
+    pub sleeper_len: f64,
+    /// Sleeper width along the track, m.
+    pub sleeper_w: f64,
+    /// How far each sleeper rises above the ballast top, m.
+    pub sleeper_expose: f64,
+    /// Distance between consecutive sleepers along the track, m.
+    pub sleeper_spacing: f64,
+    /// Height of the steel rail profile above the sleeper/tie-plate top, m.
+    pub rail_h: f64,
+    /// Half-width of the rail head top, m.
+    pub rail_head_half: f64,
+    /// Half-width of the rail foot on the sleeper, m.
+    pub rail_foot_half: f64,
+    /// Whether to place a 3D buffer stop at free dead ends.
+    pub buffer_stop: bool,
+}
+
+fn match_preset(id: &str, list: &[(&'static str, &str)], fallback: &'static str) -> &'static str {
+    if id.is_empty() {
+        return fallback;
+    }
+    list.iter().find(|(k, _)| k.eq_ignore_ascii_case(id)).map_or(fallback, |(k, _)| *k)
+}
+
+impl RailSpec {
+    pub fn of(family: &str) -> RailSpec {
+        let low = family.to_ascii_lowercase();
+        if low.contains("small") {
+            RailSpec {
+                ballast_kind: "rubble",
+                sleeper_kind: "timber",
+                rail_kind: "worn",
+                gauge: 0.80,
+                ballast_top_half: 0.88,
+                ballast_bot_half: 1.75,
+                ballast_height: 0.14,
+                skirt_depth: 0.35,
+                sleeper_len: 1.45,
+                sleeper_w: 0.18,
+                sleeper_expose: 0.075,
+                sleeper_spacing: 0.62,
+                rail_h: 0.125,
+                rail_head_half: 0.028,
+                rail_foot_half: 0.052,
+                buffer_stop: false,
+            }
+        } else if low.ends_with('e') || low.contains("tracke") {
+            RailSpec {
+                ballast_kind: "gravel",
+                sleeper_kind: "timber",
+                rail_kind: "worn",
+                gauge: 1.50,
+                ballast_top_half: 1.65,
+                ballast_bot_half: 3.15,
+                ballast_height: 0.26,
+                skirt_depth: 0.45,
+                sleeper_len: 2.55,
+                sleeper_w: 0.25,
+                sleeper_expose: 0.085,
+                sleeper_spacing: 0.62,
+                rail_h: 0.175,
+                rail_head_half: 0.038,
+                rail_foot_half: 0.075,
+                buffer_stop: false,
+            }
+        } else {
+            RailSpec {
+                ballast_kind: "gravel",
+                sleeper_kind: "timber",
+                rail_kind: "worn",
+                gauge: 1.50,
+                ballast_top_half: 1.55,
+                ballast_bot_half: 2.95,
+                ballast_height: 0.22,
+                skirt_depth: 0.45,
+                sleeper_len: 2.50,
+                sleeper_w: 0.24,
+                sleeper_expose: 0.085,
+                sleeper_spacing: 0.68,
+                rail_h: 0.165,
+                rail_head_half: 0.036,
+                rail_foot_half: 0.072,
+                buffer_stop: false,
+            }
+        }
+    }
+
+    /// Resolves the track spec for `edge`, applying any per-track customization on `edge.rail`.
+    pub fn for_edge(edge: &NetEdge) -> RailSpec {
+        let mut s = Self::of(&edge.family);
+        let Some(r) = &edge.rail else { return s };
+        s.ballast_kind = match_preset(&r.ballast, BALLASTS, s.ballast_kind);
+        s.sleeper_kind = match_preset(&r.sleepers, SLEEPERS, s.sleeper_kind);
+        s.rail_kind = match_preset(&r.rails, RAIL_FINISHES, s.rail_kind);
+        if r.gauge > 0.3 {
+            s.gauge = (r.gauge as f64).clamp(0.6, 2.2);
+            s.sleeper_len = (s.gauge + 1.0).max(s.gauge * 1.65);
+        }
+        if r.ballast_height >= 0.0 {
+            s.ballast_height = (r.ballast_height as f64).clamp(0.0, 1.0);
+        }
+        if r.ballast_width > 0.5 {
+            let bot_half = (r.ballast_width as f64 * 0.5).clamp(0.8, 5.0);
+            let min_top = (s.sleeper_len * 0.5 + 0.22).min(bot_half - 0.15).max(0.6);
+            s.ballast_bot_half = bot_half.max(min_top + 0.15);
+            s.ballast_top_half = min_top.max(bot_half * 0.52);
+        } else if r.gauge > 0.3 {
+            let min_top = s.sleeper_len * 0.5 + 0.30;
+            s.ballast_top_half = s.ballast_top_half.max(min_top);
+            s.ballast_bot_half = s.ballast_bot_half.max(s.ballast_top_half + 1.15);
+        }
+        if r.sleeper_spacing > 0.2 {
+            s.sleeper_spacing = (r.sleeper_spacing as f64).clamp(0.42, 1.6);
+        }
+        if s.ballast_kind == "none" {
+            s.ballast_height = 0.0;
+        }
+        if s.sleeper_kind == "none" {
+            s.sleeper_expose = 0.01;
+        }
+        s.buffer_stop = r.buffer_stop;
+        s
+    }
+
+    /// The `RoadStyle` used for layout width, terrain grading, clutter exclusion and 2D maps.
+    pub fn to_style(&self) -> RoadStyle {
+        let texture = match self.ballast_kind {
+            "rubble" => "dz\\structures\\data\\dirt\\rubble02_co.paa",
+            "dirt" => "dz\\structures\\data\\dirt\\ground_01_co.paa",
+            "concrete" => "dz\\structures\\data\\concrete\\concrete_dirty_co.paa",
+            _ => "dz\\surfaces\\data\\terrain\\cp_gravel_ca.paa",
+        };
+        RoadStyle {
+            width: (self.ballast_bot_half * 2.0) as f32,
+            texture: texture.into(),
+            material: String::new(),
+            roadway: "dz\\surfaces\\data\\roadway\\gravel_large_ext.paa".into(),
+            map: "railway".into(),
+            period: 4.0,
+            paved: false,
+        }
+    }
+}
+
+/// Vanilla DayZ material skins used by a railway model.
+pub struct RailSkins {
+    pub ballast: Skin,
+    pub sleeper: Skin,
+    pub rail_web: Skin,
+    pub rail_top: Skin,
+    pub tie_plate: Skin,
+    pub crossing: Skin,
+    pub crossing_concrete: Skin,
+}
+
+impl RailSkins {
+    pub fn new(b: &mut Builder, spec: &RailSpec, interior: bool) -> RailSkins {
+        let ballast = match spec.ballast_kind {
+            "rubble" => b.skin_files(
+                "rail_ballast_rubble",
+                "dz\\structures\\data\\dirt\\rubble02_co.paa",
+                "dz\\structures\\data\\dirt\\rubble02_nohq.paa",
+                "dz\\structures\\data\\detailmaps\\concrete_rough_dt.paa",
+                "dz\\structures\\data\\detailmaps\\concrete_rough_dtsmdi.paa",
+                2.8,
+                [0.20, 0.20, 0.20],
+                42,
+                (0.80, 0.30),
+                interior,
+            ),
+            "dirt" => b.skin_files(
+                "rail_ballast_dirt",
+                "dz\\structures\\data\\dirt\\ground_01_co.paa",
+                "dz\\structures\\data\\dirt\\ground_01_nohq.paa",
+                "dz\\structures\\data\\detailmaps\\concrete_rough_dt.paa",
+                "dz\\structures\\data\\detailmaps\\concrete_rough_dtsmdi.paa",
+                3.2,
+                [0.14, 0.14, 0.14],
+                30,
+                (0.60, 0.30),
+                interior,
+            ),
+            "concrete" => b.skin_files(
+                "rail_ballast_concrete",
+                "dz\\structures\\data\\concrete\\concrete_dirty_co.paa",
+                "dz\\structures\\data\\concrete\\concrete_dirty_nohq.paa",
+                "dz\\structures\\data\\detailmaps\\concrete_rough_dt.paa",
+                "dz\\structures\\data\\concrete\\concrete_dirty_dtsmdi.paa",
+                4.0,
+                [0.26, 0.26, 0.26],
+                45,
+                (0.85, 0.30),
+                interior,
+            ),
+            _ => b.skin_files(
+                "rail_ballast_gravel",
+                "dz\\surfaces\\data\\terrain\\cp_gravel_ca.paa",
+                "dz\\surfaces\\data\\terrain\\cp_gravel_nopx.paa",
+                "dz\\structures\\data\\detailmaps\\concrete_rough_dt.paa",
+                "dz\\structures\\data\\detailmaps\\concrete_rough_dtsmdi.paa",
+                2.4,
+                [0.22, 0.22, 0.22],
+                44,
+                (0.80, 0.30),
+                interior,
+            ),
+        };
+        let sleeper = match spec.sleeper_kind {
+            "concrete" => b.skin_files(
+                "rail_sleeper_concrete",
+                "dz\\structures\\data\\concrete\\concrete_dirty_co.paa",
+                "dz\\structures\\data\\concrete\\concrete_dirty_nohq.paa",
+                "dz\\structures\\data\\detailmaps\\concrete_rough_dt.paa",
+                "dz\\structures\\data\\concrete\\concrete_dirty_dtsmdi.paa",
+                2.5,
+                [0.26, 0.26, 0.26],
+                45,
+                (0.85, 0.30),
+                interior,
+            ),
+            "timber" => b.skin_files(
+                "rail_sleeper_timber",
+                "dz\\structures\\data\\wood\\wood_barkstripped_co.paa",
+                "dz\\structures\\data\\wood\\wood_planks_brown_old_nohq.paa",
+                "dz\\structures\\data\\detailmaps\\concrete_rough_small_dt.paa",
+                "dz\\structures\\data\\detailmaps\\woodold_dtsmdi.paa",
+                1.8,
+                [0.16, 0.16, 0.16],
+                35,
+                (0.55, 0.25),
+                interior,
+            ),
+            _ => b.skin_files(
+                "rail_sleeper_wood",
+                "dz\\structures\\data\\wood\\wood_planks_brown_old_co.paa",
+                "dz\\structures\\data\\wood\\wood_planks_brown_old_nohq.paa",
+                "dz\\structures\\data\\detailmaps\\concrete_rough_small_dt.paa",
+                "dz\\structures\\data\\wood\\wood_planks_smdi.paa",
+                2.0,
+                [0.18, 0.18, 0.18],
+                38,
+                (0.60, 0.25),
+                interior,
+            ),
+        };
+        let game_rail_steel = b.skin_files(
+            "rail_steel_game",
+            "dz\\structures\\rail\\bridges\\data\\rails_bridge_metal_co.paa",
+            "dz\\structures\\rail\\bridges\\data\\rails_bridge_metal_nohq.paa",
+            "dz\\structures\\data\\detailmaps\\metal_detail_dt.paa",
+            "dz\\structures\\rail\\bridges\\data\\rails_bridge_metal_smdi.paa",
+            1.6,
+            [0.75, 0.75, 0.75],
+            65,
+            (1.26, 0.18),
+            interior,
+        );
+        let rust = b.skin_files(
+            "rail_steel_rust",
+            "dz\\structures\\data\\metal\\metalrust1_co.paa",
+            "dz\\structures\\data\\metal\\metalrust1_nohq.paa",
+            "dz\\structures\\data\\detailmaps\\metal_detail_dt.paa",
+            "dz\\structures\\data\\metal\\rusty_metal_dtsmdi.paa",
+            1.4,
+            [0.45, 0.45, 0.45],
+            58,
+            (1.10, 0.22),
+            interior,
+        );
+        let clean = b.skin_files(
+            "rail_steel_top",
+            "dz\\structures\\data\\metal\\metalclean1_co.paa",
+            "dz\\structures\\data\\metal\\metalclean1_nohq.paa",
+            "dz\\structures\\data\\detailmaps\\metal_detail_dt.paa",
+            "dz\\structures\\data\\metal\\metalclean1_smdi.paa",
+            1.4,
+            [0.95, 0.95, 0.95],
+            120,
+            (1.45, 0.15),
+            interior,
+        );
+        let dark_iron = b.skin_files(
+            "rail_tie_plate",
+            "dz\\structures\\rail\\bridges\\data\\rails_bridge_metal_co.paa",
+            "dz\\structures\\rail\\bridges\\data\\rails_bridge_metal_nohq.paa",
+            "dz\\structures\\data\\detailmaps\\metal_detail_dt.paa",
+            "dz\\structures\\rail\\bridges\\data\\rails_bridge_metal_smdi.paa",
+            1.2,
+            [0.65, 0.65, 0.65],
+            65,
+            (1.26, 0.18),
+            interior,
+        );
+        let (rail_web, rail_top) = match spec.rail_kind {
+            "rusty" => (rust, rust),
+            "clean" => (dark_iron, clean),
+            _ => (game_rail_steel, clean),
+        };
+        let crossing = b.skin_files(
+            "rail_crossing_planks",
+            "dz\\structures\\data\\wood\\bridge_wood_planks_co.paa",
+            "dz\\structures\\data\\wood\\bridge_wood_planks_nohq.paa",
+            "dz\\structures\\data\\detailmaps\\concrete_rough_small_dt.paa",
+            "dz\\structures\\data\\wood\\bridge_wood_planks_dtsmdi.paa",
+            2.5,
+            [0.20, 0.20, 0.20],
+            38,
+            (0.60, 0.25),
+            interior,
+        );
+        let crossing_concrete = b.skin_files(
+            "rail_crossing_concrete",
+            "dz\\structures\\data\\concrete\\concrete_panels_dirty_co.paa",
+            "dz\\structures\\data\\concrete\\concrete_panels_dirty_nohq.paa",
+            "dz\\structures\\data\\detailmaps\\concrete_rough_dt.paa",
+            "dz\\structures\\data\\concrete\\concrete_panels_dirty_smdi.paa",
+            3.5,
+            [0.28, 0.28, 0.28],
+            48,
+            (0.85, 0.30),
+            interior,
+        );
+        RailSkins { ballast, sleeper, rail_web, rail_top, tie_plate: dark_iron, crossing, crossing_concrete }
+    }
+}
+
+/// A point where a non-rail road meets or crosses a railway track (either at a shared node or
+/// mid-edge where their curves intersect in 2D).
+#[derive(Clone, Debug)]
+pub struct LevelCrossing {
+    pub rail_idx: usize,
+    pub rail_edge: u64,
+    pub rail_s: f64,
+    pub rail_half_span: f64,
+    pub road_idx: usize,
+    pub road_edge: u64,
+    pub road_s: f64,
+    pub road_half_span: f64,
+    pub paved: bool,
+    pub shared_node: Option<u64>,
+}
+
+/// 2D segment intersection between `a0..a1` and `b0..b1`, returning `(ta, tb)` in `[0, 1]`.
+fn seg_intersect(a0: P, a1: P, b0: P, b1: P) -> Option<(f64, f64)> {
+    let da = sub(a1, a0);
+    let db = sub(b1, b0);
+    let det = super::cross(da, db);
+    if det.abs() < 1e-9 {
+        return None;
+    }
+    let diff = sub(b0, a0);
+    let ta = super::cross(diff, db) / det;
+    let tb = super::cross(diff, da) / det;
+    if (-1e-6..=1.0 + 1e-6).contains(&ta) && (-1e-6..=1.0 + 1e-6).contains(&tb) {
+        Some((ta.clamp(0.0, 1.0), tb.clamp(0.0, 1.0)))
+    } else {
+        None
+    }
+}
+
+fn curve_bounds(pts: &[P]) -> ([f64; 2], [f64; 2]) {
+    let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+    for p in pts {
+        lo[0] = lo[0].min(p[0]);
+        lo[1] = lo[1].min(p[1]);
+        hi[0] = hi[0].max(p[0]);
+        hi[1] = hi[1].max(p[1]);
+    }
+    (lo, hi)
+}
+
+/// Finds every road–rail level crossing in `net` (both shared nodes and mid-edge 2D crossings).
+pub fn road_rail_crossings(net: &RoadNet, lay: &Layout, styles: &HashMap<String, RoadStyle>) -> Vec<LevelCrossing> {
+    let mut out: Vec<LevelCrossing> = Vec::new();
+    let is_paved = |fam: &str| styles.get(fam).map_or_else(|| super::junction::paved(fam), |s| s.paved);
+    let edges: Vec<Option<&NetEdge>> = lay.edges.iter().map(|s| net.edge(s.edge)).collect();
+    let bounds: Vec<([f64; 2], [f64; 2])> = lay.edges.iter().map(|s| curve_bounds(&s.curve.pts)).collect();
+
+    let rail_indices: Vec<usize> = edges
+        .iter()
+        .enumerate()
+        .filter_map(|(i, e)| e.filter(|e| is_rail(&e.family) && e.bridge.is_none() && e.tunnel.is_none()).map(|_| i))
+        .collect();
+    let road_indices: Vec<usize> = edges
+        .iter()
+        .enumerate()
+        .filter_map(|(i, e)| e.filter(|e| !is_rail(&e.family) && e.bridge.is_none() && e.tunnel.is_none()).map(|_| i))
+        .collect();
+
+    for &ri in &rail_indices {
+        let re = edges[ri].unwrap();
+        let rs = &lay.edges[ri];
+        let (r_lo, r_hi) = bounds[ri];
+        for &di in &road_indices {
+            let de = edges[di].unwrap();
+            let ds = &lay.edges[di];
+            let road_half = styles.get(&de.family).map_or(4.5, |s| s.width as f64 * 0.5);
+            let paved = is_paved(&de.family);
+
+            // 1. Check shared endpoint nodes.
+            let shared = [re.a, re.b].into_iter().find(|&n| n == de.a || n == de.b);
+            if let Some(node_id) = shared {
+                let rail_s = if re.a == node_id { rs.from } else { rs.to };
+                let road_s = if de.a == node_id { ds.from } else { ds.to };
+                let dir_r = rs.curve.at(rail_s).1;
+                let dir_d = ds.curve.at(road_s).1;
+                let sin_a = super::cross(dir_r, dir_d).abs().clamp(0.45, 1.0);
+                out.push(LevelCrossing {
+                    rail_idx: ri,
+                    rail_edge: re.id,
+                    rail_s,
+                    rail_half_span: (road_half / sin_a).min(14.0),
+                    road_idx: di,
+                    road_edge: de.id,
+                    road_s,
+                    road_half_span: (rs.half / sin_a).min(10.0),
+                    paved,
+                    shared_node: Some(node_id),
+                });
+                continue;
+            }
+
+            // 2. Check mid-edge 2D curve intersections.
+            let (d_lo, d_hi) = bounds[di];
+            if r_hi[0] < d_lo[0] || d_hi[0] < r_lo[0] || r_hi[1] < d_lo[1] || d_hi[1] < r_lo[1] {
+                continue;
+            }
+            // Sub-sample polyline steps (~2 m) for fast, exact intersection detection.
+            let r_pts = &rs.curve.pts;
+            let d_pts = &ds.curve.pts;
+            let r_step = (r_pts.len() / 64).max(1);
+            let d_step = (d_pts.len() / 64).max(1);
+            let mut r_idx: Vec<usize> = (0..r_pts.len()).step_by(r_step).collect();
+            if *r_idx.last().unwrap_or(&0) != r_pts.len() - 1 {
+                r_idx.push(r_pts.len() - 1);
+            }
+            let mut d_idx: Vec<usize> = (0..d_pts.len()).step_by(d_step).collect();
+            if *d_idx.last().unwrap_or(&0) != d_pts.len() - 1 {
+                d_idx.push(d_pts.len() - 1);
+            }
+            for rw in r_idx.windows(2) {
+                let (a0, a1) = (r_pts[rw[0]], r_pts[rw[1]]);
+                let (ax0, ax1) = (a0[0].min(a1[0]), a0[0].max(a1[0]));
+                let (az0, az1) = (a0[1].min(a1[1]), a0[1].max(a1[1]));
+                for dw in d_idx.windows(2) {
+                    let (b0, b1) = (d_pts[dw[0]], d_pts[dw[1]]);
+                    if ax1 < b0[0].min(b1[0]) || ax0 > b0[0].max(b1[0]) || az1 < b0[1].min(b1[1]) || az0 > b0[1].max(b1[1]) {
+                        continue;
+                    }
+                    if let Some((ta, tb)) = seg_intersect(a0, a1, b0, b1) {
+                        let rail_s = rs.curve.dist[rw[0]] + ta * (rs.curve.dist[rw[1]] - rs.curve.dist[rw[0]]);
+                        let road_s = ds.curve.dist[dw[0]] + tb * (ds.curve.dist[dw[1]] - ds.curve.dist[dw[0]]);
+                        if out.iter().any(|c| c.rail_idx == ri && c.road_idx == di && (c.rail_s - rail_s).abs() < 2.0) {
+                            continue;
+                        }
+                        let dir_r = rs.curve.at(rail_s).1;
+                        let dir_d = ds.curve.at(road_s).1;
+                        let sin_a = super::cross(dir_r, dir_d).abs().clamp(0.4, 1.0);
+                        out.push(LevelCrossing {
+                            rail_idx: ri,
+                            rail_edge: re.id,
+                            rail_s,
+                            rail_half_span: (road_half / sin_a).min(14.0),
+                            road_idx: di,
+                            road_edge: de.id,
+                            road_s,
+                            road_half_span: (rs.half / sin_a).min(10.0),
+                            paved,
+                            shared_node: None,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Whether `node_id` connects to a bridge or tunnel edge (so the ground ballast should taper
+/// smoothly down to deck/floor level to meet its rails flush).
+fn meets_built_at(net: &RoadNet, node_id: u64) -> bool {
+    net.edges.iter().any(|e| (e.a == node_id || e.b == node_id) && (e.bridge.is_some() || e.tunnel.is_some()))
+}
+
+fn smoothstep(a: f64, b: f64, x: f64) -> f64 {
+    if (b - a).abs() < 1e-12 {
+        return if x >= b { 1.0 } else { 0.0 };
+    }
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Builds 3D railway track models for every on-ground rail edge in `net`.
+pub fn pieces(
+    net: &RoadNet,
+    lay: &Layout,
+    styles: &HashMap<String, RoadStyle>,
+    ground: &Ground,
+    map_id: &str,
+) -> Vec<Piece> {
+    let all_crossings = road_rail_crossings(net, lay, styles);
+    let mut out = Vec::new();
+    for (idx, shape) in lay.edges.iter().enumerate() {
+        let Some(edge) = net.edge(shape.edge) else { continue };
+        if !is_rail(&edge.family) || edge.bridge.is_some() || edge.tunnel.is_some() {
+            continue;
+        }
+        let len_m = shape.to - shape.from;
+        if len_m < 0.05 {
+            continue;
+        }
+        let spec = RailSpec::for_edge(edge);
+        let free_a = net.degree(edge.a) == 1;
+        let free_b = net.degree(edge.b) == 1;
+        // Collect all road–rail crossings along this track (shared nodes AND mid-edge intersections).
+        let mut spots: Vec<(f64, f64, bool)> = Vec::new();
+        for c in all_crossings.iter().filter(|c| c.rail_idx == idx) {
+            if let Some(prev) = spots.iter_mut().find(|(s, _, _)| (*s - c.rail_s).abs() < 1.5) {
+                prev.1 = prev.1.max(c.rail_half_span);
+                prev.2 |= c.paved;
+            } else {
+                spots.push((c.rail_s, c.rail_half_span, c.paved));
+            }
+        }
+        let built_a = meets_built_at(net, edge.a);
+        let built_b = meets_built_at(net, edge.b);
+        let joined_a = net.degree(edge.a) >= 2;
+        let joined_b = net.degree(edge.b) >= 2;
+        let mut built = build_ground_edge(shape, &spec, ground, map_id, (free_a, free_b), (joined_a, joined_b), &spots, (built_a, built_b));
+        for p in &mut built {
+            for l in p.model.lods.iter_mut().filter(|l| l.resolution < 1000.0) {
+                l.set_property("lodnoshadow", "1");
+            }
+        }
+        out.extend(built);
+    }
+    out
+}
+
+/// Builds a ground-following 3D railway track along `shape`.
+#[allow(clippy::too_many_arguments)]
+fn build_ground_edge(
+    shape: &EdgeShape,
+    spec: &RailSpec,
+    ground: &Ground,
+    map_id: &str,
+    free: (bool, bool),
+    joined: (bool, bool),
+    crossings: &[(f64, f64, bool)],
+    built_end: (bool, bool),
+) -> Vec<Piece> {
+    let total = shape.to - shape.from;
+    let mut out = Builder::new(map_id, total, "dirt");
+    let skins = RailSkins::new(&mut out, spec, false);
+
+    let step = 1.5;
+    let mut st = steps(shape.from, shape.to, step);
+    // Insert exact station knots at every crossing slab boundary so the ballast embankment stops
+    // cleanly flush with the crossing deck instead of protruding onto the intersecting road.
+    for &(cs, hw, _) in crossings {
+        for edge_s in [cs - hw - 0.35, cs + hw + 0.35] {
+            if edge_s > shape.from + 0.05 && edge_s < shape.to - 0.05 {
+                st.push(edge_s);
+            }
+        }
+    }
+    st.sort_by(|a, b| a.total_cmp(b));
+    st.dedup_by(|a, b| (*a - *b).abs() < 0.04);
+    let ts: Vec<f64> = st.iter().map(|s| s - shape.from).collect();
+    let ballast_cut = |s: f64| -> bool {
+        crossings.iter().any(|&(cs, hw, _)| (s - cs).abs() < hw + 0.33)
+    };
+
+    // Compute smooth ballast-top elevation along each station, tapering smoothly down to road level
+    // at every road–rail level crossing and bridge/tunnel entrance.
+    let ballast_lift = |s: f64| -> f64 {
+        if spec.ballast_kind == "none" {
+            return 0.0;
+        }
+        let mut factor = 1.0;
+        for &(cs, hw, _) in crossings {
+            let d = (s - cs).abs();
+            factor *= smoothstep(hw, hw + 4.5, d);
+        }
+        if built_end.0 {
+            factor *= smoothstep(0.0, 4.5, s - shape.from);
+        }
+        if built_end.1 {
+            factor *= smoothstep(0.0, 4.5, shape.to - s);
+        }
+        spec.ballast_height * factor
+    };
+
+    let track_top_y = |s: f64| -> f64 {
+        let (p, h) = shape.curve.at(s);
+        let l = left(h);
+        let half_g = spec.gauge * 0.5;
+        let y_mid = ground.height(p);
+        let y_side = y_mid.max(ground.height(add(p, mul(l, half_g)))).max(ground.height(sub(p, mul(l, half_g))));
+        // Near connected nodes (switches, crossings, continuations), converge strictly to
+        // `ground.height(p)` so joining tracks meet at the exact same elevation.
+        let mut blend = 1.0;
+        if joined.0 {
+            blend *= smoothstep(0.0, 2.0, s - shape.from);
+        }
+        if joined.1 {
+            blend *= smoothstep(0.0, 2.0, shape.to - s);
+        }
+        let base = y_mid + (y_side - y_mid) * blend;
+        base + ballast_lift(s)
+    };
+
+    // 1. Beveled gravel ballast embankment (flat crown -> soft rounded shoulder -> wide gentle
+    // slope down to terrain -> buried toe skirt so steep side-slopes never show gaps).
+    if spec.ballast_kind != "none" {
+        let crown_h = spec.ballast_top_half;
+        let shoulder_h = crown_h + (spec.ballast_bot_half - crown_h) * 0.28;
+        let toe_h = spec.ballast_bot_half;
+        let skirt_h = toe_h + 0.20;
+        let shoulder_drop = (spec.ballast_height * 0.22).clamp(0.025, 0.075);
+
+        let pt_at = |s: f64, d: f64, y: f64| {
+            let (p, h) = shape.curve.at(s);
+            up(add(p, mul(left(h), d)), y)
+        };
+        let mut top_l = Vec::with_capacity(st.len());
+        let mut top_r = Vec::with_capacity(st.len());
+        let mut sh_l = Vec::with_capacity(st.len());
+        let mut sh_r = Vec::with_capacity(st.len());
+        let mut toe_l = Vec::with_capacity(st.len());
+        let mut toe_r = Vec::with_capacity(st.len());
+        let mut sk_l = Vec::with_capacity(st.len());
+        let mut sk_r = Vec::with_capacity(st.len());
+
+        for &s in &st {
+            let (p, h) = shape.curve.at(s);
+            let l = left(h);
+            let yt = track_top_y(s);
+            top_l.push(up(add(p, mul(l, crown_h)), yt));
+            top_r.push(up(sub(p, mul(l, crown_h)), yt));
+
+            let ql_sh = add(p, mul(l, shoulder_h));
+            let qr_sh = sub(p, mul(l, shoulder_h));
+            let yl_sh = (yt - shoulder_drop).max(ground.height(ql_sh) + 0.015);
+            let yr_sh = (yt - shoulder_drop).max(ground.height(qr_sh) + 0.015);
+            sh_l.push(up(ql_sh, yl_sh));
+            sh_r.push(up(qr_sh, yr_sh));
+
+            let ql_toe = add(p, mul(l, toe_h));
+            let qr_toe = sub(p, mul(l, toe_h));
+            let yl_toe = ground.height(ql_toe).min(yl_sh - 0.02) - 0.03;
+            let yr_toe = ground.height(qr_toe).min(yr_sh - 0.02) - 0.03;
+            toe_l.push(up(ql_toe, yl_toe));
+            toe_r.push(up(qr_toe, yr_toe));
+
+            let ql_sk = add(p, mul(l, skirt_h));
+            let qr_sk = sub(p, mul(l, skirt_h));
+            sk_l.push(up(ql_sk, yl_toe - spec.skirt_depth));
+            sk_r.push(up(qr_sk, yr_toe - spec.skirt_depth));
+        }
+
+        let top_w = crown_h * 2.0;
+        let sh_w = (shoulder_h - crown_h).hypot(shoulder_drop);
+        let slope_w = (toe_h - shoulder_h).hypot(spec.ballast_height);
+        // Emit ballast embankment segments only outside level crossings so no gravel ever protrudes
+        // under or beside the crossing slabs onto the road.
+        let mut prev_drawn = false;
+        let cap_end = |out: &mut Builder, idx: usize, dir: f64| {
+            let h = shape.curve.at(st[idx]).1;
+            let n = [h[0] * dir, 0.15, h[1] * dir];
+            let t = ts[idx];
+            let bot_l = [top_l[idx][0], sk_l[idx][1], top_l[idx][2]];
+            let bot_r = [top_r[idx][0], sk_r[idx][1], top_r[idx][2]];
+            out.face(t, skins.ballast, &[bot_r, bot_l, top_l[idx], top_r[idx]], &[[0.0, 0.0], [top_w, 0.0], [top_w, 0.5], [0.0, 0.5]], n, false);
+            out.face(t, skins.ballast, &[bot_l, sk_l[idx], toe_l[idx], top_l[idx]], &[[0.0, 0.0], [1.0, 0.0], [1.0, 0.5], [0.0, 0.5]], n, false);
+            out.face(t, skins.ballast, &[sk_r[idx], bot_r, top_r[idx], toe_r[idx]], &[[0.0, 0.0], [1.0, 0.0], [1.0, 0.5], [0.0, 0.5]], n, false);
+        };
+        for k in 1..st.len() {
+            let mid_s = (st[k - 1] + st[k]) * 0.5;
+            if ballast_cut(mid_s) {
+                if prev_drawn {
+                    cap_end(&mut out, k - 1, 1.0);
+                    prev_drawn = false;
+                }
+                continue;
+            }
+            if !prev_drawn && k > 1 {
+                cap_end(&mut out, k - 1, -1.0);
+            }
+            prev_drawn = true;
+            let mid = (ts[k - 1] + ts[k]) * 0.5;
+            let l = left(shape.curve.at(mid_s).1);
+            let mut quad = |a: &[V], b: &[V], va: f64, vb: f64, n: V| {
+                out.face(mid, skins.ballast, &[a[k - 1], a[k], b[k], b[k - 1]], &[[ts[k - 1], va], [ts[k], va], [ts[k], vb], [ts[k - 1], vb]], n, false);
+            };
+            quad(&top_r, &top_l, 0.0, top_w, [0.0, 1.0, 0.0]);
+            quad(&top_l, &sh_l, top_w, top_w + sh_w, [l[0] * 0.35, 0.94, l[1] * 0.35]);
+            quad(&sh_l, &toe_l, top_w + sh_w, top_w + sh_w + slope_w, [l[0] * 0.65, 0.76, l[1] * 0.65]);
+            quad(&toe_l, &sk_l, top_w + sh_w + slope_w, top_w + sh_w + slope_w + spec.skirt_depth, [l[0], 0.15, l[1]]);
+            quad(&sh_r, &top_r, -sh_w, 0.0, [-l[0] * 0.35, 0.94, -l[1] * 0.35]);
+            quad(&toe_r, &sh_r, -(sh_w + slope_w), -sh_w, [-l[0] * 0.65, 0.76, -l[1] * 0.65]);
+            quad(&sk_r, &toe_r, -(sh_w + slope_w + spec.skirt_depth), -(sh_w + slope_w), [-l[0], 0.15, -l[1]]);
+        }
+
+        // Closed sloped end ramp at free dead ends (`degree == 1`) so the ballast tapers into the ground.
+        for (is_free, idx, dir) in [(free.0, 0usize, -1.0f64), (free.1, st.len() - 1, 1.0f64)] {
+            if !is_free || ballast_cut(st[idx]) {
+                continue;
+            }
+            let s = st[idx];
+            let (p, h) = shape.curve.at(s);
+            let l = left(h);
+            let out_dir = mul(h, dir);
+            let tip = add(p, mul(out_dir, 1.35));
+            let tip_l = add(tip, mul(l, toe_h));
+            let tip_r = sub(tip, mul(l, toe_h));
+            let y_l = ground.height(tip_l).min(top_l[idx][1] - 0.04) - spec.skirt_depth;
+            let y_r = ground.height(tip_r).min(top_r[idx][1] - 0.04) - spec.skirt_depth;
+            let bl_tip = up(tip_l, y_l);
+            let br_tip = up(tip_r, y_r);
+            let t = ts[idx];
+            let n_out = [out_dir[0], 0.65, out_dir[1]];
+            out.face(t, skins.ballast, &[top_r[idx], top_l[idx], bl_tip, br_tip], &[[0.0, 0.0], [top_w, 0.0], [top_w, 1.5], [0.0, 1.5]], n_out, false);
+            out.face(t, skins.ballast, &[top_l[idx], toe_l[idx], bl_tip], &[[0.0, 0.0], [1.2, 0.0], [0.6, 1.3]], [l[0], 0.45, l[1]], false);
+            out.face(t, skins.ballast, &[top_r[idx], br_tip, toe_r[idx]], &[[0.0, 0.0], [1.2, 0.0], [0.6, 1.3]], [-l[0], 0.45, -l[1]], false);
+        }
+
+        // 2. Walkable roadway surface & smooth collision hulls along the embankment (outside crossings).
+        let rw_surface = if spec.ballast_kind == "concrete" { "concrete_ext" } else { "gravel_large_ext" };
+        let mut hull_from: Option<usize> = None;
+        for k in 1..st.len() {
+            let mid_s = (st[k - 1] + st[k]) * 0.5;
+            if ballast_cut(mid_s) {
+                hull_from = None;
+                continue;
+            }
+            let mid_t = (ts[k - 1] + ts[k]) * 0.5;
+            let walk_y = spec.sleeper_expose * 0.5;
+            let lift = |v: V| [v[0], v[1] + walk_y, v[2]];
+            out.walk(mid_t, rw_surface, [lift(top_r[k - 1]), lift(top_r[k]), lift(top_l[k]), lift(top_l[k - 1])]);
+            out.walk(mid_t, rw_surface, [lift(top_l[k - 1]), lift(top_l[k]), toe_l[k], toe_l[k - 1]]);
+            out.walk(mid_t, rw_surface, [toe_r[k - 1], toe_r[k], lift(top_r[k]), lift(top_r[k - 1])]);
+
+            let start = *hull_from.get_or_insert(k - 1);
+            let next_cut = k + 1 == st.len() || ballast_cut((st[k] + st[k + 1]) * 0.5);
+            if st[k] - st[start] >= 4.0 || next_cut {
+                let h_mid = (ts[start] + ts[k]) * 0.5;
+                out.hull(
+                    h_mid,
+                    [
+                        sk_r[start],
+                        sk_r[k],
+                        sk_l[k],
+                        sk_l[start],
+                        top_r[start],
+                        top_r[k],
+                        top_l[k],
+                        top_l[start],
+                    ],
+                );
+                hull_from = None;
+            }
+        }
+        let _ = pt_at;
+    } else {
+        // Embedded track without ballast embankment: keep a walkable strip & shallow hull.
+        for k in 1..st.len() {
+            let mid_t = (ts[k - 1] + ts[k]) * 0.5;
+            let half = spec.gauge * 0.5 + 0.4;
+            let q = |s: f64, d: f64| {
+                let (p, h) = shape.curve.at(s);
+                up(add(p, mul(left(h), d)), track_top_y(s) + 0.02)
+            };
+            out.walk(mid_t, "gravel_large_ext", [q(st[k - 1], -half), q(st[k], -half), q(st[k], half), q(st[k - 1], half)]);
+        }
+    }
+
+    // 3. Sleepers, tie-plates, and twin 3D I-beam steel rails.
+    let in_crossing = |s: f64| -> bool {
+        crossings.iter().any(|&(cs, hw, _)| (s - cs).abs() < hw + 0.45)
+    };
+    lay_sleepers_and_rails(
+        &mut out,
+        spec,
+        &skins,
+        &st,
+        &ts,
+        |s| {
+            let (p, h) = shape.curve.at(s);
+            (p, h, track_top_y(s))
+        },
+        &in_crossing,
+        true,
+    );
+
+    // 4. Optional 3D railway buffer stops (kozioł oporowy) at free dead ends.
+    if spec.buffer_stop && total >= 2.2 {
+        for (is_free, end_s, inward_dir) in [(free.0, shape.from, 1.0f64), (free.1, shape.to, -1.0f64)] {
+            if !is_free {
+                continue;
+            }
+            let s_at = (end_s + inward_dir * 0.55).clamp(shape.from, shape.to);
+            let (p, h) = shape.curve.at(s_at);
+            let dir = mul(h, inward_dir);
+            let y_rail = track_top_y(s_at) + spec.sleeper_expose + spec.rail_h;
+            add_buffer_stop(&mut out, s_at - shape.from, spec, &skins, p, dir, y_rail);
+        }
+    }
+
+    // 5. DayZ-style level-crossing deck slabs (concrete slabs for paved roads, timber planks for
+    // unpaved roads) with flangeway grooves along both rails and smooth entry/exit ramps.
+    for &(cs, hw, paved) in crossings {
+        let s0 = (cs - hw - 0.35).max(shape.from);
+        let s1 = (cs + hw + 0.35).min(shape.to);
+        if s1 - s0 < 0.3 {
+            continue;
+        }
+        let c_st = steps(s0, s1, 1.2);
+        let c_ts: Vec<f64> = c_st.iter().map(|s| s - shape.from).collect();
+        let half_g = spec.gauge * 0.5;
+        let deck_h = spec.sleeper_expose + spec.rail_h - 0.008;
+        let groove = 0.045;
+        let inner_w = (half_g - spec.rail_head_half - groove).max(0.15);
+        let outer_in = half_g + spec.rail_head_half + 0.03;
+        let outer_out = half_g + 1.15;
+        let deck_skin = if paved { skins.crossing_concrete } else { skins.crossing };
+        let rw_name = if paved { "concrete_ext" } else { "wood_planks_ext" };
+        let pt = |s: f64, d: f64, dy: f64| {
+            let (p, h) = shape.curve.at(s);
+            up(add(p, mul(left(h), d)), track_top_y(s) + dy)
+        };
+        let il: Vec<V> = c_st.iter().map(|&s| pt(s, inner_w, deck_h)).collect();
+        let ir: Vec<V> = c_st.iter().map(|&s| pt(s, -inner_w, deck_h)).collect();
+        let il_b: Vec<V> = c_st.iter().map(|&s| pt(s, inner_w, 0.0)).collect();
+        let ir_b: Vec<V> = c_st.iter().map(|&s| pt(s, -inner_w, 0.0)).collect();
+        out.band(deck_skin, &c_ts, &ir, &il, 0.0, inner_w * 2.0, |_| [0.0, 1.0, 0.0], false);
+        // Side curbs of the inner slab inside the flangeway grooves.
+        out.band(deck_skin, &c_ts, &il_b, &il, 0.0, deck_h, |k| {
+            let l = left(shape.curve.at(c_st[k]).1);
+            [l[0], 0.0, l[1]]
+        }, false);
+        out.band(deck_skin, &c_ts, &ir, &ir_b, 0.0, deck_h, |k| {
+            let l = left(shape.curve.at(c_st[k]).1);
+            [-l[0], 0.0, -l[1]]
+        }, false);
+        // End caps of the inner slab.
+        for (idx, dir) in [(0usize, -1.0), (c_st.len() - 1, 1.0)] {
+            let h = shape.curve.at(c_st[idx]).1;
+            let n = [h[0] * dir, 0.0, h[1] * dir];
+            out.face(c_ts[idx], deck_skin, &[ir_b[idx], il_b[idx], il[idx], ir[idx]], &[[0.0, 0.0], [inner_w * 2.0, 0.0], [inner_w * 2.0, deck_h], [0.0, deck_h]], n, false);
+        }
+        // Outer ramp slabs sloping smoothly down to road height on both sides, plus steel
+        // flangeway guard rails lining the inner wheel grooves and closed outer slab ends.
+        let mut ramp_l = Vec::new();
+        let mut ramp_r = Vec::new();
+        for side in [-1.0, 1.0] {
+            let near: Vec<V> = c_st.iter().map(|&s| pt(s, side * outer_in, deck_h)).collect();
+            let near_b: Vec<V> = c_st.iter().map(|&s| pt(s, side * outer_in, -0.02)).collect();
+            let far: Vec<V> = c_st.iter().map(|&s| {
+                let (p, h) = shape.curve.at(s);
+                let q = add(p, mul(left(h), side * outer_out));
+                up(q, ground.height(q) + 0.008)
+            }).collect();
+            let slope_w = outer_out - outer_in;
+            if side > 0.0 {
+                out.band(deck_skin, &c_ts, &near, &far, 0.0, slope_w, |_| [0.0, 1.0, 0.0], false);
+                ramp_l = far.clone();
+            } else {
+                out.band(deck_skin, &c_ts, &far, &near, 0.0, slope_w, |_| [0.0, 1.0, 0.0], false);
+                ramp_r = far.clone();
+            }
+            // Close the two triangular ends of the outer ramp slab.
+            for (idx, dir) in [(0usize, -1.0), (c_st.len() - 1, 1.0)] {
+                let h = shape.curve.at(c_st[idx]).1;
+                let n = [h[0] * dir, 0.0, h[1] * dir];
+                out.face(c_ts[idx], deck_skin, &[near_b[idx], far[idx], near[idx]], &[[0.0, 0.0], [slope_w, 0.0], [0.0, deck_h]], n, false);
+            }
+            // Steel flangeway check-rail / curb trim lining the inner groove edge.
+            let g_in: Vec<V> = c_st.iter().map(|&s| pt(s, side * (inner_w - 0.035), deck_h + 0.004)).collect();
+            let g_out: Vec<V> = c_st.iter().map(|&s| pt(s, side * inner_w, deck_h + 0.004)).collect();
+            if side > 0.0 {
+                out.band(skins.tie_plate, &c_ts, &g_in, &g_out, 0.0, 0.04, |_| [0.0, 1.0, 0.0], true);
+            } else {
+                out.band(skins.tie_plate, &c_ts, &g_out, &g_in, 0.0, 0.04, |_| [0.0, 1.0, 0.0], true);
+            }
+        }
+        for k in 1..c_st.len() {
+            let mid = (c_ts[k - 1] + c_ts[k]) * 0.5;
+            out.walk(mid, rw_name, [ramp_r[k - 1], ramp_r[k], ramp_l[k], ramp_l[k - 1]]);
+        }
+    }
+
+    out.pieces("house", "railway")
+}
+
+/// Builds a 3D steel-and-timber railway buffer stop (kozioł oporowy) standing on the rails at `p`,
+/// facing `inward` along the track.
+fn add_buffer_stop(out: &mut Builder, t: f64, spec: &RailSpec, skins: &RailSkins, p: P, inward: P, y_rail: f64) {
+    let l = left(inward);
+    let half_g = spec.gauge * 0.5;
+    let h_buf = if spec.gauge < 1.1 { 0.68 } else { 1.02 };
+    let front_off = 1.05;
+    let back_off = -0.35;
+    let pt = |along: f64, across: f64, y: f64| up(add(add(p, mul(inward, along)), mul(l, across)), y);
+
+    // Inclined front and rear steel A-frame struts on both rails.
+    for side in [-1.0, 1.0] {
+        let d = side * half_g;
+        let top = pt(0.25, d, y_rail + h_buf);
+        let front_foot = pt(front_off, d, y_rail - 0.02);
+        let back_foot = pt(back_off, d, y_rail - 0.02);
+        out.beam(t, skins.rail_web, front_foot, top, 0.11, 0.11, false);
+        out.beam(t, skins.rail_web, back_foot, top, 0.10, 0.10, false);
+    }
+    // Horizontal cross-beam (buffer plank) across the track.
+    let beam_half = half_g + 0.34;
+    let b_l = pt(0.32, beam_half, y_rail + h_buf - 0.04);
+    let b_r = pt(0.32, -beam_half, y_rail + h_buf - 0.04);
+    let c = out.beam(t, skins.crossing, b_r, b_l, 0.18, 0.28, false);
+    out.hull(t, c);
+}
+
+/// Lays 3D sleepers and twin extruded I-beam steel rails onto a bridge deck or tunnel floor (`run`).
+pub fn lay_on_deck(
+    out: &mut Builder,
+    spec: &RailSpec,
+    run: &Run,
+    lay: &Layout,
+    ground: &Ground,
+    part_idx: usize,
+    indoors: Option<(f64, f64)>,
+) {
+    let p = &run.parts[part_idx];
+    let s = &lay.edges[p.shape];
+    let (a, z) = (p.start, p.start + s.to - s.from);
+    if z - a < 0.05 {
+        return;
+    }
+    let interior = indoors.is_some();
+    let skins = RailSkins::new(out, spec, interior);
+    let ts = steps(a, z, 1.5);
+    lay_sleepers_and_rails(
+        out,
+        spec,
+        &skins,
+        &ts,
+        &ts,
+        |t| {
+            let (pos, heading) = run.at(lay, t);
+            let y = run.floor(lay, ground, t, 0.0);
+            (pos, heading, y)
+        },
+        &|_| false,
+        false,
+    );
+}
+
+/// Shared generator for 3D sleepers, tie-plates, and twin Vignoles I-beam steel rails along any
+/// sampled path. `sample(s)` returns `(world_xz, unit_heading_xz, ballast_or_deck_top_y)`.
+#[allow(clippy::too_many_arguments)]
+fn lay_sleepers_and_rails(
+    out: &mut Builder,
+    spec: &RailSpec,
+    skins: &RailSkins,
+    st: &[f64],
+    ts: &[f64],
+    sample: impl Fn(f64) -> (P, P, f64),
+    skip_sleeper: &dyn Fn(f64) -> bool,
+    cap_ends: bool,
+) {
+    if st.len() < 2 {
+        return;
+    }
+    let s_from = st[0];
+    let s_to = *st.last().unwrap();
+    let total = s_to - s_from;
+    let half_g = spec.gauge * 0.5;
+
+    // 1. 3D sleepers (ties) + iron rail tie-plates (`detail = true` so distant LOD omits them).
+    if spec.sleeper_kind != "none" {
+        let count = ((total / spec.sleeper_spacing).floor() as usize).max(1);
+        let half_l = spec.sleeper_len * 0.5;
+        let half_w = spec.sleeper_w * 0.5;
+        let plate_w = (spec.sleeper_w * 0.44).min(0.11);
+        let plate_l = spec.rail_foot_half + 0.045;
+        let plate_h = 0.018;
+        for i in 0..count {
+            let s = s_from + (i as f64 + 0.5) * (total / count as f64);
+            if skip_sleeper(s) {
+                continue;
+            }
+            let (p, h, y_top) = sample(s);
+            let l = left(h);
+            let t = s - s_from + ts[0];
+            let y0 = y_top - 0.03;
+            let y1 = y_top + spec.sleeper_expose;
+            let corner = |along: f64, across: f64, y: f64| up(add(add(p, mul(h, along)), mul(l, across)), y);
+            let box8 = [
+                corner(-half_w, -half_l, y0),
+                corner(half_w, -half_l, y0),
+                corner(half_w, half_l, y0),
+                corner(-half_w, half_l, y0),
+                corner(-half_w, -half_l, y1),
+                corner(half_w, -half_l, y1),
+                corner(half_w, half_l, y1),
+                corner(-half_w, half_l, y1),
+            ];
+            out.solid(t, skins.sleeper, &box8, 1, true);
+
+            // Iron baseplate / tie-plate + rail fastening clips under each rail foot.
+            for side in [-1.0, 1.0] {
+                let d = side * half_g;
+                let pbox = [
+                    corner(-plate_w, d - plate_l, y1 - 0.002),
+                    corner(plate_w, d - plate_l, y1 - 0.002),
+                    corner(plate_w, d + plate_l, y1 - 0.002),
+                    corner(-plate_w, d + plate_l, y1 - 0.002),
+                    corner(-plate_w, d - plate_l, y1 + plate_h),
+                    corner(plate_w, d - plate_l, y1 + plate_h),
+                    corner(plate_w, d + plate_l, y1 + plate_h),
+                    corner(-plate_w, d + plate_l, y1 + plate_h),
+                ];
+                out.solid(t, skins.tie_plate, &pbox, 1, true);
+                let clip_w = (plate_w * 0.42).max(0.025);
+                let clip_h = 0.024;
+                let clip_off = spec.rail_foot_half + 0.018;
+                for c_side in [-1.0, 1.0] {
+                    let cd = d + c_side * clip_off;
+                    let cbox = [
+                        corner(-clip_w, cd - 0.018, y1 + plate_h - 0.002),
+                        corner(clip_w, cd - 0.018, y1 + plate_h - 0.002),
+                        corner(clip_w, cd + 0.018, y1 + plate_h - 0.002),
+                        corner(-clip_w, cd + 0.018, y1 + plate_h - 0.002),
+                        corner(-clip_w, cd - 0.018, y1 + plate_h + clip_h),
+                        corner(clip_w, cd - 0.018, y1 + plate_h + clip_h),
+                        corner(clip_w, cd + 0.018, y1 + plate_h + clip_h),
+                        corner(-clip_w, cd + 0.018, y1 + plate_h + clip_h),
+                    ];
+                    out.solid(t, skins.tie_plate, &cbox, 1, true);
+                }
+            }
+        }
+    }
+
+    // 2. Twin extruded 3D Vignoles I-beam steel rails resting on the sleepers/tie-plates:
+    //    wide flat foot -> sloped foot shoulder -> recessed narrow vertical web ->
+    //    overhanging rail head -> bright metallic running surface on top.
+    let fw = spec.rail_foot_half;
+    let ww = (spec.rail_head_half * 0.42).max(0.012);
+    let hw = spec.rail_head_half;
+    let ht = hw * 0.88;
+    let h = spec.rail_h;
+    let y_foot_top = h * 0.16;
+    let y_web_bot = h * 0.24;
+    let y_web_top = h * 0.70;
+    let y_head_bot = h * 0.77;
+    let y_head_top = h;
+    let plate_lift = if spec.sleeper_kind != "none" { 0.014 } else { 0.0 };
+
+    // Profile rings on each side (`+1` left face of rail, `-1` right face of rail), ordered bottom->top.
+    let profile: [(f64, f64); 6] = [
+        (fw, 0.0),
+        (fw * 0.88, y_foot_top),
+        (ww, y_web_bot),
+        (ww, y_web_top),
+        (hw, y_head_bot),
+        (ht, y_head_top),
+    ];
+
+    for side in [-1.0f64, 1.0f64] {
+        let d = side * half_g;
+        let mut lefts = Vec::with_capacity(st.len());
+        let mut rings_l: [Vec<V>; 6] = std::array::from_fn(|_| Vec::with_capacity(st.len()));
+        let mut rings_r: [Vec<V>; 6] = std::array::from_fn(|_| Vec::with_capacity(st.len()));
+        for &s in st {
+            let (p, heading, y_top) = sample(s);
+            let l = left(heading);
+            lefts.push(l);
+            let y_base = y_top + spec.sleeper_expose + plate_lift;
+            for (r, &(off, dy)) in profile.iter().enumerate() {
+                rings_l[r].push(up(add(p, mul(l, d + off)), y_base + dy));
+                rings_r[r].push(up(add(p, mul(l, d - off)), y_base + dy));
+            }
+        }
+
+        // Extrude the 5 side strips on each side of the I-beam (foot side, foot top slope,
+        // recessed vertical web, overhanging head underside, head side).
+        // Foot top & head underside are marked `detail = true` so distant LOD keeps a crisp low-poly rail.
+        let segs: [(usize, usize, f64, f64, bool); 5] = [
+            (0, 1, 1.0, 0.15, true),   // foot outer vertical edge
+            (1, 2, 0.35, 0.94, true),  // foot upper shoulder
+            (2, 3, 1.0, 0.0, false),   // recessed vertical web (kept in distant LOD)
+            (3, 4, 0.45, -0.89, true), // underside of rail head
+            (4, 5, 0.98, 0.18, false), // rail head side (kept in distant LOD)
+        ];
+        let mut v_acc = 0.0;
+        for (a, b, nx_scale, ny_val, detail) in segs {
+            let seg_w = (profile[b].0 - profile[a].0).hypot(profile[b].1 - profile[a].1);
+            let v0 = v_acc;
+            let v1 = v_acc + seg_w;
+            v_acc = v1;
+            out.band(
+                skins.rail_web,
+                ts,
+                &rings_l[a],
+                &rings_l[b],
+                v0,
+                v1,
+                |k| [lefts[k][0] * nx_scale, ny_val, lefts[k][1] * nx_scale],
+                detail,
+            );
+            out.band(
+                skins.rail_web,
+                ts,
+                &rings_r[b],
+                &rings_r[a],
+                v0,
+                v1,
+                |k| [-lefts[k][0] * nx_scale, ny_val, -lefts[k][1] * nx_scale],
+                detail,
+            );
+        }
+        // Bright worn steel running surface on top of the rail head.
+        out.band(skins.rail_top, ts, &rings_r[5], &rings_l[5], 0.0, ht * 2.0, |_| [0.0, 1.0, 0.0], false);
+
+        if cap_ends {
+            let (_, h0, _) = sample(s_from);
+            let n0 = [-h0[0], 0.0, -h0[1]];
+            // Cap the foot, web, and head cleanly at both rail ends.
+            for (a, b) in [(0usize, 2usize), (2, 3), (3, 5)] {
+                out.face(
+                    ts[0],
+                    skins.rail_web,
+                    &[rings_r[a][0], rings_l[a][0], rings_l[b][0], rings_r[b][0]],
+                    &[[0.0, 0.0], [fw * 2.0, 0.0], [fw * 2.0, h * 0.4], [0.0, h * 0.4]],
+                    n0,
+                    false,
+                );
+            }
+            let last = st.len() - 1;
+            let (_, h1, _) = sample(s_to);
+            let n1 = [h1[0], 0.0, h1[1]];
+            for (a, b) in [(0usize, 2usize), (2, 3), (3, 5)] {
+                out.face(
+                    ts[last],
+                    skins.rail_web,
+                    &[rings_l[a][last], rings_r[a][last], rings_r[b][last], rings_l[b][last]],
+                    &[[0.0, 0.0], [fw * 2.0, 0.0], [fw * 2.0, h * 0.4], [0.0, h * 0.4]],
+                    n1,
+                    false,
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::terrain::Heightmap;
+    use forest_core::mlod::{Model, LOD_GEOMETRY, LOD_ROADWAY};
+
+    #[test]
+    fn rail_families_generate_3d_ibeam_track_models_not_flat_roads() {
+        for family in ["Rail_Track", "Rail_TrackE", "Rail_TrackSmall"] {
+            assert!(is_rail(family), "{family}");
+            let mut net = RoadNet::default();
+            let a = net.add_node([100.0, 100.0]);
+            let b = net.add_node([140.0, 110.0]);
+            net.connect(a, b, family);
+            let styles = super::super::styles(None, &net);
+            let lay = super::super::layout(&net, &styles);
+            let h = Heightmap::new(64, 64, 8.0, 25.0);
+            let ground = Ground::around(&net, &lay, &h);
+            let made = super::super::pieces(&net, &styles, None, &ground, "RailTest");
+            let track: Vec<_> = made.iter().filter(|p| p.height.is_some()).collect();
+            assert!(!track.is_empty(), "{family}: expected 3D track models");
+            for p in &track {
+                let m = Model::read(&p.model.write()).unwrap();
+                assert_eq!(m.property("class").as_deref(), Some("house"), "{family}");
+                assert_eq!(m.property("map").as_deref(), Some("railway"), "{family}");
+                let vis = m.lods.first().unwrap();
+                let (mut y_lo, mut y_hi) = (f32::MAX, f32::MIN);
+                for (q, _) in &vis.points {
+                    y_lo = y_lo.min(q[1]);
+                    y_hi = y_hi.max(q[1]);
+                }
+                assert!(y_hi - y_lo > 0.4, "{family}: track should have 3D height, got {y_lo}..{y_hi}");
+                assert!(vis.faces.iter().any(|f| f.texture.contains("metalclean1_co")), "{family}: rail head texture missing");
+                assert!(vis.faces.iter().any(|f| f.texture.contains("rails_bridge_metal_co")), "{family}: rail web/tie-plate texture missing");
+                assert!(m.lod(LOD_ROADWAY).is_some_and(|l| !l.faces.is_empty()), "{family}: roadway missing");
+                assert!(m.lod(LOD_GEOMETRY).is_some_and(|l| !l.faces.is_empty()), "{family}: geometry missing");
+            }
+        }
+    }
+
+    #[test]
+    fn rail_customization_round_trips_and_supports_buffer_stops() {
+        let mut net = RoadNet::default();
+        let a = net.add_node([100.0, 100.0]);
+        let b = net.add_node([140.0, 100.0]);
+        let e = net.connect(a, b, "Rail_Track").unwrap();
+        let custom = Rail {
+            ballast: "concrete".into(),
+            sleepers: "timber".into(),
+            rails: "rusty".into(),
+            gauge: 1.0,
+            ballast_height: 0.35,
+            ballast_width: 4.5,
+            sleeper_spacing: 0.85,
+            buffer_stop: true,
+        };
+        net.set_rail(e, Some(custom.clone()));
+        let json = serde_json::to_string(&net).unwrap();
+        let back: RoadNet = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.edge(e).unwrap().rail.as_ref(), Some(&custom));
+
+        let styles = super::super::styles(None, &back);
+        let lay = super::super::layout(&back, &styles);
+        let h = Heightmap::new(64, 64, 8.0, 20.0);
+        let ground = Ground::around(&back, &lay, &h);
+        let made = super::super::pieces(&back, &styles, None, &ground, "CustomRail");
+        let track: Vec<_> = made.iter().filter(|p| p.height.is_some()).collect();
+        assert!(!track.is_empty());
+        // Buffer stop raises the model height above 1.2 m (rail + buffer beam).
+        let max_span = track
+            .iter()
+            .map(|p| {
+                let vis = &p.model.lods[0];
+                let lo = vis.points.iter().map(|q| q.0[1]).fold(f32::MAX, f32::min);
+                let hi = vis.points.iter().map(|q| q.0[1]).fold(f32::MIN, f32::max);
+                hi - lo
+            })
+            .fold(0.0f32, f32::max);
+        assert!(max_span > 1.2, "expected buffer stop height > 1.2 m, got {max_span}");
+    }
+
+    #[test]
+    fn rail_switches_and_level_crossings_avoid_asphalt_junctions() {
+        let mut net = RoadNet::default();
+        let c = net.add_node([200.0, 200.0]);
+        for p in [[140.0, 200.0], [260.0, 200.0], [260.0, 225.0]] {
+            let n = net.add_node(p);
+            net.connect(c, n, "Rail_TrackE");
+        }
+        let styles = super::super::styles(None, &net);
+        let lay = super::super::layout(&net, &styles);
+        assert!(lay.junctions.is_empty(), "rail switch should not bake an asphalt road junction");
+        assert!(lay.edges.iter().all(|s| s.from == 0.0 && (s.to - s.length()).abs() < 1e-6));
+
+        let mut cross = RoadNet::default();
+        let m = cross.add_node([200.0, 200.0]);
+        for p in [[140.0, 200.0], [260.0, 200.0]] {
+            let n = cross.add_node(p);
+            cross.connect(m, n, "Rail_Track");
+        }
+        for p in [[200.0, 140.0], [200.0, 260.0]] {
+            let n = cross.add_node(p);
+            cross.connect(m, n, "asf2");
+        }
+        let st = super::super::styles(None, &cross);
+        let lay = super::super::layout(&cross, &st);
+        assert!(lay.junctions.is_empty(), "2 roads crossing 2 rails should not bake an asphalt junction");
+        let h = Heightmap::new(64, 64, 8.0, 20.0);
+        let ground = Ground::around(&cross, &lay, &h);
+        let made = super::super::pieces(&cross, &st, None, &ground, "CrossTest");
+        assert!(made.iter().any(|p| p.model.lods[0].faces.iter().any(|f| f.texture.contains("concrete_panels_dirty_co"))), "paved level crossing concrete slabs expected");
+
+        // Mid-edge crossing without a shared node: road crosses straight across the railway.
+        let mut mid = RoadNet::default();
+        let r0 = mid.add_node([200.0, 100.0]);
+        let r1 = mid.add_node([200.0, 300.0]);
+        let d0 = mid.add_node([100.0, 200.0]);
+        let d1 = mid.add_node([300.0, 200.0]);
+        mid.connect(r0, r1, "Rail_TrackE");
+        mid.connect(d0, d1, "asf2");
+        let st_mid = super::super::styles(None, &mid);
+        let lay_mid = super::super::layout(&mid, &st_mid);
+        let found = road_rail_crossings(&mid, &lay_mid, &st_mid);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].shared_node.is_none());
+        let g_mid = Ground::around(&mid, &lay_mid, &h);
+        let made_mid = super::super::pieces(&mid, &st_mid, None, &g_mid, "MidCrossTest");
+        assert!(made_mid.iter().any(|p| p.model.lods[0].faces.iter().any(|f| f.texture.contains("concrete_panels_dirty_co"))), "mid-edge level crossing concrete slabs expected");
+        // No ballast faces should exist inside the level crossing zone (around z = 200).
+        for p in &made_mid {
+            let lod = &p.model.lods[0];
+            for f in lod.faces.iter().filter(|f| f.texture.contains("cp_gravel_ca")) {
+                let avg_z = (0..f.count as usize).map(|k| lod.points[f.vertices[k].point as usize].0[2] as f64 + p.origin[1] as f64).sum::<f64>() / f.count as f64;
+                assert!((avg_z - 200.0).abs() > 2.5, "ballast face should not protrude under level crossing (avg_z = {avg_z})");
+            }
+        }
+    }
+
+    #[test]
+    fn rail_textures_exist_on_work_drive() {
+        let root = std::path::Path::new("P:\\");
+        if !root.join("dz\\structures\\data").is_dir() {
+            return;
+        }
+        for rel in [
+            "dz\\surfaces\\data\\terrain\\cp_gravel_ca.paa",
+            "dz\\surfaces\\data\\terrain\\cp_gravel_nopx.paa",
+            "dz\\structures\\rail\\bridges\\data\\rails_bridge_metal_co.paa",
+            "dz\\structures\\rail\\bridges\\data\\rails_bridge_metal_nohq.paa",
+            "dz\\structures\\rail\\bridges\\data\\rails_bridge_metal_smdi.paa",
+            "dz\\structures\\data\\dirt\\rubble02_co.paa",
+            "dz\\structures\\data\\dirt\\rubble02_nohq.paa",
+            "dz\\structures\\data\\dirt\\ground_01_co.paa",
+            "dz\\structures\\data\\dirt\\ground_01_nohq.paa",
+            "dz\\structures\\data\\wood\\wood_planks_brown_old_co.paa",
+            "dz\\structures\\data\\wood\\wood_planks_brown_old_nohq.paa",
+            "dz\\structures\\data\\wood\\wood_planks_smdi.paa",
+            "dz\\structures\\data\\wood\\wood_barkstripped_co.paa",
+            "dz\\structures\\data\\wood\\bridge_wood_planks_co.paa",
+            "dz\\structures\\data\\wood\\bridge_wood_planks_nohq.paa",
+            "dz\\structures\\data\\wood\\bridge_wood_planks_dtsmdi.paa",
+            "dz\\structures\\data\\concrete\\concrete_dirty_co.paa",
+            "dz\\structures\\data\\concrete\\concrete_dirty_nohq.paa",
+            "dz\\structures\\data\\concrete\\concrete_dirty_dtsmdi.paa",
+            "dz\\structures\\data\\concrete\\concrete_panels_dirty_co.paa",
+            "dz\\structures\\data\\concrete\\concrete_panels_dirty_nohq.paa",
+            "dz\\structures\\data\\concrete\\concrete_panels_dirty_smdi.paa",
+            "dz\\structures\\data\\detailmaps\\concrete_rough_dt.paa",
+            "dz\\structures\\data\\detailmaps\\concrete_rough_dtsmdi.paa",
+            "dz\\structures\\data\\detailmaps\\concrete_rough_small_dt.paa",
+            "dz\\structures\\data\\detailmaps\\metal_detail_dt.paa",
+            "dz\\structures\\data\\detailmaps\\woodold_dtsmdi.paa",
+            "dz\\structures\\data\\metal\\metalrust1_co.paa",
+            "dz\\structures\\data\\metal\\metalrust1_nohq.paa",
+            "dz\\structures\\data\\metal\\rusty_metal_dtsmdi.paa",
+            "dz\\structures\\data\\metal\\metalclean1_co.paa",
+            "dz\\structures\\data\\metal\\metalclean1_nohq.paa",
+            "dz\\structures\\data\\metal\\metalclean1_smdi.paa",
+            "dz\\surfaces\\data\\roadway\\gravel_large_ext.paa",
+            "dz\\surfaces\\data\\roadway\\gravel_large_int.paa",
+        ] {
+            assert!(root.join(rel.replace('\\', "/")).is_file(), "missing vanilla asset: {rel}");
+        }
+    }
+}

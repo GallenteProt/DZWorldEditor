@@ -439,6 +439,14 @@ impl Default for TileLimitState {
     }
 }
 
+/// A project save waiting a couple of rendered frames so the saving notice reaches the screen
+/// before synchronous file writes briefly pause the UI thread.
+pub struct PendingSave {
+    pub target: Option<PathBuf>,
+    pub autosave: bool,
+    pub frames_left: u8,
+}
+
 pub struct App {
     pub ctx: egui::Context,
     pub settings: Settings,
@@ -552,6 +560,8 @@ pub struct App {
     pub live: crate::road_draw::LiveFit,
     /// The road being laid piece by piece.
     pub road_parts: crate::road_draw::PartsDraw,
+    /// Generated roads: the tool and the models of the network.
+    pub net: crate::road_net_ui::NetTool,
     pub stroke: Option<SculptStroke>,
     pub mask_stroke: Option<MaskStroke>,
     pub mask_mod_stroke: Option<MaskModStroke>,
@@ -702,6 +712,8 @@ pub struct App {
     pub last_autosave: Instant,
     /// When the project was last saved, shown in the status bar.
     pub saved_at: Option<Instant>,
+    /// Deferred project save: paints a visible saving banner before writing files.
+    pub pending_save: Option<PendingSave>,
     pub last_backup: Instant,
     /// Edit count of the project when the last backup was made.
     pub backup_revision: u64,
@@ -766,14 +778,14 @@ impl App {
             sculpt: SculptSettings { tool: SculptTool::Raise, radius: 60.0, falloff: 0.6, strength: 10.0, shape: Default::default(), noise: 0.0, picture: None, spray: false, spray_density: 0.08, height: None, resize_size: 2048, resize_smooth: true, resize_confirm: false },
             paint: PaintSettings { layer: 0, radius: 15.0, scatter: 0.3, shape: Default::default(), picture: None, spray: false, spray_density: 0.08, only_on: None, picking: false, into_modifier: true, target: None },
             place: PlaceSettings { model: None, random_yaw: true, scale_min: 1.0, scale_max: 1.0, align: false, brush: false, brush_radius: 20.0, brush_spacing: 4.0, brush_density: 2.0, brush_avoid: false, preset: None, prefab: None, pool: Vec::new(), auto_pad: false, pad_falloff: 8.0, pad_margin: 1.0, pad_follow: false, snap_surface: false, yaw: 0.0, turned: false, brush_max_slope: 90.0 }, forest_tool: Default::default(),
-            line: LineSettings { points: Vec::new(), action: LineAction::Road, family: "asf2".into(), grade: true, fence_model: String::new(), fence_spacing: 4.0, route: true, routing: Default::default(), rail_routing: dayz_road_tool::document::RoutingSettings::rail(), grade_width: 9.0, grade_falloff: 12.0, grading: Default::default(), extend: None, extend_only: true, selected_route: None, selected_point: None, point_drag: None, typed: None, forbidden: None, draw: Default::default(), crossroad_model: String::new(), crossroad_armed: false, roundabout_diameter: 40.0, roundabout_armed: false, roundabout: None, live_keep: true }, live: Default::default(), road_parts: Default::default(),
+            line: LineSettings { points: Vec::new(), action: LineAction::Road, family: "asf2".into(), grade: true, fence_model: String::new(), fence_spacing: 4.0, route: true, routing: Default::default(), rail_routing: dayz_road_tool::document::RoutingSettings::rail(), grade_width: 9.0, grade_falloff: 12.0, grading: Default::default(), extend: None, extend_only: true, selected_route: None, selected_point: None, point_drag: None, typed: None, forbidden: None, draw: Default::default(), crossroad_model: String::new(), crossroad_armed: false, roundabout_diameter: 40.0, roundabout_armed: false, roundabout: None, live_keep: true }, live: Default::default(), road_parts: Default::default(), net: Default::default(),
             stroke: None, mask_stroke: None, mask_mod_stroke: None,
             camera: Camera { pos: [0.0, 300.0, 0.0], yaw: 0.8, pitch: -0.4, fov: settings.fov.clamp(20.0, 120.0).to_radians(), speed: camera_speed },
             top_center: [0.0, 0.0], top_mpp: 8.0, view3: Default::default(), view2: Default::default(), view_mini: Default::default(), road_joins: Default::default(),
             impostor_fits: HashMap::new(), sat: Default::default(), mask_tool: Default::default(), applied_graphics: (0, 0), detail_center: [f32::MIN, f32::MIN],
             selection: BTreeSet::new(), hidden_objects: std::collections::HashSet::new(), selected_modifier: None, selection_rev: 0, outliner_rev: 0, drag: None, box_select: None, lasso_points: Vec::new(), modifiers_now: egui::Modifiers::NONE, cursor_ground: None, shot_during_task: None, last_copy: None, minimap_zoom: 1.0, minimap_center: [f32::NAN, f32::NAN], minimap_hover: false, minimap_camera: [0.0; 3], minimap_panned: false, grading_edit: None, layer_colour_edit: None, replace_keep_ground: true, fullscreen: false, edge_open: [false; 4], detached: false,
             task: None, gen_queue: Default::default(), route_queue: Default::default(), route_tally: None, log: Vec::new(), log_seen: 0, status: String::new(), dialog: Dialog::None, filter: String::new(), browser: Default::default(), key_capture: None, focus_search: false, pick_opening: None, pick_direction: false, team_seen: 0, team_warned: Default::default(), row_seed: 1, outliner_filter: String::new(), outliner_fold: None, outliner_unfolded: true, outliner_cache: None, layer_rename: None, shape_rename: None, outliner_rename: None, tile_limit: TileLimitState::default(), pick_meshes: HashMap::new(), shape: ShapePanel::default(), show_shapes: true, show_keypoints: true, grass_under_objects: false, library: dz_core::library::Library::load(&crate::library_ui::library_path()), built_in: dz_core::library::built_in_generators(), built_in_objects: dz_core::library::built_in_objects(), built_in_prefabs: dz_core::library::built_in_prefabs(), selected_generator: None, edit_generator: None, edit_object: None, edit_prefab: None, edit_forest: None, preset_folder: None, sampling: None, lib_dirty: false, lib_thumbs: HashMap::new(), place_stroke: Vec::new(), place_counter: 0, place_turn: None, snap_face: None, place_slow: None, forest_brushes: Vec::new(), place_zone: Vec::new(), place_carry: 0.0, shape_open: BTreeSet::new(),
-            last_autosave: Instant::now(), saved_at: None, last_backup: Instant::now(), backup_revision: 0, backup_job: None, session: None, close_confirmed: false, frame_ms: 0.0, autoscript: None, shot_path: None, synthetic: Vec::new(), perf: None, mission: Default::default(), loot_proto: Default::default(), team: Default::default(),
+            last_autosave: Instant::now(), saved_at: None, pending_save: None, last_backup: Instant::now(), backup_revision: 0, backup_job: None, session: None, close_confirmed: false, frame_ms: 0.0, autoscript: None, shot_path: None, synthetic: Vec::new(), perf: None, mission: Default::default(), loot_proto: Default::default(), team: Default::default(),
             settings,
         };
         app.rescan_assets();
@@ -1431,14 +1443,24 @@ impl App {
                 if let Some(d) = &app.doc {
                     gen::apply_catalog_edits(&mut catalog, &d.world.road_removed, &d.world.road_added, &dayz_road_tool::drive::roads_folder());
                 }
-                app.road_families = gen::road_families(&catalog);
-                if !app.road_families.contains(&app.line.family) {
-                    app.line.family = app.road_families.first().cloned().unwrap_or_default();
-                }
                 app.road_catalog = Arc::new(catalog);
                 if let Some(d) = &mut app.doc { d.world.road_project = Some(project); d.history.revision += 1; }
+                app.sync_road_families();
             }) as Finish)
         });
+    }
+
+    /// Recomputes `road_families` from the loaded catalog plus the open project's custom roads
+    /// and added road parts, and invalidates cached generated-road styles.
+    pub fn sync_road_families(&mut self) {
+        self.road_families = match &self.doc {
+            Some(d) => gen::road_families_with_custom(&self.road_catalog, &d.world.custom_roads, &d.world.road_added),
+            None => gen::road_families(&self.road_catalog),
+        };
+        if !self.road_families.contains(&self.line.family) {
+            self.line.family = self.road_families.first().cloned().unwrap_or_default();
+        }
+        self.net.invalidate_styles();
     }
 
     pub(crate) fn scan_roads(&mut self) {
@@ -1598,9 +1620,12 @@ impl App {
             self.assets_rx = None;
         }
         if let Some(r) = &self.road_rx {
-            if let Ok(c) = r.try_recv() {
-                self.road_families = gen::road_families(&c);
+            if let Ok(mut c) = r.try_recv() {
+                if let Some(d) = &self.doc {
+                    gen::apply_catalog_edits(&mut c, &d.world.road_removed, &d.world.road_added, &dayz_road_tool::drive::roads_folder());
+                }
                 self.road_catalog = Arc::new(c);
+                self.sync_road_families();
                 self.road_rx = None;
             }
         }
@@ -1681,12 +1706,20 @@ impl App {
                 self.info(t("Test session ended"));
             }
         }
+        if let Some(p) = &mut self.pending_save {
+            if p.frames_left > 0 {
+                p.frames_left -= 1;
+                self.ctx.request_repaint();
+            } else if let Some(p) = self.pending_save.take() {
+                self.save(p.target);
+            }
+        }
         let every = self.settings.autosave_minutes;
-        // Not while team work reads or writes the project.
-        if every > 0 && !self.team.busy() && self.last_autosave.elapsed() > Duration::from_secs(every as u64 * 60) {
+        // Not while team work reads or writes the project, or while a save is already queued.
+        if every > 0 && self.pending_save.is_none() && !self.team.busy() && self.last_autosave.elapsed() > Duration::from_secs(every as u64 * 60) {
             self.last_autosave = Instant::now();
             if self.doc.as_ref().is_some_and(|d| d.history.dirty() && d.dir.is_some()) && self.stroke.is_none() {
-                self.save(None);
+                self.request_save(None, true);
             }
         }
         if let Some(rx) = &self.backup_job {
@@ -1827,7 +1860,7 @@ impl App {
             let mut r = self.renderer.lock().unwrap();
             r.reset_terrain(&world.height);
             r.set_mask(&world.mask);
-            r.set_holes(&world.holes, world.height.cols, world.height.rows);
+            r.set_holes(&world);
             r.set_satellite(world.satellite.as_ref());
         }
         // The surfaces as the game shows them go over the painted mask once the world is open.
@@ -1880,6 +1913,16 @@ impl App {
         self.info(tf("Opened {0}", &[&name]));
         if let Some(p) = road_project {
             self.load_road_types(p);
+        } else {
+            if let Some(d) = &self.doc {
+                let (removed, added) = (d.world.road_removed.clone(), d.world.road_added.clone());
+                if !removed.is_empty() || !added.is_empty() {
+                    let mut catalog = (*self.road_catalog).clone();
+                    gen::apply_catalog_edits(&mut catalog, &removed, &added, &dayz_road_tool::drive::roads_folder());
+                    self.road_catalog = Arc::new(catalog);
+                }
+            }
+            self.sync_road_families();
         }
     }
 
@@ -1926,10 +1969,13 @@ impl App {
                 doc.height_range = [lo, hi];
                 doc.history = History::default();
                 doc.dirty.height = true;
+                // Laid again on the new grid.
+                doc.world.road_beds.clear();
+                app.net.forget_beds();
                 {
                     let mut r = app.renderer.lock().unwrap();
                     r.reset_terrain(&doc.world.height);
-                    r.set_holes(&doc.world.holes, doc.world.height.cols, doc.world.height.rows);
+                    r.set_holes(&doc.world);
                 }
                 let cell = format!("{:.2}", doc.world.meta.terrain_cell);
                 let n = doc.world.meta.terrain_size.to_string();
@@ -1960,6 +2006,11 @@ impl App {
         } else {
             SaveParts::ALL
         };
+        if let Some(mut m) = doc.world.mission.take() {
+            let root = self.settings.tools.work_drive.clone();
+            dz_core::road_net::tunnel::sync_mission_triggers(&doc.world, root.is_dir().then_some(root.as_path()), &mut m);
+            doc.world.mission = Some(m);
+        }
         match project::save(&doc.world, &dir, parts).and_then(|_| project::save_mission(&mut doc.world, &dir)) {
             Ok(()) => {
                 doc.dirty = Dirty::default();
@@ -1978,9 +2029,25 @@ impl App {
         }
     }
 
+    /// Schedules a project save after painting a visible "Saving..." notice on screen.
+    pub fn request_save(&mut self, target: Option<PathBuf>, autosave: bool) {
+        let Some(doc) = &self.doc else { return };
+        if target.is_none() && doc.dir.is_none() {
+            if !autosave {
+                self.save_as();
+            }
+            return;
+        }
+        if self.pending_save.is_some() {
+            return;
+        }
+        self.pending_save = Some(PendingSave { target, autosave, frames_left: 2 });
+        self.ctx.request_repaint();
+    }
+
     pub fn save_as(&mut self) {
         if let Some(d) = rfd::FileDialog::new().set_title(t("Choose a folder for the project")).pick_folder() {
-            self.save(Some(d));
+            self.request_save(Some(d), false);
         }
     }
 
@@ -3813,6 +3880,7 @@ impl App {
                         let target = paths.dayz.join("mpmissions").join(format!("dayzOffline.{id}"));
                         job.log(format!("Mission: {}", target.display()));
                         let mut m = (**m).clone();
+                        dz_core::road_net::tunnel::sync_mission_triggers(&w, Some(&opts.root), &mut m);
                         m.write(&target, false, false)?;
                     }
                     None => {

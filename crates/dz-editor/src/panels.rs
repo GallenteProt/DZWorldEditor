@@ -59,7 +59,38 @@ pub fn ui(app: &mut App, ctx: &egui::Context) {
     crate::goto::window(app, ctx);
     crate::team_ui::window(app, ctx);
     app.updater.window(ctx);
+    saving_overlay(app, ctx);
     crate::asset_browser::drag_ghost(app, ctx);
+}
+
+/// Floating notice shown just before a synchronous project save or autosave writes to disk,
+/// so the user knows a brief pause is normal saving rather than a hang.
+fn saving_overlay(app: &App, ctx: &egui::Context) {
+    let Some(p) = &app.pending_save else { return };
+    let screen = ctx.screen_rect();
+    let title = if p.autosave { t("Autosaving project...") } else { t("Saving project...") };
+    let note = t("Writing project files, please wait...");
+    let frame = egui::Frame::new()
+        .fill(theme::PANEL)
+        .stroke(egui::Stroke::new(1.5_f32, theme::ACCENT))
+        .inner_margin(egui::Margin::symmetric(16, 10))
+        .corner_radius(6.0);
+    egui::Area::new(egui::Id::new("saving_project_overlay"))
+        .order(egui::Order::Tooltip)
+        .anchor(egui::Align2::CENTER_TOP, vec2(0.0, (screen.top() + 44.0).max(44.0)))
+        .interactable(false)
+        .show(ctx, |ui| {
+            frame.show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new(title).strong().color(theme::TEXT_BRIGHT));
+                        ui.label(RichText::new(note).small().color(theme::TEXT_DIM));
+                    });
+                });
+            });
+        });
+    ctx.request_repaint();
 }
 
 /// Turns the full screen view on or off, for the window as well.
@@ -313,7 +344,7 @@ pub(crate) fn menu_contents(app: &mut App, ui: &mut egui::Ui) {
                     }
                 });
                 ui.separator();
-                if ui.add_enabled(has, egui::Button::new(icons::with(icons::FLOPPY_DISK, &t("Save"))).shortcut_text(keys.text(Action::Save))).clicked() { ui.close_menu(); app.save(None); }
+                if ui.add_enabled(has, egui::Button::new(icons::with(icons::FLOPPY_DISK, &t("Save"))).shortcut_text(keys.text(Action::Save))).clicked() { ui.close_menu(); app.request_save(None, false); }
                 if ui.add_enabled(has, egui::Button::new(icons::with(icons::FLOPPY_DISK_BACK, &t("Save as..."))).shortcut_text(keys.text(Action::SaveAs))).clicked() { ui.close_menu(); app.save_as(); }
                 ui.separator();
                 ui.menu_button(icons::with(icons::DOWNLOAD_SIMPLE, &t("Import")), |ui| { ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend); 
@@ -523,7 +554,7 @@ pub(crate) fn toolbar_contents(app: &mut App, ui: &mut egui::Ui) {
         centred(ui, "file", |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             ui.add_enabled_ui(has, |ui| {
-                if flat_tool(ui, false, icons::FLOPPY_DISK, None, keys.tip(Action::Save)).clicked() { app.save(None); }
+                if flat_tool(ui, false, icons::FLOPPY_DISK, None, keys.tip(Action::Save)).clicked() { app.request_save(None, false); }
                 let (u, r) = app.doc.as_ref().map(|d| (d.history.undo_label().map(str::to_string), d.history.redo_label().map(str::to_string))).unwrap_or((None, None));
                 let undo = format!("{}: {}", keys.tip(Action::Undo), u.clone().unwrap_or_default());
                 if ui.add_enabled_ui(u.is_some(), |ui| flat_tool(ui, false, icons::ARROW_COUNTER_CLOCKWISE, None, undo)).inner.clicked() { app.undo(); }
@@ -764,7 +795,11 @@ fn status_bar(app: &mut App, ctx: &egui::Context) {
     egui::TopBottomPanel::bottom("status").exact_height(24.0).frame(egui::Frame::new().fill(theme::STRIP).inner_margin(egui::Margin::symmetric(8, 0))).show(ctx, |ui| {
         ui.horizontal_centered(|ui| {
             let mut cancel = false;
-            if let Some(task) = &app.task {
+            if let Some(p) = &app.pending_save {
+                ui.spinner();
+                let msg = if p.autosave { t("Autosaving project...") } else { t("Saving project...") };
+                ui.label(RichText::new(msg).small().strong().color(theme::ACCENT));
+            } else if let Some(task) = &app.task {
                 ui.spinner();
                 ui.add(egui::ProgressBar::new(task.job.progress()).desired_width(220.0).text(format!("{}: {}", task.title, task.job.current_stage())));
                 cancel = ui.small_button(t("Cancel")).clicked();
@@ -2048,22 +2083,8 @@ fn bridge_models() -> &'static [String] {
 }
 
 fn routing_fields(ui: &mut egui::Ui, r: &mut dayz_road_tool::document::RoutingSettings, thumbs: &crate::models::ThumbPeek) -> bool {
-    let mut changed = false;
-    let mut field = |ui: &mut egui::Ui, label: String, v: &mut f64, range: std::ops::RangeInclusive<f64>| {
-        row(ui, &label, |ui| { changed |= ui.add(crate::theme::ValueField::new(v, range)).changed(); });
-    };
-    field(ui, t("Minimum radius"), &mut r.min_radius, 5.0..=300.0);
-    field(ui, t("Max. grade %"), &mut r.max_grade, 1.0..=30.0);
-    field(ui, t("Slope weight"), &mut r.slope_weight, 0.0..=20.0);
-    field(ui, t("Search step m"), &mut r.cell, 5.0..=60.0);
-    field(ui, t("Tolerance m"), &mut r.tolerance, 0.5..=20.0);
-    field(ui, t("Max. cut m"), &mut r.max_cut, 0.0..=20.0);
-    field(ui, t("Max. fill m"), &mut r.max_fill, 0.0..=20.0);
-    field(ui, t("Earthwork penalty"), &mut r.earth_weight, 0.0..=5.0);
-    field(ui, t("Max. bridge height m"), &mut r.bridge_height, 0.0..=60.0);
-    field(ui, t("Max. bridge length m"), &mut r.bridge_max, 0.0..=600.0);
-    row(ui, &t("Bridge cost"), |ui| { changed |= ui.add(crate::theme::ValueField::new(&mut r.bridge_weight, 0.5..=10.0)).on_hover_text(t("A metre of bridge counts as this many metres of road. Lower it when cheap earthworks lead the road down into valleys instead of over them.")).changed(); });
-    changed |= theme::check_row(ui, &mut r.bridge_over_forbidden, t("Bridges may cross forbidden areas and water")).changed();
+    let mut changed = routing_search_fields(ui, r);
+    changed |= routing_bridge_fields(ui, r);
     {
         use crate::asset_browser::Pick;
         let name = |m: &str| m.rsplit(['\\', '/']).next().unwrap_or(m).trim_end_matches(".p3d").to_string();
@@ -2086,6 +2107,35 @@ fn routing_fields(ui: &mut egui::Ui, r: &mut dayz_road_tool::document::RoutingSe
     changed
 }
 
+/// How a route is searched across the terrain.
+pub(crate) fn routing_search_fields(ui: &mut egui::Ui, r: &mut dayz_road_tool::document::RoutingSettings) -> bool {
+    let mut changed = false;
+    let mut field = |ui: &mut egui::Ui, label: String, v: &mut f64, range: std::ops::RangeInclusive<f64>| {
+        row(ui, &label, |ui| { changed |= ui.add(crate::theme::ValueField::new(v, range)).changed(); });
+    };
+    field(ui, t("Minimum radius"), &mut r.min_radius, 5.0..=300.0);
+    field(ui, t("Max. grade %"), &mut r.max_grade, 1.0..=30.0);
+    field(ui, t("Slope weight"), &mut r.slope_weight, 0.0..=20.0);
+    field(ui, t("Search step m"), &mut r.cell, 5.0..=60.0);
+    field(ui, t("Tolerance m"), &mut r.tolerance, 0.5..=20.0);
+    field(ui, t("Max. cut m"), &mut r.max_cut, 0.0..=20.0);
+    field(ui, t("Max. fill m"), &mut r.max_fill, 0.0..=20.0);
+    field(ui, t("Earthwork penalty"), &mut r.earth_weight, 0.0..=5.0);
+    changed
+}
+
+/// Which gaps a route bridges.
+pub(crate) fn routing_bridge_fields(ui: &mut egui::Ui, r: &mut dayz_road_tool::document::RoutingSettings) -> bool {
+    let mut changed = false;
+    let mut field = |ui: &mut egui::Ui, label: String, v: &mut f64, range: std::ops::RangeInclusive<f64>| {
+        row(ui, &label, |ui| { changed |= ui.add(crate::theme::ValueField::new(v, range)).changed(); });
+    };
+    field(ui, t("Max. bridge height m"), &mut r.bridge_height, 0.0..=60.0);
+    field(ui, t("Max. bridge length m"), &mut r.bridge_max, 0.0..=600.0);
+    row(ui, &t("Bridge cost"), |ui| { changed |= ui.add(crate::theme::ValueField::new(&mut r.bridge_weight, 0.5..=10.0)).on_hover_text(t("A metre of bridge counts as this many metres of road. Lower it when cheap earthworks lead the road down into valleys instead of over them.")).changed(); });
+    changed |= theme::check_row(ui, &mut r.bridge_over_forbidden, t("Bridges may cross forbidden areas and water")).changed();
+    changed
+}
 /// Everything about the route being edited.
 /// The selected route in sections: what it is and the main actions first, then how it goes
 /// on at its ends, its points, a crossroad, and the ground under it, the last ones folded.
@@ -2325,6 +2375,13 @@ fn crossroad_fields(app: &mut App, ui: &mut egui::Ui, index: usize) {
 }
 
 fn lines_mode(app: &mut App, ui: &mut egui::Ui) {
+    if app.settings.experimental {
+        crate::road_net_ui::system_switch(app, ui);
+        if crate::road_net_ui::active(app) {
+            crate::road_net_ui::panel(app, ui);
+            return;
+        }
+    }
     lines_tool_panel(app, ui);
     if app.line.action == LineAction::Edit {
         route_details(app, ui);
@@ -2446,17 +2503,39 @@ fn lines_tool_panel(app: &mut App, ui: &mut egui::Ui) {
         section(ui, &icons::with(icons::CIRCLE_DASHED, &t("Roundabout")), false, |ui| crate::roundabouts::fields(app, ui));
     }
     if app.line.action == LineAction::Road {
-        section(ui, &icons::with(icons::MOUNTAINS, &t("Terrain under the road")), false, |ui| {
-            theme::check_row(ui, &mut app.line.grade, t("Grade the terrain under the road"));
-            ui.add_enabled_ui(app.line.grade, |ui| {
-                grading_ui(ui, &mut app.line.grading, &mut app.line.grade_width, &mut app.line.grade_falloff, false);
+        new_road_grading(app, ui);
+    }
+}
+
+/// How the terrain under new roads is shaped.
+pub(crate) fn new_road_grading(app: &mut App, ui: &mut egui::Ui) {
+    section(ui, &icons::with(icons::MOUNTAINS, &t("Terrain under the road")), false, |ui| {
+        theme::check_row(ui, &mut app.line.grade, t("Grade the terrain under the road"));
+        ui.add_enabled_ui(app.line.grade, |ui| {
+            grading_ui(ui, &mut app.line.grading, &mut app.line.grade_width, &mut app.line.grade_falloff, false);
+        });
+    });
+}
+
+/// Whether a road is searched across the terrain, and the areas it keeps out of.
+pub(crate) fn route_across_fields(app: &mut App, ui: &mut egui::Ui) {
+    theme::check_row(ui, &mut app.line.route, t("Route across terrain")).on_hover_text(t("Finds the road through the clicked points within the grade limits, around water and forbidden areas, with bridges. Off: road parts follow the clicked line."));
+    if app.line.route {
+        let shapes: Vec<String> = app.doc.as_ref().map(|d| d.world.shape_layers.iter().map(|l| l.name.clone()).collect()).unwrap_or_default();
+        if app.line.forbidden.is_some_and(|i| i >= shapes.len()) { app.line.forbidden = None; }
+        row(ui, &t("Forbidden areas"), |ui| {
+            let shown = app.line.forbidden.map(|i| shapes[i].clone()).unwrap_or_else(|| t("(none)"));
+            let w = ui.available_width();
+            egui::ComboBox::from_id_salt("forbidden").width(w).selected_text(shown).show_ui(ui, |ui| {
+                ui.selectable_value(&mut app.line.forbidden, None, t("(none)"));
+                for (i, n) in shapes.iter().enumerate() { ui.selectable_value(&mut app.line.forbidden, Some(i), n); }
             });
         });
     }
 }
 
 /// How many points are set, the keys, and the angle step, while a line is drawn.
-fn drawing_status(app: &mut App, ui: &mut egui::Ui) {
+pub(crate) fn drawing_status(app: &mut App, ui: &mut egui::Ui) {
     let n = app.line.points.len();
     let text = if n == 0 { t(if app.line.action == LineAction::Road { "Click on the map where the road starts." } else { "Click on the map where the line starts." }) } else { tf("{0} points · Enter finishes · Backspace takes the last back · Esc cancels", &[&n.to_string()]) };
     theme::card(ui, if n > 0 { theme::ACCENT.gamma_multiply(0.75) } else { theme::BORDER }, |ui| {
@@ -2519,19 +2598,7 @@ fn road_draw_fields(app: &mut App, ui: &mut egui::Ui) {
             theme::check_row(ui, &mut app.line.live_keep, t("Keep the pieces already laid")).on_hover_text(t("On: the pieces up to the points already clicked stay as they are, and only the stretch to the new point is fitted. Off: every new point fits the whole road again, so earlier pieces may shift."));
         }
         _ => {
-            theme::check_row(ui, &mut app.line.route, t("Route across terrain")).on_hover_text(t("Finds the road through the clicked points within the grade limits, around water and forbidden areas, with bridges. Off: road parts follow the clicked line."));
-            if app.line.route {
-                let shapes: Vec<String> = app.doc.as_ref().map(|d| d.world.shape_layers.iter().map(|l| l.name.clone()).collect()).unwrap_or_default();
-                if app.line.forbidden.is_some_and(|i| i >= shapes.len()) { app.line.forbidden = None; }
-                row(ui, &t("Forbidden areas"), |ui| {
-                    let shown = app.line.forbidden.map(|i| shapes[i].clone()).unwrap_or_else(|| t("(none)"));
-                    let w = ui.available_width();
-                    egui::ComboBox::from_id_salt("forbidden").width(w).selected_text(shown).show_ui(ui, |ui| {
-                        ui.selectable_value(&mut app.line.forbidden, None, t("(none)"));
-                        for (i, n) in shapes.iter().enumerate() { ui.selectable_value(&mut app.line.forbidden, Some(i), n); }
-                    });
-                });
-            }
+            route_across_fields(app, ui);
         }
     }
     let searched = app.line.draw == RoadDraw::Points && app.line.route;
@@ -2642,10 +2709,13 @@ fn outliner(app: &mut App, ui: &mut egui::Ui) {
     let keypoints: Vec<(usize, String)> = doc.world.keypoints.iter().enumerate().map(|(i, k)| (i, k.name.clone())).collect();
     let total_mods = doc.world.modifiers.len();
     let total_shapes = doc.world.shape_layers.len();
+    let graded = crate::road_net_ui::graded_roads(app);
     egui::ScrollArea::vertical().id_salt("outl").auto_shrink([false, false]).show(ui, |ui| {
         // Rows start close to their section's arrow, so names get the width of the panel.
         ui.spacing_mut().indent = 8.0;
-        outliner_section(fold, "Terrain modifiers", icons::with(icons::MOUNTAINS, &tf("Terrain modifiers ({0})", &[&mods.len().to_string()])), mods.len() == 0).show(ui, |ui| {
+        outliner_section(fold, "Terrain modifiers", icons::with(icons::MOUNTAINS, &tf("Terrain modifiers ({0})", &[&(mods.len() + graded).to_string()])), mods.len() + graded == 0).show(ui, |ui| {
+            // Generated roads lie on top of every modifier.
+            if let Some(s) = crate::road_net_ui::outliner(app, ui, &filter, true) { fly = Some(s); }
             // Top of the list is the top of the stack (applied last, on top of modifiers below).
             for (id, name, enabled) in mods.iter().rev().filter(|(_, n, _)| n.to_ascii_lowercase().contains(&filter)) {
                 let vec_idx = app.doc.as_ref().and_then(|d| d.world.modifiers.iter().position(|m| m.id == *id)).unwrap_or(0);
@@ -2711,7 +2781,7 @@ fn outliner(app: &mut App, ui: &mut egui::Ui) {
         outliner_section(fold, "Generators", icons::with(icons::MAGIC_WAND, &tf("Generators ({0})", &[&generators.len().to_string()])), generators.len() == 0).show(ui, |ui| {
             crate::library_ui::outliner_rows(app, ui, &generators, &filter);
         });
-        outliner_section(fold, "Routes", icons::with(icons::ROAD_HORIZON, &tf("Routes ({0})", &[&routes.len().to_string()])), routes.len() == 0).show(ui, |ui| {
+        outliner_section(fold, "Routes", icons::with(icons::ROAD_HORIZON, &tf("Routes ({0})", &[&(routes.len() + app.net.roads.len()).to_string()])), routes.len() + app.net.roads.len() == 0).show(ui, |ui| {
             for (i, name, family) in routes.iter().filter(|(_, n, _)| n.to_ascii_lowercase().contains(&filter)) {
                 if let Some((_, text)) = app.outliner_rename.as_mut().filter(|(t, _)| *t == crate::app::OutlinerRenameTarget::Route(*i)) {
                     let edit = ui.add(egui::TextEdit::singleline(text).desired_width(f32::INFINITY));
@@ -2737,6 +2807,7 @@ fn outliner(app: &mut App, ui: &mut egui::Ui) {
                     crate::team_ui::author_menu(app, ui, route_ids[*i]);
                 });
             }
+            if let Some(s) = crate::road_net_ui::outliner(app, ui, &filter, false) { fly = Some(s); }
         });
         outliner_section(fold, "Key points", icons::with(icons::MAP_PIN, &tf("Key points ({0})", &[&keypoints.len().to_string()])), keypoints.is_empty()).show(ui, |ui| {
             for (i, name) in keypoints.iter().filter(|(_, n)| n.to_ascii_lowercase().contains(&filter)) {
@@ -4569,7 +4640,7 @@ fn map_config_window(app: &mut App, ctx: &egui::Context, open: &mut bool) {
                 ui.strong("world\\config.cpp");
                 if ui.button(icons::with(icons::COPY, &t("Copy"))).clicked() { copied = true; }
             });
-            let mut text = dz_core::export::world_config_text(&doc.world, false);
+            let mut text = dz_core::export::world_config_text(&doc.world, Some(app.db.root()), false);
             if copied { ui.ctx().copy_text(text.clone()); }
             let braces = text.matches('{').count() as i64 - text.matches('}').count() as i64;
             if braces != 0 {

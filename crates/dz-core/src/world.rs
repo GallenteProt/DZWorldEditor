@@ -590,7 +590,7 @@ fn rect_distance(dx: f32, dz: f32, sin: f32, cos: f32, hx: f32, hz: f32) -> f32 
 }
 
 /// Distance from a point to a segment, and how far along the segment its nearest point is.
-fn segment_distance(a: [f32; 2], b: [f32; 2], x: f32, z: f32) -> (f32, f32) {
+pub(crate) fn segment_distance(a: [f32; 2], b: [f32; 2], x: f32, z: f32) -> (f32, f32) {
     let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
     let t = (((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz).max(1e-4)).clamp(0.0, 1.0);
     (((a[0] + dx * t - x).powi(2) + (a[1] + dz * t - z).powi(2)).sqrt(), t)
@@ -668,30 +668,33 @@ fn apply_line(height: &mut Heightmap, m: &TerrainModifier, area: Rect, bed_only:
                 }
                 continue;
             }
-            if let Some(b) = bank {
-                let v = height.at(x0 + i, y0 + j);
-                let level = goal + m.amount;
-                let bed = half_width + b.shoulder;
-                // A ditch only makes sense where the road does not stand above the ground.
-                let width = if b.ditch_depth > 0.0 && v >= level - 0.3 { b.ditch_width } else { 0.0 };
-                let new = if d <= bed {
-                    level
-                } else if d < bed + width {
-                    level - b.ditch_depth * (std::f32::consts::PI * (d - bed) / width).sin()
-                } else {
-                    let run = d - bed - width;
-                    let side = if v < level { (level - b.fill * run).max(v) } else { (level + b.cut * run).min(v) };
-                    // Far banks fade out instead of ending in a step.
-                    let fade = ((reach - d) / (0.3 * (reach - bed - width)).max(0.01)).clamp(0.0, 1.0);
-                    v + (side - v) * fade
-                };
-                height.set(x0 + i, y0 + j, new);
-                continue;
-            }
-            let k = if d <= *half_width || m.falloff <= 0.0 { 1.0 } else { let t = 1.0 - (d - half_width) / m.falloff; t * t * (3.0 - 2.0 * t) };
             let v = height.at(x0 + i, y0 + j);
-            height.set(x0 + i, y0 + j, v + (goal + m.amount - v) * k);
+            height.set(x0 + i, y0 + j, strip_height(v, goal + m.amount, d, *half_width, m.falloff, bank));
         }
+    }
+}
+
+/// What ground at height `v` becomes `d` metres from the middle of a strip levelled to `level`,
+/// with banks or else a blend over `falloff` metres beside it.
+pub(crate) fn strip_height(v: f32, level: f32, d: f32, half_width: f32, falloff: f32, bank: &Option<LineBank>) -> f32 {
+    let Some(b) = bank else {
+        let k = if d <= half_width || falloff <= 0.0 { 1.0 } else { let t = 1.0 - (d - half_width) / falloff; t * t * (3.0 - 2.0 * t) };
+        return v + (level - v) * k;
+    };
+    let reach = half_width + falloff;
+    let bed = half_width + b.shoulder;
+    // A ditch only makes sense where the road does not stand above the ground.
+    let width = if b.ditch_depth > 0.0 && v >= level - 0.3 { b.ditch_width } else { 0.0 };
+    if d <= bed {
+        level
+    } else if d < bed + width {
+        level - b.ditch_depth * (std::f32::consts::PI * (d - bed) / width).sin()
+    } else {
+        let run = d - bed - width;
+        let side = if v < level { (level - b.fill * run).max(v) } else { (level + b.cut * run).min(v) };
+        // Far banks fade out instead of ending in a step.
+        let fade = ((reach - d) / (0.3 * (reach - bed - width)).max(0.01)).clamp(0.0, 1.0);
+        v + (side - v) * fade
     }
 }
 
@@ -706,6 +709,12 @@ pub struct LineBank {
     pub cut: f32,
     pub ditch_depth: f32,
     pub ditch_width: f32,
+}
+
+impl LineBank {
+    pub fn of(g: &RoadGrading) -> LineBank {
+        LineBank { shoulder: g.shoulder, fill: g.fill_slope.to_radians().tan(), cut: g.cut_slope.to_radians().tan(), ditch_depth: g.ditch_depth, ditch_width: g.ditch_width }
+    }
 }
 
 /// How the terrain is shaped under a road.
@@ -754,6 +763,79 @@ pub struct RoadPart {
     pub family: String,
     pub category: u32,
     pub path: String,
+}
+
+/// A custom road type defined in the Road catalog, usable in both classic routes (with its
+/// parts) and generated roads (with its own width, texture, material and surface).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct CustomRoad {
+    /// Family name as road lists show it (e.g. `my_highway`).
+    pub family: String,
+    /// Whole width in metres, shoulders included.
+    pub width: f32,
+    /// Colour texture path on the work drive (`mymod\roads\data\road_ca.paa`) or `project:<name>`.
+    pub texture: String,
+    /// Material path on the work drive (`.rvmat`); empty uses the default for paved or unpaved.
+    pub material: String,
+    /// Roadway surface (`dz\surfaces\data\roadway\*_ext.tga`), setting footsteps and grip.
+    pub roadway: String,
+    /// In-game map kind (`main road`, `road`, `track`).
+    pub map: String,
+    /// Length of road one repeat of the texture covers, m.
+    pub period: f32,
+    /// Whether the road is paved (asphalt/concrete) rather than gravel or dirt.
+    pub paved: bool,
+}
+
+impl Default for CustomRoad {
+    fn default() -> Self {
+        Self::from_preset("", "asf2")
+    }
+}
+
+impl CustomRoad {
+    /// Starts a custom road with the look of a built-in road type (`asf1`, `asf2`, `asf3`,
+    /// `city`, `grav`, `mud`).
+    pub fn from_preset(family: &str, preset: &str) -> Self {
+        let s = crate::road_net::RoadStyle::builtin(preset);
+        Self {
+            family: family.to_string(),
+            width: s.width,
+            texture: s.texture,
+            material: s.material,
+            roadway: s.roadway,
+            map: s.map,
+            period: s.period,
+            paved: s.paved,
+        }
+    }
+
+    pub fn from_style(family: &str, s: &crate::road_net::RoadStyle) -> Self {
+        Self {
+            family: family.to_string(),
+            width: s.width,
+            texture: s.texture.clone(),
+            material: s.material.clone(),
+            roadway: s.roadway.clone(),
+            map: s.map.clone(),
+            period: s.period,
+            paved: s.paved,
+        }
+    }
+
+    pub fn to_style(&self) -> crate::road_net::RoadStyle {
+        let fallback = crate::road_net::RoadStyle::builtin(if self.paved { "asf2" } else { "grav" });
+        crate::road_net::RoadStyle {
+            width: if self.width > 0.5 { self.width } else { fallback.width },
+            texture: if self.texture.trim().is_empty() { fallback.texture } else { self.texture.trim().to_string() },
+            material: if self.material.trim().is_empty() { fallback.material } else { self.material.trim().to_string() },
+            roadway: if self.roadway.trim().is_empty() { fallback.roadway } else { self.roadway.trim().to_string() },
+            map: if self.map.trim().is_empty() { fallback.map } else { self.map.trim().to_string() },
+            period: if self.period > 0.2 { self.period } else { fallback.period },
+            paved: self.paved,
+        }
+    }
 }
 
 /// The driving surface of a bridge: level, from one bank to the other.
@@ -812,6 +894,29 @@ pub struct RoadRoute {
     /// How the route was laid, and so how it is edited.
     #[serde(default)]
     pub method: RouteMethod,
+}
+
+/// The centre line of a road, classic or generated.
+#[derive(Clone, Debug)]
+pub struct RoadLine {
+    pub id: u64,
+    pub name: String,
+    pub family: String,
+    pub line: Vec<[f32; 2]>,
+    /// The parts of it on the ground, where things can stand beside it.
+    pub on_ground: Vec<Vec<[f32; 2]>>,
+}
+
+impl From<&RoadRoute> for RoadLine {
+    fn from(r: &RoadRoute) -> RoadLine {
+        RoadLine { id: r.id, name: r.name.clone(), family: r.family.clone(), line: r.centerline.clone(), on_ground: vec![r.centerline.clone()] }
+    }
+}
+
+impl From<crate::road_net::WholeRoad> for RoadLine {
+    fn from(r: crate::road_net::WholeRoad) -> RoadLine {
+        RoadLine { id: r.id, name: crate::team::road_name(&r.family, r.id), family: r.family, line: r.line, on_ground: r.on_ground }
+    }
 }
 
 /// How a road is laid: models fitted to clicked points when they are all there, fitted while
@@ -939,6 +1044,8 @@ impl ObjectLayer {
 /// the other ids.
 pub const MASK_MOD_AUTHOR: u64 = 1 << 62;
 pub const SAT_MOD_AUTHOR: u64 = 1 << 61;
+/// The same for the parts of generated roads.
+pub const NET_ROAD_AUTHOR: u64 = 1 << 60;
 
 /// Layers the objects of a built world are put into, by what they are.
 pub const OBJECT_GROUPS: [&str; 7] = ["Trees and bushes", "Buildings", "Walls and fences", "Roads and tracks", "Rocks", "Wrecks", "Water"];
@@ -997,19 +1104,30 @@ pub struct World {
     pub road_removed: std::collections::BTreeSet<String>,
     /// Road parts added to the catalog.
     pub road_added: Vec<RoadPart>,
+    /// Custom road types defined in the Road catalog.
+    pub custom_roads: Vec<CustomRoad>,
     /// Terrain Builder project whose road types are used for new roads.
     pub road_project: Option<std::path::PathBuf>,
     /// Terrain Builder template libraries (`.tml`) read into the project.
     pub template_libraries: Vec<std::path::PathBuf>,
     pub routes: Vec<RoadRoute>,
+    /// Roads of generated models, apart from the routes of game parts.
+    pub road_net: crate::road_net::RoadNet,
+    /// The ground levelled under its roads: worked out from them, not saved.
+    pub road_beds: Vec<crate::road_net::bed::Bed>,
+    /// Pictures kept in the project, which road markings of one's own show.
+    pub pictures: crate::pictures::Pictures,
     /// Named places of the map.
     pub keypoints: Vec<crate::keypoints::KeyPoint>,
     /// The server mission of the map, when the project has one.
     pub mission: Option<Box<crate::mission::Mission>>,
     /// Terrain cells the game does not draw.
     pub holes: crate::holes::Holes,
-    /// Goes up whenever `holes` changes, so the view can follow.
+    /// Goes up whenever `holes` or `tunnel_holes` change, so the view can follow.
     pub holes_rev: u32,
+    /// Cells taken out for the tunnels of the road network, as last worked out for the views.
+    /// Not saved: they follow from the network and the ground.
+    pub tunnel_holes: crate::holes::Holes,
     /// Who made each terrain modifier, road and generator, by id, in team work. `None` until
     /// team work starts; what was there then has an empty author.
     pub authors: Option<std::collections::BTreeMap<u64, String>>,
@@ -1048,7 +1166,7 @@ impl World {
         Self {
             sat: Default::default(), mask_mods: Default::default(),
             holes: Default::default(),
-            holes_rev: 0, keypoints: Vec::new(), mission: None,
+            holes_rev: 0, tunnel_holes: Default::default(), road_beds: Vec::new(), keypoints: Vec::new(), mission: None,
             height: base.clone(),
             base,
             mask: MaskMap::new(mask_px, mask_px, 0),
@@ -1063,8 +1181,10 @@ impl World {
             generators: Vec::new(),
             road_removed: Default::default(),
             road_added: Vec::new(),
+            custom_roads: Vec::new(),
             road_project: None, template_libraries: Vec::new(),
             routes: Vec::new(),
+            road_net: Default::default(), pictures: Default::default(),
             meta,
             authors: None, team_me: String::new(), team_unlocked: Default::default(),
             next_modifier: 1,
@@ -1072,10 +1192,26 @@ impl World {
     }
     pub fn from_parts(meta: WorldMeta, base: Heightmap, mask: MaskMap, layers: Vec<SurfaceLayer>, satellite: Option<RgbImage>, objects: ObjectStore, modifiers: Vec<TerrainModifier>) -> Self {
         let next_modifier = modifiers.iter().map(|m| m.id).max().unwrap_or(0) + 1;
-        let mut w = Self { height: base.clone(), base, meta, mask, layers, satellite, sat: Default::default(), mask_mods: Default::default(), objects, modifiers, holes: Default::default(), holes_rev: 0, keypoints: Vec::new(), mission: None, object_layers: default_object_layers(), active_layer: 0, shape_layers: Vec::new(), active_shape_layer: 0, generators: Vec::new(), road_removed: Default::default(), road_added: Vec::new(), road_project: None, template_libraries: Vec::new(), routes: Vec::new(), authors: None, team_me: String::new(), team_unlocked: Default::default(), next_modifier };
+        let mut w = Self { tunnel_holes: Default::default(), road_beds: Vec::new(), height: base.clone(), base, meta, mask, layers, satellite, sat: Default::default(), mask_mods: Default::default(), objects, modifiers, holes: Default::default(), holes_rev: 0, keypoints: Vec::new(), mission: None, object_layers: default_object_layers(), active_layer: 0, shape_layers: Vec::new(), active_shape_layer: 0, generators: Vec::new(), road_removed: Default::default(), road_added: Vec::new(), custom_roads: Vec::new(), road_project: None, template_libraries: Vec::new(), routes: Vec::new(), road_net: Default::default(), pictures: Default::default(), authors: None, team_me: String::new(), team_unlocked: Default::default(), next_modifier };
         w.recompose(None);
         w
     }
+    /// Every road and track of the map, whichever way it was made.
+    pub fn road_lines(&self) -> Vec<RoadLine> {
+        let classic = self.routes.iter().map(RoadLine::from);
+        let made = self.road_net.whole_roads().into_iter().map(RoadLine::from);
+        classic.chain(made).filter(|r| r.line.len() > 1).collect()
+    }
+
+    /// The road a generator follows: a route by its id, or the generated road that part is in.
+    pub fn road_line(&self, id: u64) -> Option<RoadLine> {
+        if let Some(r) = self.routes.iter().find(|r| r.id == id) {
+            return Some(r.into());
+        }
+        self.road_net.edge(id)?;
+        self.road_net.whole_roads().into_iter().find(|r| r.edges.contains(&id)).map(RoadLine::from)
+    }
+
     /// Copy for generators on another thread: no satellite and no placed objects. Its base is
     /// the ground with the terrain stamps, which is what generators lay things on.
     pub fn lite(&self) -> World {
@@ -1084,8 +1220,9 @@ impl World {
             objects.intern(&m.path);
         }
         World {
+            tunnel_holes: Default::default(), road_beds: Vec::new(),
             meta: self.meta.clone(), base: self.ground().into_owned(), height: self.height.clone(), mask: self.mask.clone(),
-            layers: self.layers.clone(), satellite: None, sat: Default::default(), mask_mods: Default::default(), objects, modifiers: Vec::new(), holes: Default::default(), holes_rev: 0, keypoints: Vec::new(), mission: None, object_layers: self.object_layers.clone(), active_layer: self.active_layer, shape_layers: Vec::new(), active_shape_layer: 0, generators: Vec::new(), road_removed: Default::default(), road_added: Vec::new(), road_project: None, template_libraries: Vec::new(), routes: Vec::new(), authors: None, team_me: self.team_me.clone(), team_unlocked: self.team_unlocked.clone(), next_modifier: self.next_modifier,
+            layers: self.layers.clone(), satellite: None, sat: Default::default(), mask_mods: Default::default(), objects, modifiers: Vec::new(), holes: Default::default(), holes_rev: 0, keypoints: Vec::new(), mission: None, object_layers: self.object_layers.clone(), active_layer: self.active_layer, shape_layers: Vec::new(), active_shape_layer: 0, generators: Vec::new(), road_removed: Default::default(), road_added: Vec::new(), custom_roads: Vec::new(), road_project: None, template_libraries: Vec::new(), routes: Vec::new(), road_net: Default::default(), pictures: Default::default(), authors: None, team_me: self.team_me.clone(), team_unlocked: self.team_unlocked.clone(), next_modifier: self.next_modifier,
         }
     }
     #[inline]
@@ -1153,6 +1290,18 @@ impl World {
     pub fn sat_mod_author(&self, id: u32) -> &str {
         self.author(SAT_MOD_AUTHOR | id as u64)
     }
+    /// Who made a generated road, by the id of any part of it; empty when no one is known.
+    pub fn net_road_author(&self, id: u64) -> &str {
+        self.author(NET_ROAD_AUTHOR | id)
+    }
+    /// Sets who works on this copy in team work; empty for no team work. The ids of generated
+    /// roads made from now on are apart from those others make at the same time.
+    pub fn set_team_me(&mut self, me: String) {
+        if !me.is_empty() {
+            self.road_net.next_id = (rand::random::<u64>() >> 12).max(1);
+        }
+        self.team_me = me;
+    }
     /// In team work: the modifiers, roads and generators made since get `team_me` as their
     /// author. The first time, what is there is marked as made by no one.
     pub fn note_authors(&mut self) {
@@ -1163,10 +1312,18 @@ impl World {
             (0, self.modifiers.iter().map(|m| m.id).chain(self.routes.iter().map(|r| r.id)).chain(self.generators.iter().map(|g| g.id)).collect::<Vec<u64>>()),
             (MASK_MOD_AUTHOR, self.mask_mods.modifiers.iter().map(|m| MASK_MOD_AUTHOR | m.id as u64).collect()),
             (SAT_MOD_AUTHOR, self.sat.modifiers.iter().map(|m| SAT_MOD_AUTHOR | m.id as u64).collect()),
+            (NET_ROAD_AUTHOR, self.road_net.edges.iter().map(|e| NET_ROAD_AUTHOR | e.id).collect()),
         ];
         let me = self.team_me.clone();
         let fresh = self.authors.is_none();
         let a = self.authors.get_or_insert_with(Default::default);
+        // A generated road cut by a new junction stays whose it was.
+        let noted = a.contains_key(&NET_ROAD_AUTHOR);
+        for e in self.road_net.edges.iter().filter(|_| noted) {
+            if let Some(whose) = e.part_of.filter(|_| !a.contains_key(&(NET_ROAD_AUTHOR | e.id))).and_then(|p| a.get(&(NET_ROAD_AUTHOR | p)).cloned()) {
+                a.insert(NET_ROAD_AUTHOR | e.id, whose);
+            }
+        }
         for (kind, ids) in groups {
             // The first time a kind is noted, what is there was made by no one. A mark under
             // the bare key of the kind says it was.
@@ -1267,6 +1424,7 @@ impl World {
         for m in forms.chain(rest) {
             apply_modifier(&mut self.height, &self.base, m, area);
         }
+        crate::road_net::bed::apply(&mut self.height, &self.road_beds, area);
     }
 
     /// Resamples the terrain grid to `new_size × new_size` while keeping the exact same world size
@@ -1282,6 +1440,8 @@ impl World {
             smooth,
         );
         self.holes_rev += 1;
+        self.road_beds.clear();
+        self.lay_road_beds();
     }
 
     /// Moves attached modifiers after an object moved; returns the changed area.
@@ -1315,7 +1475,11 @@ impl World {
     }
     /// The terrain is not drawn here.
     pub fn is_hole(&self, x: f32, z: f32) -> bool {
-        !self.holes.is_empty() && x >= 0.0 && z >= 0.0 && self.holes.contains(&[(x / self.height.cell) as u32, (z / self.height.cell) as u32])
+        if x < 0.0 || z < 0.0 || self.holes.is_empty() && self.tunnel_holes.is_empty() {
+            return false;
+        }
+        let cell = [(x / self.height.cell) as u32, (z / self.height.cell) as u32];
+        self.holes.contains(&cell) || self.tunnel_holes.contains(&cell)
     }
     pub fn layer_index(&self, name: &str) -> Option<usize> {
         self.layers.iter().position(|l| l.name.eq_ignore_ascii_case(name))

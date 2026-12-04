@@ -40,6 +40,24 @@ struct Job {
     key: (u32, u8),
     path: String,
     generation: u64,
+    /// A model made in memory, drawn instead of reading `path`, and textures made for it.
+    mesh: Option<Arc<dayz_road_tool::mesh3d::ModelMesh>>,
+    textures: Vec<(String, Arc<dz_core::road_net::junction::Image>)>,
+    /// Materials made for it: path and `.rvmat` text.
+    materials: Vec<(String, String)>,
+    lies: Lies,
+}
+
+/// How a model made in memory lies on what is under it.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub enum Lies {
+    /// On the terrain, as the game lays road parts.
+    #[default]
+    OnGround,
+    /// Painted on something that keeps its shape.
+    OnDeck,
+    /// Keeping its shape.
+    Solid,
 }
 
 pub struct ModelLoader {
@@ -128,6 +146,31 @@ fn from_model3d(mesh: &model3d::ModelMesh, center: [f32; 3], key: (u32, u8), wit
 /// MLOD models and everything `model3d` refuses go through the road tool's reader.
 fn from_mesh3d(file: &Path, root: &Path, cache: &dayz_road_tool::mesh3d::Cache, key: (u32, u8), texture_limit: u32) -> Option<MeshData> {
     let m = cache.mesh(file)?;
+    from_surfaces(&m, file, root, cache, key, texture_limit, &Made::default())
+}
+
+/// Maps and materials made in memory, which the model names as if they were files.
+#[derive(Default)]
+struct Made<'a> {
+    maps: &'a [(String, Arc<dz_core::road_net::junction::Image>)],
+    materials: &'a [(String, String)],
+}
+
+/// A generated road piece: drawn on the terrain as the game lays road parts, or keeping its
+/// shape (`lies`), as bridges do.
+fn generated_road(m: &dayz_road_tool::mesh3d::ModelMesh, root: &Path, cache: &dayz_road_tool::mesh3d::Cache, key: (u32, u8), texture_limit: u32, made: &Made, lies: Lies) -> Option<MeshData> {
+    // Its textures are the game's, found from the work drive.
+    let mut mesh = from_surfaces(m, &root.join("dz").join("generated.p3d"), root, cache, key, texture_limit, made)?;
+    // Its faces are already a couple of metres at most, and the same where a road meets a
+    // junction, so no crack opens between them. Laid on the ground and blended over what is
+    // below, layer over layer in the model's order, as the game draws roads: their ends fade.
+    mesh.conform = lies == Lies::OnGround;
+    mesh.decal = lies != Lies::Solid;
+    Some(mesh)
+}
+
+/// The mesh of a model read by the road tool's reader; textures are looked for from `file` up.
+fn from_surfaces(m: &dayz_road_tool::mesh3d::ModelMesh, file: &Path, root: &Path, cache: &dayz_road_tool::mesh3d::Cache, key: (u32, u8), texture_limit: u32, made: &Made) -> Option<MeshData> {
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
     let mut batches = Vec::new();
@@ -135,6 +178,11 @@ fn from_mesh3d(file: &Path, root: &Path, cache: &dayz_road_tool::mesh3d::Cache, 
     let mut raw = Vec::new();
     // Source models name their materials; the maps those need are gathered here.
     let mut maps = model3d::ModelMesh::default();
+    // Maps made in memory are found by their names before any file is looked for.
+    for (name, image) in made.maps {
+        maps.textures.push(model3d::TextureImage { width: image.width, height: image.height, rgba: image.rgba.clone(), raw: None });
+        maps.texture_names.push(name.to_ascii_lowercase());
+    }
     let mut shading_of: HashMap<String, Option<usize>> = HashMap::new();
     for s in &m.surfaces {
         let first = indices.len() as u32;
@@ -155,7 +203,10 @@ fn from_mesh3d(file: &Path, root: &Path, cache: &dayz_road_tool::mesh3d::Cache, 
             textures.len() - 1
         });
         let shading = *shading_of.entry(s.material.to_ascii_lowercase()).or_insert_with(|| {
-            let material = forest_core::rvmat::load(root, &s.material)?;
+            let material = match made.materials.iter().find(|(n, _)| n.eq_ignore_ascii_case(&s.material)) {
+                Some((n, text)) => forest_core::rvmat::material(n, &forest_core::rvmat::parse_text(text.as_bytes())),
+                None => forest_core::rvmat::load(root, &s.material)?,
+            };
             model3d::material_shading(&material, root, &mut maps, 512, texture_limit)
         });
         batches.push((first, indices.len() as u32 - first, tex, shading));
@@ -189,7 +240,16 @@ impl ModelLoader {
                     let _ = tx.send((job.generation, None, job.key));
                     continue;
                 }
-                let result = load(&db, &job.path, job.key, &cache, lod_texture_limit(limit.load(std::sync::atomic::Ordering::Relaxed), job.key.1));
+                let limit = lod_texture_limit(limit.load(std::sync::atomic::Ordering::Relaxed), job.key.1);
+                let result = match &job.mesh {
+                    Some(m) => {
+                        for (name, image) in &job.textures {
+                            cache.put_texture(name, dayz_road_tool::paa::Texture { width: image.width, height: image.height, rgba: image.rgba.clone() });
+                        }
+                        generated_road(m, db.root(), &cache, job.key, limit, &Made { maps: &job.textures, materials: &job.materials }, job.lies)
+                    }
+                    None => load(&db, &job.path, job.key, &cache, limit),
+                };
                 let _: Result<(), _> = tx.send((job.generation, result, job.key));
                 ctx.request_repaint();
             });
@@ -209,7 +269,14 @@ impl ModelLoader {
     pub fn request(&mut self, key: (u32, u8), path: &str) {
         if self.state.insert(key) {
             self.pending += 1;
-            self.queue.push(Job { key, path: path.to_string(), generation: self.generation.load(std::sync::atomic::Ordering::Relaxed) });
+            self.queue.push(Job { key, path: path.to_string(), generation: self.generation.load(std::sync::atomic::Ordering::Relaxed), mesh: None, textures: Vec::new(), materials: Vec::new(), lies: Lies::OnGround });
+        }
+    }
+    /// Asks for a model made in memory, such as a piece of a generated road.
+    pub fn request_mesh(&mut self, key: (u32, u8), mesh: Arc<dayz_road_tool::mesh3d::ModelMesh>, textures: Vec<(String, Arc<dz_core::road_net::junction::Image>)>, materials: Vec<(String, String)>, lies: Lies) {
+        if self.state.insert(key) {
+            self.pending += 1;
+            self.queue.push(Job { key, path: String::new(), generation: self.generation.load(std::sync::atomic::Ordering::Relaxed), mesh: Some(mesh), textures, materials, lies });
         }
     }
     /// Lets a model let go of by the renderer be asked for again.

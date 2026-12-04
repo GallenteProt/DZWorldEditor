@@ -1298,7 +1298,7 @@ pub fn find(
 }
 /// [`find`] that may bridge gaps: also returns each bridge's ends and number of pieces.
 #[allow(clippy::type_complexity)]
-fn find_spans(
+pub fn find_spans(
     terrain: &Terrain,
     waypoints: &[Point],
     s: &RoutingSettings,

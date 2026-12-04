@@ -202,6 +202,8 @@ pub enum Change {
     SurfaceLayers(Vec<crate::world::SurfaceLayer>),
     Shapes(Vec<crate::shapes::ShapeLayer>),
     Routes(Vec<crate::world::RoadRoute>),
+    /// The generated roads as they were.
+    RoadNet(crate::road_net::RoadNet),
     Holes(crate::holes::Holes),
     KeyPoints(Vec<crate::keypoints::KeyPoint>),
     /// Steps inside the server mission, in the order they undo.
@@ -315,6 +317,11 @@ impl Change {
             Change::Satellite(prev) => t.satellite = w.sat_set_modifiers(prev),
             Change::MaskMods(prev) => t.mask = w.mask_set_modifiers(prev),
             Change::Routes(routes) => std::mem::swap(routes, &mut w.routes),
+            Change::RoadNet(net) => {
+                std::mem::swap(net, &mut w.road_net);
+                // Ids once given are not given again: a patch may have carried them.
+                w.road_net.next_id = w.road_net.next_id.max(net.next_id);
+            }
             Change::Holes(holes) => {
                 std::mem::swap(holes, &mut w.holes);
                 w.holes_rev += 1;
@@ -351,6 +358,7 @@ impl Change {
             Change::Authors(a) => a.as_ref().map_or(0, |a| a.len() * 48),
             Change::Routes(r) => r.iter().map(|x| x.points.len() * 8 + x.centerline.len() * 8 + x.objects.len() * 4).sum(),
             Change::Holes(h) => h.len() * 8,
+            Change::RoadNet(n) => n.nodes.len() * 32 + n.edges.len() * 48,
             Change::KeyPoints(k) => k.len() * 96,
             Change::Mission(e) => e.iter().map(|e| e.bytes()).sum(),
             Change::Generators(l) => l.iter().map(|g| g.objects.len() * 4 + 4096).sum(),

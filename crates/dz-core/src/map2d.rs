@@ -314,11 +314,10 @@ pub fn render(w: &World, db: &ModelDb, o: &Map2dOptions) -> RgbImage {
 
     // 3. Roads and railways from routes (casing first, then fill).
     if o.roads {
-        for route in &w.routes {
-            let line = if route.centerline.len() >= 2 { &route.centerline } else { &route.points };
-            if line.len() < 2 {
-                continue;
-            }
+        // Routes not fitted yet are drawn by their points.
+        let bare = w.routes.iter().filter(|r| r.centerline.len() < 2 && r.points.len() > 1).map(|r| crate::world::RoadLine { line: r.points.clone(), ..r.into() });
+        for route in w.road_lines().into_iter().chain(bare) {
+            let line = &route.line;
             let fam = route.family.to_ascii_lowercase();
             let is_rail = dayz_road_tool::rails::is_track_family(&route.family) || fam.contains("rail") || fam.contains("track");
             let is_main = fam.contains("asf1") || fam.contains("asf2") || fam.contains("main") || fam.contains("highway");

@@ -728,3 +728,178 @@ fn inspect_diff_reports_changed_tiles_and_objects() {
     let b = diff.bounds.expect("bounds");
     assert!(b[0] <= 125.0 && b[2] >= 500.0 && b[1] <= 200.0 && b[3] >= 600.0, "{b:?}");
 }
+
+#[test]
+fn pictures_of_road_markings_go_with_the_patch() {
+    let mut base = world();
+    let a = base.road_net.add_node([100.0, 100.0]);
+    let b = base.road_net.add_node([160.0, 100.0]);
+    base.road_net.connect(a, b, "asf2");
+    // Ania paints a picture of her own on the road; Bartek has not got it.
+    let mut ania = base.clone();
+    let d = tempfile::tempdir().unwrap();
+    let file = d.path().join("logo.png");
+    image::RgbaImage::from_pixel(4, 4, image::Rgba([250, 250, 250, 255])).save(&file).unwrap();
+    let kind = crate::pictures::import(&mut ania.pictures, &file).unwrap();
+    ania.road_net.edges[0].marks.push(crate::road_net::RoadMark { kind: kind.clone(), along: 30.0, across: 0.0, angle: 0.0, width: 2.0, length: 2.0 });
+    let mut bartek = base.clone();
+    let r = merge_into(&base, &ania, &mut bartek, &HashMap::new());
+    assert!(r.conflicts.is_empty(), "{:?}", r.conflicts);
+    assert_eq!(bartek.road_net.edges[0].marks[0].kind, kind);
+    let name = crate::pictures::name_in(&kind).unwrap();
+    assert_eq!(bartek.pictures.get(name), ania.pictures.get(name));
+    // Sent again from a base that has it, it is not carried a second time.
+    let p = diff(&ania, None, &ania, None, header()).unwrap();
+    assert!(p.body.pictures.is_empty());
+}
+
+/// A map with a generated road of two parts from 100 to 500 m, and one apart from it.
+fn with_roads() -> World {
+    let mut w = world();
+    let n: Vec<u64> = [100.0, 300.0, 500.0].iter().map(|x| w.road_net.add_node([*x, 100.0])).collect();
+    w.road_net.connect(n[0], n[1], "asf2");
+    w.road_net.connect(n[1], n[2], "asf2");
+    let (a, b) = (w.road_net.add_node([100.0, 800.0]), w.road_net.add_node([500.0, 800.0]));
+    w.road_net.connect(a, b, "grav");
+    w
+}
+fn copies(base: &World) -> (World, World) {
+    let (mut ania, mut bartek) = (base.clone(), base.clone());
+    ania.set_team_me("Ania".into());
+    bartek.set_team_me("Bartek".into());
+    ania.note_authors();
+    bartek.note_authors();
+    (ania, bartek)
+}
+/// Joins a side road to road `edge` at `at`.
+fn side_road(w: &mut World, edge: u64, at: [f32; 2], to: [f32; 2]) -> u64 {
+    let n = w.road_net.split_edge(edge, at).unwrap();
+    let end = w.road_net.add_node(to);
+    w.road_net.connect(n, end, "mud").unwrap();
+    n
+}
+fn sound(net: &crate::road_net::RoadNet) {
+    let ids: HashSet<u64> = net.nodes.iter().map(|n| n.id).chain(net.edges.iter().map(|e| e.id)).collect();
+    assert_eq!(ids.len(), net.nodes.len() + net.edges.len(), "ids are all different");
+    assert!(net.edges.iter().all(|e| net.node(e.a).is_some() && net.node(e.b).is_some() && e.a != e.b));
+}
+
+#[test]
+fn generated_roads_of_both_are_kept() {
+    let base = with_roads();
+    let (mut ania, mut bartek) = copies(&base);
+    for (w, z) in [(&mut ania, 300.0), (&mut bartek, 500.0)] {
+        let (a, b) = (w.road_net.add_node([100.0, z]), w.road_net.add_node([400.0, z]));
+        w.road_net.connect(a, b, "asf1");
+        w.note_authors();
+    }
+    // One changes the type of a road, the other paints on it.
+    let road = base.road_net.edges[0].id;
+    ania.road_net.edges[0].family = "asf3".into();
+    let arrow = crate::road_net::RoadMark { kind: "arrow_straight".into(), along: 30.0, across: 0.0, angle: 0.0, width: 2.0, length: 2.0 };
+    bartek.road_net.edges[0].marks.push(arrow.clone());
+    let r = merge_into(&base, &ania, &mut bartek, &HashMap::new());
+    assert!(r.conflicts.is_empty(), "{:?}", r.conflicts);
+    sound(&bartek.road_net);
+    assert_eq!(bartek.road_net.edges.len(), 5);
+    let e = bartek.road_net.edge(road).unwrap();
+    assert_eq!((e.family.as_str(), e.marks.as_slice()), ("asf3", &[arrow][..]));
+    let of = |z: f32| bartek.road_net.edges.iter().find(|e| bartek.road_net.node(e.a).unwrap().pos[1] == z).map(|e| bartek.net_road_author(e.id)).unwrap();
+    assert_eq!((of(300.0), of(500.0), of(800.0)), ("Ania", "Bartek", ""));
+    // What comes back to Ania makes both the same, with nothing more to send.
+    let shared = ania.clone();
+    merge_into(&shared, &bartek, &mut ania, &HashMap::new());
+    assert_eq!(roads::plain(&ania.road_net), roads::plain(&bartek.road_net));
+    assert!(diff(&bartek, None, &ania, None, header()).unwrap().body.parts.is_empty());
+}
+
+#[test]
+fn both_can_join_a_side_road_to_one_generated_road() {
+    let base = with_roads();
+    let road = base.road_net.edges[0].id;
+    for (x, y) in [(150.0, 220.0), (220.0, 150.0)] {
+        let (mut ania, mut bartek) = copies(&base);
+        let a = side_road(&mut ania, road, [x, 100.0], [x, 200.0]);
+        let b = side_road(&mut bartek, road, [y, 100.0], [y, 20.0]);
+        let r = merge_into(&base, &ania, &mut bartek, &HashMap::new());
+        assert!(r.conflicts.is_empty(), "{:?}", r.conflicts);
+        sound(&bartek.road_net);
+        assert_eq!((bartek.road_net.degree(a), bartek.road_net.degree(b)), (3, 3));
+        // The road still runs through, one part after another, with nothing laid twice.
+        let mut along: Vec<[f32; 2]> = bartek.road_net.edges.iter().filter(|e| e.family == "asf2").map(|e| [bartek.road_net.node(e.a).unwrap().pos[0], bartek.road_net.node(e.b).unwrap().pos[0]]).collect();
+        along.sort_by(|p, q| p[0].total_cmp(&q[0]));
+        assert_eq!(along, [[100.0, 150.0], [150.0, 220.0], [220.0, 300.0], [300.0, 500.0]]);
+        let shared = ania.clone();
+        merge_into(&shared, &bartek, &mut ania, &HashMap::new());
+        assert_eq!(roads::plain(&ania.road_net), roads::plain(&bartek.road_net));
+    }
+}
+
+#[test]
+fn a_generated_road_changed_by_both_is_one_question() {
+    let base = with_roads();
+    let (mut ania, mut bartek) = copies(&base);
+    ania.road_net.edges[..2].iter_mut().for_each(|e| e.family = "asf3".into());
+    bartek.road_net.edges[..2].iter_mut().for_each(|e| e.family = "city".into());
+    let mut mine = bartek.clone();
+    let r = merge_into(&base, &ania, &mut mine, &HashMap::new());
+    assert_eq!(r.conflicts.len(), 1, "{:?}", r.conflicts);
+    assert!(mine.road_net.edges[..2].iter().all(|e| e.family == "city"));
+    let mut mine = bartek.clone();
+    merge_into(&base, &ania, &mut mine, &HashMap::from([(r.conflicts[0].key, Choice::Theirs)]));
+    assert!(mine.road_net.edges[..2].iter().all(|e| e.family == "asf3"));
+    // Deleted by one, changed by the other: all of it stays or goes.
+    let mut gone = base.clone();
+    let parts: Vec<u64> = base.road_net.edges[..2].iter().map(|e| e.id).collect();
+    parts.iter().for_each(|e| gone.road_net.remove_edge(*e));
+    let mut changed = base.clone();
+    changed.road_net.edges[0].family = "city".into();
+    for (theirs, mine, kind) in [(&gone, &changed, ConflictKind::DeletedThere), (&changed, &gone, ConflictKind::DeletedHere)] {
+        let r = merge_into(&base, theirs, &mut mine.clone(), &HashMap::new());
+        assert_eq!(r.conflicts.iter().map(|c| c.kind).collect::<Vec<_>>(), [kind]);
+        for pick in [Choice::Mine, Choice::Theirs] {
+            let mut m = mine.clone();
+            merge_into(&base, theirs, &mut m, &HashMap::from([(r.conflicts[0].key, pick)]));
+            let stays = (pick == Choice::Mine) == (kind == ConflictKind::DeletedThere);
+            assert_eq!(m.road_net.edges.len(), if stays { 3 } else { 1 });
+            sound(&m.road_net);
+        }
+    }
+}
+
+#[test]
+fn a_side_road_stays_when_the_other_person_deletes_its_road() {
+    let base = with_roads();
+    let (mut ania, mut bartek) = copies(&base);
+    let road = base.road_net.edges[2].id;
+    ania.road_net.remove_edge(road);
+    let n = side_road(&mut bartek, road, [300.0, 800.0], [300.0, 900.0]);
+    let r = merge_into(&base, &ania, &mut bartek.clone(), &HashMap::new());
+    assert!(r.conflicts.is_empty(), "{:?}", r.conflicts);
+    merge_into(&base, &ania, &mut bartek, &HashMap::new());
+    sound(&bartek.road_net);
+    assert_eq!((bartek.road_net.degree(n), bartek.road_net.edges.len()), (1, 3));
+}
+
+#[test]
+fn generated_roads_of_others_are_known() {
+    let mut base = with_roads();
+    base.set_team_me("Ania".into());
+    base.note_authors();
+    let (a, b) = (base.road_net.add_node([700.0, 100.0]), base.road_net.add_node([700.0, 500.0]));
+    let road = base.road_net.connect(a, b, "asf1").unwrap();
+    base.note_authors();
+    let mut w = base.clone();
+    w.set_team_me("Bartek".into());
+    // Joining a side road to it changes nothing of hers, and both halves stay hers.
+    side_road(&mut w, road, [700.0, 300.0], [800.0, 300.0]);
+    w.note_authors();
+    assert_eq!(foreign_in(&crate::edit::Change::RoadNet(base.road_net.clone()), &w), []);
+    let mut who: Vec<&str> = w.road_net.edges[3..].iter().map(|e| w.net_road_author(e.id)).collect();
+    who.sort();
+    assert_eq!(who, ["Ania", "Ania", "Bartek"]);
+    let before = w.road_net.clone();
+    w.road_net.remove_edge(road);
+    let f = foreign_in(&crate::edit::Change::RoadNet(before), &w);
+    assert_eq!(f.iter().map(|f| (f.owner.as_str(), f.removed)).collect::<Vec<_>>(), [("Ania", true)]);
+}

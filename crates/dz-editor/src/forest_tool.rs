@@ -114,7 +114,7 @@ impl KeepOut {
         if let Some(m) = g.avoid_roads {
             // A road is about 4 m to each side of its line before the margin starts.
             k.road_margin = m + 4.0;
-            k.roads = world.routes.iter().map(|r| r.centerline.clone()).filter(|l| l.iter().any(|p| (p[0] - x).abs() < reach + 300.0 && (p[1] - z).abs() < reach + 300.0)).collect();
+            k.roads = world.routes.iter().map(|r| &r.centerline).chain(app.net.roads.iter().map(|r| &r.line)).filter(|l| l.iter().any(|p| (p[0] - x).abs() < reach + 300.0 && (p[1] - z).abs() < reach + 300.0)).cloned().collect();
         }
         if let Some(m) = g.avoid_buildings {
             world.objects.for_each_in(x - reach - 40.0, z - reach - 40.0, x + reach + 40.0, z + reach + 40.0, |_, o| {

@@ -75,7 +75,7 @@ that match your existing layers automatically and can add any missing vanilla la
 | Terrain | Terrain shape (including volcanic island, fjords, sand desert and karst), hydraulic and thermal erosion, terraces, terrain along a line |
 | Surfaces and clean-up | Rule-based surface painting (with biome presets), removing objects by category or name |
 | Landscape | Coast, cliffs and rocks, fields, wetland and marsh |
-| Along roads | Road verges with bushes and signs, railway surroundings, wrecks and road decals, roadblocks and checkpoints, tree alleys, tourist trails |
+| Along roads | Road verges with bushes and signs, railway surroundings, wrecks and road decals, roadblocks and checkpoints, tree alleys, objects on bends (guardrails), tourist trails |
 | Round buildings | Things round the buildings already on the map |
 
 * **Coast** paints beaches by the water and sand on the shallow sea floor (a layer named like sand,
@@ -102,6 +102,10 @@ that match your existing layers automatically and can add any missing vanilla la
   roads), paints a narrow ragged footpath, clears trees and bushes from the corridor (restoring them
   if the generator is removed or re-run) and places colored trail marker poles, a start map board
   and resting benches.
+* **Objects on bends** places objects only along the curved stretches of a road or line (defaulting to
+  metal highway guardrails with sloped end pieces on the outer side of bends). Set **Max curve radius**,
+  **Min bend angle**, **Side of the bend** (outer, inner or both), **From the middle**, **Extend ends**,
+  **Merge gaps** and **Spacing**. Drop it on a road (classic or generated), a drawn line, or the whole map.
 * **Road verges** follows roads or lines: a verge surface, bushes beyond it and now and then a
   sign, a row of posts (poles, lamps) and stops with a platform. Dropped on the map, it follows
   every road, every railway or both.

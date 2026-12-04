@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 pub type Holes = BTreeSet<[u32; 2]>;
 
 /// Touching cells end up in one class each, which keeps the file readable.
-fn groups(holes: &Holes) -> Vec<Vec<[u32; 2]>> {
+pub fn groups(holes: &Holes) -> Vec<Vec<[u32; 2]>> {
     let mut left = holes.clone();
     let mut out = Vec::new();
     while let Some(first) = left.pop_first() {

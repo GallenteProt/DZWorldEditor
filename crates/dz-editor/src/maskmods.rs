@@ -135,7 +135,7 @@ pub fn stamp_under_objects(app: &mut App) {
             let (hx, hz) = i.footprint();
             [hx * o.scale, hz * o.scale, o.yaw]
         });
-        stamps.push((Stamp { x: o.x, z: o.z, surface, scale: o.scale, footprint, geometry: None }, path.to_string(), plant, *o));
+        stamps.push((Stamp { x: o.x, z: o.z, surface, scale: o.scale, footprint, geometry: None, area: None }, path.to_string(), plant, *o));
     };
     if selected {
         for id in &app.selection {
@@ -148,21 +148,26 @@ pub fn stamp_under_objects(app: &mut App) {
             add(o);
         }
     }
-    if stamps.is_empty() {
+    // Generated roads are no objects: the ground they pave is filled, triangle by triangle.
+    let paved: Vec<Stamp> = match fallback.filter(|_| tool.roads && !selected) {
+        Some(surface) => app.net.ground.iter().map(|a| Stamp { x: a[0][0], z: a[0][1], surface, scale: 1.0, footprint: None, geometry: None, area: Some(*a) }).collect(),
+        None => Vec::new(),
+    };
+    if stamps.is_empty() && paved.is_empty() {
         app.warn(t("No objects to paint under"));
         return;
     }
     let (settings, width, height, size) = (tool.stamp, w.mask.width, w.mask.height, w.meta.size_m());
     let n = w.mask_mods.modifiers.iter().filter(|m| m.kind == MaskKind::UnderObjects).count() + 1;
     let name = tf("Surface under objects {0}", &[&n.to_string()]);
-    let count = stamps.len();
+    let count = stamps.len() + if paved.is_empty() { 0 } else { w.road_net.whole_roads().len() };
     let finish = move |app: &mut App, tiles| {
         if store(app, None, MaskKind::UnderObjects, name, tiles).is_some() {
             app.info(tf("Painted the surface under {0} objects", &[&count.to_string()]));
         }
     };
     if !geometry {
-        let list: Vec<Stamp> = stamps.into_iter().map(|s| s.0).collect();
+        let list: Vec<Stamp> = paved.into_iter().chain(stamps.into_iter().map(|s| s.0)).collect();
         let tiles = dz_core::maskmod::stamp_tiles(&list, &settings, width, height, size);
         finish(app, tiles);
         return;
@@ -182,7 +187,8 @@ pub fn stamp_under_objects(app: &mut App) {
         }
         let mut outlines: HashMap<String, Option<std::sync::Arc<dz_core::satmod::Silhouette>>> = HashMap::new();
         let total = stamps.len().max(1);
-        let mut list = Vec::with_capacity(stamps.len());
+        let mut list = paved;
+        list.reserve(stamps.len());
         for (i, (mut s, path, plant, o)) in stamps.into_iter().enumerate() {
             if i % 64 == 0 {
                 if job.cancelled() {
@@ -218,7 +224,7 @@ pub fn forest_stamps(world: &dz_core::world::World, library: &dz_core::library::
         let stem = path.rsplit(['\\', '/']).next().unwrap_or(path).trim_end_matches(".p3d");
         species_layers.get(&forest_core::preset::ForestProject::layer_key(stem)).and_then(|l| index(l)).or_else(|| library.surface_of(path).and_then(index)).or(fallback)
     }).collect();
-    objects.iter().filter_map(|o| Some(Stamp { x: o.x, z: o.z, surface: per_model.get(o.model as usize).copied().flatten()?, scale: o.scale, footprint: None, geometry: None })).collect()
+    objects.iter().filter_map(|o| Some(Stamp { x: o.x, z: o.z, surface: per_model.get(o.model as usize).copied().flatten()?, scale: o.scale, footprint: None, geometry: None, area: None })).collect()
 }
 
 /// The controls of the stamp settings, shared by the tool and the forest generator.

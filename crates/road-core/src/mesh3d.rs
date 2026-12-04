@@ -32,15 +32,21 @@ impl ModelMesh {
         vertices: &[[f32; 3]],
         faces: impl Iterator<Item = MlodFace>,
     ) -> Result<Self> {
-        let mut by_texture: HashMap<(String, String), Surface> = HashMap::new();
+        // Surfaces in the order their textures first come in the model: models laying faces
+        // over one another (crossroads) are drawn in that order.
+        let mut index: HashMap<(String, String), usize> = HashMap::new();
+        let mut surfaces: Vec<Surface> = Vec::new();
         for (face, texture, material) in faces {
-            let s = by_texture
-                .entry((texture.to_lowercase(), material.to_lowercase()))
-                .or_insert_with(|| Surface {
+            let key = (texture.to_lowercase(), material.to_lowercase());
+            let k = *index.entry(key).or_insert_with(|| {
+                surfaces.push(Surface {
                     texture: texture.clone(),
                     material: material.clone(),
                     ..Default::default()
                 });
+                surfaces.len() - 1
+            });
+            let s = &mut surfaces[k];
             for i in 1..face.len().saturating_sub(1) {
                 for &(v, uv) in [&face[0], &face[i], &face[i + 1]] {
                     s.positions.push(
@@ -53,8 +59,6 @@ impl ModelMesh {
             }
         }
         let min_y = vertices.iter().map(|v| v[1]).fold(f32::INFINITY, f32::min);
-        let mut surfaces: Vec<_> = by_texture.into_values().collect();
-        surfaces.sort_by(|a, b| (&a.texture, &a.material).cmp(&(&b.texture, &b.material)));
         Ok(Self {
             surfaces,
             min_y: if min_y.is_finite() { min_y } else { 0. },
@@ -192,12 +196,17 @@ fn odol(b: &[u8]) -> Result<ModelMesh> {
 pub fn read(path: &Path) -> Result<ModelMesh> {
     let b =
         std::fs::read(path).with_context(|| format!("Nie można odczytać {}", path.display()))?;
+    parse(&b).with_context(|| path.display().to_string())
+}
+
+/// The most detailed visual LOD of a P3D model held in memory.
+pub fn parse(b: &[u8]) -> Result<ModelMesh> {
     if b.starts_with(b"MLOD") {
-        mlod(&b)
+        mlod(b)
     } else if b.starts_with(b"ODOL") {
-        odol(&b)
+        odol(b)
     } else {
-        bail!("Nieznany format P3D {}", path.display())
+        bail!("Nieznany format P3D")
     }
 }
 
@@ -246,6 +255,12 @@ impl Cache {
         let m = read(file).ok().filter(|m| m.triangles() > 0).map(Arc::new);
         self.meshes.lock().ok()?.insert(file.into(), m.clone());
         m
+    }
+    /// Gives a texture made in memory under `name`, so models that name it find it.
+    pub fn put_texture(&self, name: &str, texture: paa::Texture) {
+        if let Ok(mut t) = self.textures.lock() {
+            t.insert(name.to_lowercase(), Some(Arc::new(texture)));
+        }
     }
     pub fn texture(&self, name: &str, model: &Path) -> Option<Arc<paa::Texture>> {
         if name.trim().is_empty() {

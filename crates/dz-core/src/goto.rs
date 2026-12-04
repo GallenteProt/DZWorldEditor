@@ -65,6 +65,11 @@ pub fn modifier_spot(m: &TerrainModifier) -> Spot {
     }
 }
 
+/// Where a road is, by its line.
+pub fn line_spot(line: &[[f32; 2]]) -> Option<Spot> {
+    around(line.iter().copied())
+}
+
 pub fn route_spot(r: &RoadRoute) -> Option<Spot> {
     let points = if r.centerline.is_empty() { &r.points } else { &r.centerline };
     around(points.iter().copied())
@@ -85,7 +90,7 @@ pub fn generator_spot(w: &World, g: &GeneratorInstance) -> Option<Spot> {
         GenTarget::Map => None,
         GenTarget::Layer(name) => layer(name).and_then(layer_spot),
         GenTarget::Shape { layer: name, index } => layer(name).and_then(|l| l.shapes.get(*index)).and_then(shape_spot),
-        GenTarget::Route(id) => w.routes.iter().find(|r| r.id == *id).and_then(route_spot),
+        GenTarget::Route(id) => w.road_line(*id).and_then(|r| line_spot(&r.line)),
         GenTarget::Point(p) => Some(Spot { x: p[0], z: p[1], radius: 30.0 }),
     };
     target.or_else(|| around(g.objects.iter().filter_map(|id| w.objects.get(*id)).map(|o| [o.x, o.z])))

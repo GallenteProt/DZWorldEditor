@@ -125,7 +125,7 @@ fn watch(app: &mut App) {
 fn set_me(app: &mut App, me: String) {
     let Some(doc) = &mut app.doc else { return };
     if doc.world.team_me != me {
-        doc.world.team_me = me;
+        doc.world.set_team_me(me);
         doc.world.objects.revision += 1;
     }
     doc.world.note_authors();
@@ -197,26 +197,34 @@ pub fn person_menu(app: &mut App, ui: &mut egui::Ui, current: &str) -> Option<St
     pick
 }
 
-/// Makes `name` the author of the thing under `key`, so it can be undone.
-pub fn set_author(app: &mut App, key: u64, name: String) {
+/// Makes `name` the author of the things under `keys`, so it can be undone.
+pub fn set_author(app: &mut App, keys: &[u64], name: String) {
     let Some(doc) = &mut app.doc else { return };
-    if doc.world.author(key) == name {
+    if keys.iter().all(|k| doc.world.author(*k) == name) {
         return;
     }
-    let before = doc.world.set_author(key, &name);
+    let before = doc.world.authors.clone();
+    for k in keys {
+        doc.world.set_author(*k, &name);
+    }
     doc.history.push(t("Author"), dz_core::edit::Change::Authors(before));
 }
 
 /// The Author submenu of a modifier, road or generator in the outliner, in team work.
 pub fn author_menu(app: &mut App, ui: &mut egui::Ui, key: u64) {
+    author_menu_of(app, ui, &[key]);
+}
+
+/// The same for a thing made of several parts, each with its author.
+pub fn author_menu_of(app: &mut App, ui: &mut egui::Ui, keys: &[u64]) {
     if !active(app) {
         return;
     }
-    let current = app.doc.as_ref().map(|d| d.world.author(key).to_string()).unwrap_or_default();
+    let current = app.doc.as_ref().zip(keys.first()).map(|(d, k)| d.world.author(*k).to_string()).unwrap_or_default();
     let mut pick = None;
     ui.menu_button(icons::with(icons::USER, &t("Author")), |ui| pick = person_menu(app, ui, &current));
     if let Some(p) = pick {
-        set_author(app, key, p);
+        set_author(app, keys, p);
     }
 }
 
@@ -507,6 +515,7 @@ fn part_name(name: &str) -> String {
         "mask_modifiers" => "Mask modifiers",
         "modifiers" => "Terrain modifiers",
         "routes" => "Roads",
+        "road_net" => "Generated roads",
         "generators" => "Generators",
         "satellite" => "Satellite image",
         "sat_modifiers" => "Satellite modifiers",

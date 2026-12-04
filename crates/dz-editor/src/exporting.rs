@@ -277,6 +277,10 @@ pub fn window(app: &mut App, ctx: &egui::Context, only: Option<Part>, open: &mut
                         check_row(ui, &mut o.full_path, t("Model names with their whole path"))
                             .on_hover_text(t("Terrain Builder matches objects by file name; the whole path helps other tools."));
                         check_row(ui, &mut o.offset, t("With easting and northing"));
+                        if !w.road_net.edges.is_empty() {
+                            check_row(ui, &mut o.include_generated_roads, t("Include generated roads"))
+                                .on_hover_text(t("Adds generated roads, bridges, tunnels, railways and signs to the object list and writes a .tml template library for Terrain Builder."));
+                        }
                     });
                     part(ui, only, Part::DayzObjects, &mut s.dayz_objects_on, true, &t("Objects for DayZ Object Spawner (cfggameplay.json) or DayZ Editor (.dze)."), |ui| {
                         use dz_core::dayz_editor::DayzObjectFormat;
