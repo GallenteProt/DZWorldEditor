@@ -526,6 +526,11 @@ impl ModelDb {
         self.cache.lock().unwrap().insert(model.to_string(), info);
         info
     }
+    /// Makes a model known without a file, for tests.
+    #[cfg(test)]
+    pub(crate) fn put(&self, model: &str, info: ModelInfo) {
+        self.cache.lock().unwrap().insert(model.to_string(), info);
+    }
     /// The copy of a model that keeps the height it is given (`<name>_nolc.p3d` next to it),
     /// for a model the game stands on its land contact points. The path is written like `model`.
     pub fn free_variant(&self, model: &str) -> Option<String> {

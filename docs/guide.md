@@ -198,9 +198,13 @@ is drawn on the map (gizmos, outlines, labels) keeps its colours in every theme.
   textures missing from the work drive, no satellite image, a wrong map id) and what is most
   likely a mistake (warnings: objects hanging over the ground or wholly under it, trees and
   buildings in the sea, objects outside the map, the same object twice in one place, houses
-  standing in one another, very dense areas with 800 or more objects in a 100 m square, roads without parts, a player start in the sea, errors of the mission).
-  A click goes to the place and selects the objects; doubled objects and those outside the map can
-  be deleted from the list. Building checks the map first and waits on errors until they are
+  standing in one another, trees and bushes inside buildings and on roads, very dense areas with 800 or more objects in a 100 m square, roads without parts, a player start in the sea, errors of the mission).
+  A click goes to the place and selects the objects; doubled objects, those outside the map and
+  plants in the way can be deleted from the list. Two buttons at the top put the whole map right at
+  once, and Undo takes it back: **Drop hanging objects** lets them down onto the ground with what
+  stands in them, and **Remove plants in the way** deletes trees and bushes inside buildings and on
+  roads. Ivy, fallen trees and plants in ruins stay. Locked layers are left alone. A generator that
+  is run again may put its plants back. Building checks the map first and waits on errors until they are
   fixed or you choose **Build anyway**; this can be turned off on the Build tab.
 
 The **Build** tab at the bottom shows what the build makes, its latest output and these settings:

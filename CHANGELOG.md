@@ -21,6 +21,7 @@
 - **Rain and Landslide brushes** in Sculpt wear down only the ground under the brush: hydraulic and thermal erosion.
 - **Find objects** (Ctrl+Shift+F) selects objects by model name, layer, who placed them, size, lean, height over the ground and the ground they stand on, such as all trees closer than 4 m to a road.
 - **Change together.** With several objects selected, the Details can turn, size, move and raise each at random, give all the same yaw, scale or height, and keep or delete a random part of them.
+- **Map check puts things right.** It now also finds trees and bushes inside buildings and on roads, and hanging houses and trees it missed before. **Drop hanging objects** and **Remove plants in the way** fix the whole map with one click.
 - **All commands** (F1) is a list you search by typing. It runs any command, opens recent projects, goes to places and selects models on the map.
 - **Themes.** **Settings > Display** has *Dark*, *Light*, *Midnight*, *Olive*, *Like Windows* and your own colours, and an accent colour of the theme, of Windows or your own.
 - **Russian interface.**
@@ -31,6 +32,7 @@
 - Roads, objects and grass no longer disappear from the view after you change the terrain resolution in Sculpt.
 - The edge of forests grown from mask zones now lies where it should.
 - The density of further forest presets and of the forest edge now works over its whole range. With the forest brush, undergrowth no longer thins out the forest where strokes overlap.
+- Deleting objects from the Map check list no longer asks to delete the road that is selected.
 - Generator rules with conditions such as wetness or distance to water get smoother edges.
 - Shapefiles of layers named in Cyrillic or other alphabets no longer overwrite each other.
 - The top view no longer shows a round glare on shiny models such as roads.

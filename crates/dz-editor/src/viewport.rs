@@ -6291,6 +6291,8 @@ pub fn run_script(app: &mut App, ctx: &egui::Context) {
         // A correction over the whole image (first number -1) or the shapes of layer n, with
         // brightness, saturation and warmth; `satcorrectset b s w` changes the chosen one.
         "check" => crate::map_check::run(app, None),
+        // checkfix 0: drops all hanging objects the check found; 1: removes the plants in the way.
+        "checkfix" => crate::map_check::fix_all(app, nums.first().is_some_and(|v| *v > 0.0)),
         // moddel <index>: asks to delete a terrain modifier.
         "moddel" => {
             if let Some(id) = app.doc.as_ref().and_then(|d| d.world.modifiers.get(nums.first().map_or(0, |v| *v as usize))).map(|m| m.id) {
@@ -6427,11 +6429,13 @@ pub fn run_script(app: &mut App, ctx: &egui::Context) {
                 crate::maskmods::remove(app, id, "test");
             }
         }
+        // put x z yaw model [metres over the ground]
         "put" if nums.len() >= 3 => {
+            let elevation = arg.split_whitespace().nth(4).and_then(|v| v.parse().ok()).unwrap_or(0.0);
             if let Some(d) = app.doc.as_mut() {
                 let path = arg.split_whitespace().nth(3).unwrap_or("").to_string();
                 let model = d.world.objects.intern(&path);
-                d.world.objects.insert(dz_core::objects::Obj { x: nums[0], z: nums[1], elevation: 0.0, yaw: nums[2].to_radians(), pitch: 0.0, roll: 0.0, scale: 1.0, model, flags: 0 });
+                d.world.objects.insert(dz_core::objects::Obj { x: nums[0], z: nums[1], elevation, yaw: nums[2].to_radians(), pitch: 0.0, roll: 0.0, scale: 1.0, model, flags: 0 });
             }
         }
         "mouse" if nums.len() >= 2 => app.synthetic.push(egui::Event::PointerMoved(pos2(nums[0], nums[1]))),

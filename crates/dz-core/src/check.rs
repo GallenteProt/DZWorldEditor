@@ -3,13 +3,15 @@
 //!
 //! Each issue has a kind and numbers; the editor turns them into words, so they can be
 //! translated.
-use crate::model_info::ModelDb;
-use crate::objects::{ObjectStore, FLAG_UNDERGROUND};
+use crate::model_info::{ModelDb, ModelInfo};
+use crate::objects::{Obj, ObjectStore, FLAG_UNDERGROUND};
+use crate::satmod::Silhouette;
 use crate::world::{object_group, World};
 use crate::Job;
 use rayon::prelude::*;
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Level {
@@ -46,6 +48,10 @@ pub enum IssueKind {
     Duplicate,
     /// Buildings that stand in one another.
     Overlap,
+    /// Trees and bushes growing inside buildings.
+    PlantInBuilding,
+    /// Trees and bushes growing on roads and railways.
+    PlantOnRoad,
     /// A road with no parts.
     EmptyRoad,
     /// The player start is outside the map or in the sea.
@@ -63,7 +69,7 @@ impl IssueKind {
         use IssueKind::*;
         match self {
             BadMapId | BadTerrainSize | NoSatellite | MissingLayerTexture | MissingModel => Level::Error,
-            TileSurfaces | Floating | Buried | InSea | Outside | Duplicate | Overlap | EmptyRoad | BadSpawn | Mission | DenseArea => Level::Warning,
+            TileSurfaces | Floating | Buried | InSea | Outside | Duplicate | Overlap | PlantInBuilding | PlantOnRoad | EmptyRoad | BadSpawn | Mission | DenseArea => Level::Warning,
             NoKeyPoints | NoNavmesh => Level::Info,
         }
     }
@@ -94,6 +100,13 @@ impl Issue {
 /// deep buildings may stand in one another before they overlap, in metres.
 const FLOAT: f32 = 0.6;
 const OVERLAP: f32 = 1.5;
+
+/// How far inside the outline of a building or road a plant must grow to be in the way, in
+/// metres: the eaves reach over the wall, and the edge of a road is a soft verge.
+const IN_BUILDING: f32 = 0.6;
+const ON_ROAD: f32 = 0.5;
+/// A plant or road further than this over the ground does not stand on it.
+const ON_GROUND: f32 = 1.5;
 
 /// Checks the map. `work_drive`, when given, is where models, surface textures and the built map
 /// are looked for.
@@ -189,9 +202,16 @@ fn check_objects(w: &World, db: &ModelDb, job: &Job) -> Vec<Issue> {
             let ground: Vec<f32> = corners.iter().map(|p| w.height.sample(o.x + p[0] * c + p[1] * s, o.z - p[0] * s + p[1] * c)).collect();
             let (lo, hi) = ground.iter().fold((f32::MAX, f32::MIN), |a, v| (a.0.min(*v), a.1.max(*v)));
             let top = origin + info.max[1] * o.scale;
-            // Models without a land contact (wires, roofs, razor wire) are made to hang.
-            if info.contact_count > 0 && origin + info.contact_y * o.scale > hi + FLOAT && o.pitch.abs() < 30.0 && o.roll.abs() < 30.0 {
-                floating.push((*id, [o.x, o.z], origin + info.contact_y * o.scale));
+            // Models without a land contact may be made to hang (wires, roofs, razor wire, arches of
+            // rocks), but not trees and whole houses: those hang when no part reaches the ground.
+            let path = &store.models[o.model as usize].path;
+            let grounded = info.contact_count > 0 || (group == Some(0) || houses[o.model as usize]) && !HANGS.iter().chain(&GROWS_OR_LIES).any(|k| path.contains(k));
+            if grounded && origin + info.bottom() * o.scale > hi.max(sea) + FLOAT && o.pitch.abs() < 30.0 && o.roll.abs() < 30.0 {
+                // The game seats some walls and fences on the ground whatever height they have.
+                let bottom = origin + crate::model_info::shown_lift(o, info, &w.height) + info.bottom() * o.scale;
+                if bottom > hi.max(sea) + FLOAT {
+                    floating.push((*id, [o.x, o.z], bottom));
+                }
             } else if top < lo - 0.3 && info.max[1] - info.min[1] > 0.5 {
                 per_kind.entry(IssueKind::Buried).or_default().push((*id, [o.x, o.z]));
             }
@@ -254,6 +274,10 @@ fn check_objects(w: &World, db: &ModelDb, job: &Job) -> Vec<Issue> {
             per_kind.entry(IssueKind::Floating).or_default().push((id, at));
         }
     }
+    job.set_progress(0.7);
+    for (kind, id, at) in plants_in_the_way(w, db, &objects, &infos, &houses) {
+        per_kind.entry(kind).or_default().push((id, at));
+    }
     job.set_progress(0.9);
     let mut kinds: Vec<_> = per_kind.into_iter().collect();
     kinds.sort_by_key(|(k, _)| *k as u8);
@@ -275,8 +299,136 @@ fn check_objects(w: &World, db: &ModelDb, job: &Job) -> Vec<Issue> {
     out
 }
 
-/// Whether a model is a house or hall that should not stand in another: large enough, and not
-/// one of the props, piles, ruins, piers and walls that are made to be set into others.
+/// Buildings that are held up by others, or stand across a valley.
+const HANGS: [&str; 3] = ["roof", "camonet", "dam_"];
+/// Plants that are in a building or on a road on purpose: ivy, and fallen trees that block the way.
+const GROWS_OR_LIES: [&str; 3] = ["\\building\\", "ivy", "fallen"];
+/// Buildings that plants grow in and on: heaps of earth, craters, ruins, and what only stands over them.
+const OVERGROWN: [&str; 10] = ["heap", "crater", "ruin", "damaged", "camonet", "crane", "dam_", "grass", "castle", "construction"];
+
+/// The trees and bushes that grow inside buildings and on roads, by the outlines of the models
+/// as seen from above, so that the yard of an L-shaped house is not inside it.
+fn plants_in_the_way(w: &World, db: &ModelDb, objects: &[(u32, Obj)], infos: &[ModelInfo], houses: &[bool]) -> Vec<(IssueKind, u32, [f32; 2])> {
+    const CELL: f32 = 32.0;
+    let key = |x: f32, z: f32| ((x / CELL).floor() as i32, (z / CELL).floor() as i32);
+    let models = &w.objects.models;
+    let plants: Vec<bool> = models.iter().map(|m| is_plant(&m.path) && !GROWS_OR_LIES.iter().any(|k| m.path.contains(k))).collect();
+    if !objects.iter().any(|(_, o)| plants[o.model as usize]) {
+        return Vec::new();
+    }
+    let houses: Vec<bool> = houses.iter().zip(models).map(|(h, m)| *h && !OVERGROWN.iter().any(|k| m.path.contains(k))).collect();
+    let roads: Vec<bool> = models.iter().zip(infos).map(|(m, i)| i.known && is_road_part(&m.path)).collect();
+    let over_ground = |o: &Obj| ObjectStore::origin_y(o, &w.height) - w.height.sample(o.x, o.z);
+    // What may be in the way, in every cell its box reaches.
+    let mut grid: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+    for (k, (_, o)) in objects.iter().enumerate() {
+        let m = o.model as usize;
+        if !(houses[m] || roads[m] && over_ground(o).abs() < ON_GROUND) || o.flags & FLAG_UNDERGROUND != 0 {
+            continue;
+        }
+        let i = &infos[m];
+        let reach = i.min[0].abs().max(i.max[0].abs()).hypot(i.min[2].abs().max(i.max[2].abs())) * o.scale;
+        let (a, b) = (key(o.x - reach, o.z - reach), key(o.x + reach, o.z + reach));
+        for z in a.1..=b.1 {
+            for x in a.0..=b.0 {
+                grid.entry((x, z)).or_default().push(k);
+            }
+        }
+    }
+    let made = MadeRoads::of(w, db);
+    // The outline of each model, read once a plant grows within its box.
+    let outlines: Vec<OnceLock<Option<Silhouette>>> = models.iter().map(|_| OnceLock::new()).collect();
+    objects.par_iter().filter_map(|(id, o)| {
+        if !plants[o.model as usize] || over_ground(o) > ON_GROUND {
+            return None;
+        }
+        let at = [o.x, o.z];
+        let in_way = grid.get(&key(o.x, o.z)).into_iter().flatten().filter_map(|&k| {
+            let (_, p) = &objects[k];
+            let m = p.model as usize;
+            if !contains(p, &infos[m], at, 0.0) {
+                return None;
+            }
+            let outline = outlines[m].get_or_init(|| crate::satmod::silhouette(db, &models[m].path, false, 0.0)).as_ref()?;
+            let (kind, depth) = if houses[m] { (IssueKind::PlantInBuilding, IN_BUILDING) } else { (IssueKind::PlantOnRoad, ON_ROAD) };
+            let covers = |dx: f32, dz: f32| {
+                let l = local(p, [o.x + dx, o.z + dz]);
+                outline.distance(l[0], l[1]) == 0.0
+            };
+            let d = depth * std::f32::consts::FRAC_1_SQRT_2;
+            let round = [[0.0, 0.0], [depth, 0.0], [-depth, 0.0], [0.0, depth], [0.0, -depth], [d, d], [d, -d], [-d, d], [-d, -d]];
+            round.iter().all(|c| covers(c[0], c[1])).then_some(kind)
+        }).min_by_key(|k| *k as u8);
+        let kind = in_way.or_else(|| made.covers(at, ON_ROAD).then_some(IssueKind::PlantOnRoad))?;
+        Some((kind, *id, at))
+    }).collect()
+}
+
+/// A piece of a road or railway that lies on the ground. Not the ends of roads (`asf1_6konec`):
+/// they fade into the ground, and bushes are set on them to hide that.
+fn is_road_part(path: &str) -> bool {
+    let p = path.to_ascii_lowercase().replace('/', "\\");
+    !p.contains("konec") && (p.contains(r"\roads\parts\") || p.contains(r"\rail\tracks\"))
+}
+
+/// The generated roads on the ground, to ask whether a point lies on one.
+#[derive(Default)]
+struct MadeRoads {
+    /// Stretches of the centre lines with half the width of the road.
+    lines: Vec<([f32; 2], [f32; 2], f32)>,
+    junctions: Vec<Vec<[f32; 2]>>,
+    /// The stretches and junctions (`true`) that reach into each cell.
+    cells: HashMap<(i32, i32), Vec<(bool, usize)>>,
+}
+
+impl MadeRoads {
+    const CELL: f32 = 16.0;
+
+    fn of(w: &World, db: &ModelDb) -> Self {
+        let mut m = Self::default();
+        if w.road_net.edges.is_empty() {
+            return m;
+        }
+        let lay = crate::road_net::layout(&w.road_net, &crate::road_net::styles_for(Some(db.root()), w));
+        for s in &lay.edges {
+            if w.road_net.edge(s.edge).is_none_or(|e| e.bridge.is_some() || e.tunnel.is_some()) {
+                continue;
+            }
+            for p in s.centre().windows(2) {
+                m.add(&[p[0], p[1]], s.half as f32, (false, m.lines.len()));
+                m.lines.push((p[0], p[1], s.half as f32));
+            }
+        }
+        for j in lay.junctions {
+            m.add(&j.outline, 0.0, (true, m.junctions.len()));
+            m.junctions.push(j.outline);
+        }
+        m
+    }
+
+    fn add(&mut self, points: &[[f32; 2]], reach: f32, item: (bool, usize)) {
+        let b = points.iter().fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]);
+        let key = |v: f32| (v / Self::CELL).floor() as i32;
+        for z in key(b[1] - reach)..=key(b[3] + reach) {
+            for x in key(b[0] - reach)..=key(b[2] + reach) {
+                self.cells.entry((x, z)).or_default().push(item);
+            }
+        }
+    }
+
+    /// Whether `p` lies on a road, at least `depth` metres from its edge.
+    fn covers(&self, p: [f32; 2], depth: f32) -> bool {
+        let Some(near) = self.cells.get(&((p[0] / Self::CELL).floor() as i32, (p[1] / Self::CELL).floor() as i32)) else { return false };
+        near.iter().any(|&(junction, i)| {
+            if junction {
+                return crate::shapes::point_in_polygon(&self.junctions[i], p[0], p[1]);
+            }
+            let (a, b, half) = self.lines[i];
+            crate::world::segment_distance(a, b, p[0], p[1]).0 < half - depth
+        })
+    }
+}
+
 /// Whether a model path is a tree, bush, or other vegetation (excluding ground clutter).
 pub fn is_plant(path: &str) -> bool {
     let p = path.to_ascii_lowercase().replace('/', "\\");
@@ -295,6 +447,8 @@ pub fn is_plant(path: &str) -> bool {
         || p.contains("\\hedge")
 }
 
+/// Whether a model is a house or hall that should not stand in another: large enough, and not
+/// one of the props, piles, ruins, piers and walls that are made to be set into others.
 pub fn is_house(path: &str, info: &crate::model_info::ModelInfo) -> bool {
     let p = path.to_ascii_lowercase();
     const PROPS: [&str; 20] = ["misc", "garbage", "rubble", "ruins", "pier", "harbour", "platform", "proxy", "tank", "pipe", "wall", "bridge", "decal", "furniture", "signs", "power", "mound", "underground", "stairs", "pile"];
@@ -305,12 +459,16 @@ pub fn is_house(path: &str, info: &crate::model_info::ModelInfo) -> bool {
     hx >= 2.0 && hz >= 2.0 && info.max[1] - info.min[1] >= 3.0
 }
 
-/// Whether the rotated footprint of an object, grown by `margin` metres, holds a point.
-pub fn contains(o: &crate::objects::Obj, info: &crate::model_info::ModelInfo, at: [f32; 2], margin: f32) -> bool {
+/// A point of the map in the object's own axes and metres.
+fn local(o: &Obj, at: [f32; 2]) -> [f32; 2] {
     let (s, c) = o.yaw.to_radians().sin_cos();
     let (dx, dz) = (at[0] - o.x, at[1] - o.z);
-    // Into the object's own axes.
-    let (lx, lz) = ((dx * c - dz * s) / o.scale, (dx * s + dz * c) / o.scale);
+    [(dx * c - dz * s) / o.scale, (dx * s + dz * c) / o.scale]
+}
+
+/// Whether the rotated footprint of an object, grown by `margin` metres, holds a point.
+pub fn contains(o: &crate::objects::Obj, info: &crate::model_info::ModelInfo, at: [f32; 2], margin: f32) -> bool {
+    let [lx, lz] = local(o, at);
     lx >= info.min[0] - margin && lx <= info.max[0] + margin && lz >= info.min[2] - margin && lz <= info.max[2] + margin
 }
 
@@ -365,7 +523,6 @@ fn cluster(list: &[(u32, [f32; 2])], radius: f32) -> Vec<Vec<(u32, [f32; 2])>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::objects::Obj;
     use crate::world::WorldMeta;
 
     fn world() -> World {
@@ -425,6 +582,26 @@ mod tests {
         // Turned a quarter, the long side runs north and south.
         assert!(contains(&o, &info, [100.0, 104.0], 0.0));
         assert!(!contains(&o, &info, [104.0, 100.0], 0.0));
+    }
+
+    #[test]
+    fn plants_on_generated_roads_are_in_the_way() {
+        let mut w = world();
+        let (a, b) = (w.road_net.add_node([50.0, 50.0]), w.road_net.add_node([150.0, 50.0]));
+        w.road_net.connect(a, b, "asf2").unwrap();
+        let on = obj(&mut w, r"dz\plants\tree\t_x.p3d", 100.0, 51.0);
+        obj(&mut w, r"dz\plants\tree\t_x.p3d", 100.0, 70.0);
+        obj(&mut w, r"dz\plants\tree\d_x_fallen.p3d", 100.0, 50.0);
+        obj(&mut w, r"dz\structures\a.p3d", 100.0, 50.0);
+        let db = ModelDb::new(std::env::temp_dir());
+        let objects: Vec<(u32, Obj)> = w.objects.iter().map(|(id, o)| (id, *o)).collect();
+        let infos = vec![ModelInfo::default(); w.objects.models.len()];
+        let houses = vec![false; infos.len()];
+        assert_eq!(plants_in_the_way(&w, &db, &objects, &infos, &houses), vec![(IssueKind::PlantOnRoad, on, [100.0, 51.0])]);
+        // On a bridge the road is not on the ground.
+        let edge = w.road_net.edges[0].id;
+        w.road_net.set_built(edge, Some(Default::default()), None);
+        assert!(plants_in_the_way(&w, &db, &objects, &infos, &houses).is_empty());
     }
 
     #[test]

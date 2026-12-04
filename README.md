@@ -28,7 +28,7 @@ generate forests and rivers, edit the server mission, then build the map and sta
 - **Key points** for named places on the map, compatible with Terrain Builder
 - **Map config**: the `CfgWorlds` entry of the map, with its base world, map grid, clutter, sea waves, atmosphere, ambient sound map, navmesh settings and main menu scenes
 - **Terrain Builder, DayZ Editor and 2D map export**: import Terrain Builder projects, built WRP worlds, DayZ Editor (`.dze`) and Object Spawner JSON (`cfggameplay.json`), and export a 2D player map PNG (up to full map resolution) with contours, roads, separate building footprints and tree/bush canopy, grid, and place names in a chosen font and size
-- **One-click build and test**: export, binarise with AddonBuilder and start a local server and client, after a **map check** that finds missing models and textures, floating, buried and doubled objects and more
+- **One-click build and test**: export, binarise with AddonBuilder and start a local server and client, after a **map check** that finds missing models and textures, floating, buried and doubled objects, plants growing in buildings and on roads, and more
 - **Everything in the mod**: the map's own surfaces and Central Economy, extra folders such as your own buildings, and signed PBOs
 - **Themes**: dark, light and others, one that follows Windows, your own colours and any accent colour
 - **Automatic backups** and a built-in updater
