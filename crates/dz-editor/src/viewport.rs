@@ -6551,7 +6551,11 @@ pub fn run_script(app: &mut App, ctx: &egui::Context) {
         "forestscale" if nums.len() >= 2 => (app.forest_tool.gen.project.scale_min, app.forest_tool.gen.project.scale_max) = (nums[0], nums[1]),
         // `clearings strength size`: clearings in the forest of the brush.
         "clearings" if nums.len() >= 2 => (app.forest_tool.gen.project.clearing_strength, app.forest_tool.gen.project.clearing_scale_m) = (nums[0] as f64, nums[1] as f64),
-        "undergrowth" => app.forest_tool.gen.layers = if arg.is_empty() { Vec::new() } else { vec![dz_core::library::ForestLayer { preset: arg, ..Default::default() }] },
+        // `undergrowth [per_ha] preset`: a further preset of the forest brush, with its density.
+        "undergrowth" => {
+            let (per_ha, preset) = arg.split_once(' ').and_then(|(n, p)| Some((n.parse().ok()?, p.to_string()))).unwrap_or((0.0, arg.clone()));
+            app.forest_tool.gen.layers = if preset.is_empty() { Vec::new() } else { vec![dz_core::library::ForestLayer { preset, density_per_ha: per_ha, ..Default::default() }] };
+        }
         // `forestground 3`: the forest brush paints surface layer 3 under its trees; `forestground` alone stops.
         "forestground" => {
             let name = nums.first().and_then(|i| app.doc.as_ref()?.world.layers.get(*i as usize)).map(|l| l.name.clone());

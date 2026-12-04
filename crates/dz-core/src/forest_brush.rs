@@ -171,6 +171,29 @@ pub fn edge_fate(g: &ForestGen, density_per_ha: f32, p: [f32; 2], depth: f32, no
     EdgeFate::Inside
 }
 
+/// What the edge and the rings of `g` need on top of a forest of `density_per_ha`: the same edge
+/// with only the plants that are missing, and how many of those to plant in a hectare. Their fate
+/// is that of [`edge_fate`], but none stays inside the forest. None when nothing is denser than
+/// the forest.
+pub fn edge_extra(g: &ForestGen, density_per_ha: f32) -> Option<(ForestGen, f32)> {
+    // 0 plants as many trees as fit.
+    if !g.project.edges.enabled || density_per_ha <= 0.0 {
+        return None;
+    }
+    let mut more = g.clone();
+    let mut most = 0f32;
+    for d in std::iter::once(&mut more.project.edges.density_per_ha).chain(more.rings.iter_mut().map(|r| &mut r.density_per_ha)) {
+        *d = (*d - density_per_ha).max(0.0);
+        most = most.max(*d);
+    }
+    (most > 0.0).then_some((more, most))
+}
+
+/// How far apart plants may stand to make `per_ha` of them fit, and at most `spacing`.
+pub fn fitting_spacing(spacing: f32, per_ha: f32) -> f32 {
+    spacing.min((4000.0 / per_ha.max(1.0)).sqrt())
+}
+
 /// Whether a plant of a further preset (undergrowth) at `p` stays: not beyond the line of the
 /// forest.
 pub fn layer_stays(g: &ForestGen, p: [f32; 2], depth: f32, noise: &Perlin) -> bool {
@@ -428,6 +451,24 @@ mod tests {
         let kept = ring.iter().filter(|f| **f == EdgeFate::Ring(0)).count();
         assert!((800..1200).contains(&kept), "{kept}");
         assert!(fates(31.0).iter().all(|f| *f == EdgeFate::Inside));
+    }
+
+    #[test]
+    fn a_dense_ring_gets_the_plants_the_forest_lacks() {
+        let mut g = edged();
+        g.project.edges.blend_inside_m = 0.0;
+        g.rings = vec![crate::library::ForestRing { preset: "Birches".into(), width_m: 20.0, density_per_ha: 500.0 }];
+        assert!(edge_extra(&g, 500.0).is_none() && edge_extra(&g, 0.0).is_none());
+        // The band has 100 a hectare, fewer than the forest: nothing is added there.
+        let (more, per_ha) = edge_extra(&g, 200.0).unwrap();
+        assert_eq!(per_ha, 300.0);
+        let noise = Perlin::new(1);
+        for i in 0..200 {
+            let p = [i as f32 * 0.37, i as f32 * 0.11];
+            assert_eq!(edge_fate(&more, per_ha, p, 5.0, &noise), EdgeFate::Gone);
+            assert_eq!(edge_fate(&more, per_ha, p, 20.0, &noise), EdgeFate::Ring(0));
+            assert_eq!(edge_fate(&more, per_ha, p, 31.0, &noise), EdgeFate::Inside);
+        }
     }
 
     #[test]

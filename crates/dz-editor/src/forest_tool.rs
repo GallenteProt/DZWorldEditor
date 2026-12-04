@@ -62,12 +62,22 @@ struct Session {
     mask: Option<u32>,
 }
 
+/// What a tree was planted as.
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    /// The forest itself.
+    Forest,
+    /// Only where its edge or a ring is denser than the forest.
+    Extra,
+    /// A further preset (undergrowth).
+    Layer(usize),
+}
+
 /// A tree of the forest being painted: as it was planted, and where it stands now, if it does.
 struct Tree {
     id: Option<u32>,
     base: Obj,
-    /// The further preset (undergrowth) it belongs to; None for the forest itself.
-    layer: Option<usize>,
+    part: Part,
 }
 
 /// The trees of the forest preset the brush plants; built again when the preset or the models
@@ -201,12 +211,14 @@ pub(crate) fn dab(app: &mut App, x: f32, z: f32, erase: bool) {
     let fresh_part = |p: [f32; 2]| (p[0] - x).hypot(p[1] - z) <= radius && near.iter().all(|c| (c[0] - p[0]).hypot(c[1] - p[1]) >= radius);
     // Trees of this forest its edge took away still hold their place, so painting over it again
     // does not fill the thinned edge back up.
-    let gone: Vec<([f32; 2], Option<usize>)> = app.forest_tool.session.trees.iter().filter(|t| t.id.is_none()).map(|t| ([t.base.x, t.base.z], t.layer)).filter(|(p, _)| (p[0] - x).hypot(p[1] - z) <= radius + 60.0).collect();
+    let gone: Vec<([f32; 2], Part)> = app.forest_tool.session.trees.iter().filter(|t| t.id.is_none()).map(|t| ([t.base.x, t.base.z], t.part)).filter(|(p, _)| (p[0] - x).hypot(p[1] - z) <= radius + 60.0).collect();
     // Trees standing in the new part of the circle already count towards its density, so a
-    // stroke over a forest does not plant it twice over.
-    let mut standing = gone.iter().filter(|(p, l)| l.is_none() && fresh_part(*p)).count();
-    world.objects.for_each_in(x - radius, z - radius, x + radius, z + radius, |_, o| {
-        if fresh_part([o.x, o.z]) && crate::viewport::is_plant(world.objects.model_path(o)) {
+    // stroke over a forest does not plant it twice over. Undergrowth and the extra plants of its
+    // edge are not trees of the forest, and only keep it off their own spot.
+    let lesser: HashSet<u32> = app.forest_tool.session.trees.iter().filter(|t| t.part != Part::Forest).filter_map(|t| t.id).collect();
+    let mut standing = gone.iter().filter(|(p, l)| *l == Part::Forest && fresh_part(*p)).count();
+    world.objects.for_each_in(x - radius, z - radius, x + radius, z + radius, |id, o| {
+        if !lesser.contains(&id) && fresh_part([o.x, o.z]) && crate::viewport::is_plant(world.objects.model_path(o)) {
             standing += 1;
         }
     });
@@ -225,28 +237,38 @@ pub(crate) fn dab(app: &mut App, x: f32, z: f32, erase: bool) {
         Some(d) => spots.into_iter().filter(|p| ground.test(&d.world.height, &maps, &noise, p[0], p[1])).collect(),
         None => return,
     };
-    let mut placed = 0usize;
-    for &p in &spots {
-        if placed >= want {
-            break;
-        }
-        let Some(doc) = &app.doc else { return };
-        let world = &doc.world;
-        if (slope < 90.0 && world.height.slope(p[0], p[1]) > slope) || fb::near_map_edge(g.project.edge_padding_m, world.meta.size_m(), p) || fb::in_clearing(g.project.clearing_strength, g.project.clearing_scale_m, seed, p) || !keep.free(app, p) {
-            continue;
-        }
-        let mut crowded = gone.iter().any(|(q, l)| l.is_none() && (q[0] - p[0]).hypot(q[1] - p[1]) < spacing);
-        world.objects.for_each_in(p[0] - spacing, p[1] - spacing, p[0] + spacing, p[1] + spacing, |_, o| {
-            crowded |= (o.x - p[0]).powi(2) + (o.z - p[1]).powi(2) < spacing * spacing;
-        });
-        if crowded {
-            continue;
-        }
-        app.place_counter = app.place_counter.wrapping_add(1);
-        let h = app.place_counter.wrapping_mul(2654435761);
-        let Some((model, size)) = main.pick_sized(h, g.project.scale_min, g.project.scale_max) else { return };
-        if plant(app, model, p, size, h, None) {
-            placed += 1;
+    // Then what an edge or ring denser than the forest needs; `shape` takes it away elsewhere.
+    let (edges, _) = edge_gen(app);
+    let extra = fb::edge_extra(&edges, density * 100.0).map_or(0.0, |e| e.1);
+    let there = app.forest_tool.session.trees.iter().filter(|t| t.part == Part::Extra && fresh_part([t.base.x, t.base.z])).count();
+    let owed = (extra * fresh / 10_000.0 - there as f32).max(0.0);
+    let more = owed.floor() as usize + usize::from(fb::chance([z, x]) < owed.fract());
+    let passes = [(Part::Forest, want, spacing), (Part::Extra, more, fb::fitting_spacing(spacing, density * 100.0 + extra))];
+    for (part, want, spacing) in passes {
+        let mut placed = 0usize;
+        for &p in &spots {
+            if placed >= want {
+                break;
+            }
+            let Some(doc) = &app.doc else { return };
+            let world = &doc.world;
+            if (slope < 90.0 && world.height.slope(p[0], p[1]) > slope) || fb::near_map_edge(g.project.edge_padding_m, world.meta.size_m(), p) || fb::in_clearing(g.project.clearing_strength, g.project.clearing_scale_m, seed, p) || !keep.free(app, p) {
+                continue;
+            }
+            let mut crowded = gone.iter().any(|(q, l)| *l == part && (q[0] - p[0]).hypot(q[1] - p[1]) < spacing);
+            world.objects.for_each_in(p[0] - spacing, p[1] - spacing, p[0] + spacing, p[1] + spacing, |id, o| {
+                let apart = if part == Part::Forest && lesser.contains(&id) { spacing.min(1.0) } else { spacing };
+                crowded |= (o.x - p[0]).powi(2) + (o.z - p[1]).powi(2) < apart * apart;
+            });
+            if crowded {
+                continue;
+            }
+            app.place_counter = app.place_counter.wrapping_add(1);
+            let h = app.place_counter.wrapping_mul(2654435761);
+            let Some((model, size)) = main.pick_sized(h, g.project.scale_min, g.project.scale_max) else { return };
+            if plant(app, model, p, size, h, part) {
+                placed += 1;
+            }
         }
     }
     // The further presets, such as undergrowth, in the same part of the circle.
@@ -257,15 +279,18 @@ pub(crate) fn dab(app: &mut App, x: f32, z: f32, erase: bool) {
         // Its plants standing in the new part already count, as the forest's own do.
         let Some(doc) = &app.doc else { return };
         let world = &doc.world;
-        let mut standing = gone.iter().filter(|(p, l)| *l == Some(li) && fresh_part(*p)).count();
-        world.objects.for_each_in(x - radius, z - radius, x + radius, z + radius, |_, o| {
-            if fresh_part([o.x, o.z]) && own.contains(world.objects.model_path(o)) {
+        // Trees of the forest itself do not, though they may be of the same species.
+        let part = Part::Layer(li);
+        let others: HashSet<u32> = app.forest_tool.session.trees.iter().filter(|t| t.part != part).filter_map(|t| t.id).collect();
+        let mut standing = gone.iter().filter(|(p, l)| *l == part && fresh_part(*p)).count();
+        world.objects.for_each_in(x - radius, z - radius, x + radius, z + radius, |id, o| {
+            if !others.contains(&id) && fresh_part([o.x, o.z]) && own.contains(world.objects.model_path(o)) {
                 standing += 1;
             }
         });
         let owed = (per_ha * fresh / 10_000.0 - standing as f32).max(0.0);
         let mut want = owed.floor() as usize + usize::from(fb::chance([x, z + li as f32]) < owed.fract());
-        let (gap, apart) = (layer.gap.max(0.0), (spacing * layer.spacing as f32).max(0.3));
+        let (gap, apart) = (layer.gap.max(0.0), (fb::fitting_spacing(spacing, per_ha) * layer.spacing as f32).max(0.3));
         let slope = layer.max_slope_deg as f32;
         for &p in spots.iter().rev() {
             if want == 0 {
@@ -277,11 +302,11 @@ pub(crate) fn dab(app: &mut App, x: f32, z: f32, erase: bool) {
                 continue;
             }
             let reach = gap.max(apart);
-            let mut crowded = gone.iter().any(|(q, l)| *l == Some(li) && (q[0] - p[0]).hypot(q[1] - p[1]) < apart);
-            world.objects.for_each_in(p[0] - reach, p[1] - reach, p[0] + reach, p[1] + reach, |_, o| {
+            let mut crowded = gone.iter().any(|(q, l)| *l == part && (q[0] - p[0]).hypot(q[1] - p[1]) < apart);
+            world.objects.for_each_in(p[0] - reach, p[1] - reach, p[0] + reach, p[1] + reach, |id, o| {
                 let d = (o.x - p[0]).hypot(o.z - p[1]);
                 let path = world.objects.model_path(o);
-                crowded |= (d < gap && crate::viewport::is_plant(path)) || (d < apart && own.contains(path));
+                crowded |= (d < gap && crate::viewport::is_plant(path)) || (d < apart && !others.contains(&id) && own.contains(path));
             });
             if crowded {
                 continue;
@@ -289,7 +314,7 @@ pub(crate) fn dab(app: &mut App, x: f32, z: f32, erase: bool) {
             app.place_counter = app.place_counter.wrapping_add(1);
             let h = app.place_counter.wrapping_mul(2654435761);
             let Some((model, size)) = brush.pick_sized(h, layer.scale_min, layer.scale_max) else { break };
-            if plant(app, model, p, size, h, Some(li)) {
+            if plant(app, model, p, size, h, part) {
                 want -= 1;
             }
         }
@@ -308,11 +333,11 @@ fn edge_reach(g: &ForestGen) -> f32 {
 }
 
 /// Plants one tree, turned at random, as part of the stroke and of the forest being painted.
-fn plant(app: &mut App, model: &str, p: [f32; 2], size: f32, seed: u32, layer: Option<usize>) -> bool {
+fn plant(app: &mut App, model: &str, p: [f32; 2], size: f32, seed: u32, part: Part) -> bool {
     let yaw = (seed.rotate_left(11) >> 7) as f32 / (u32::MAX >> 7) as f32 * 360.0;
     let Some((id, o)) = crate::viewport::insert_posed(app, model, p[0], p[1], None, yaw, size, false) else { return false };
     app.place_stroke.push((id, None, Some(o)));
-    app.forest_tool.session.trees.push(Tree { id: Some(id), base: o, layer });
+    app.forest_tool.session.trees.push(Tree { id: Some(id), base: o, part });
     true
 }
 
@@ -377,10 +402,8 @@ fn record(stroke: &mut Vec<(u32, Option<Obj>, Option<Obj>)>, id: u32, before: Op
     }
 }
 
-/// The trees of the forest being painted that stand in `area` (min x, min z, max x, max z), as the
-/// edge of everything painted so far wants them: inside, in the edge band (from an edge preset),
-/// or gone; a tree the edge took away comes back when more painting puts it inside again.
-fn shape(app: &mut App, area: [f32; 4]) {
+/// The options of the brush with the densities of its rings filled in, and the plants of each ring.
+fn edge_gen(app: &mut App) -> (ForestGen, Vec<Option<Arc<ForestBrush>>>) {
     let mut g = app.forest_tool.gen.clone();
     let per_ha = app.forest_tool.density * 100.0;
     g.rings.retain(|r| !r.preset.is_empty() && r.width_m > 0.0);
@@ -388,6 +411,16 @@ fn shape(app: &mut App, area: [f32; 4]) {
     for (r, brush) in g.rings.iter_mut().zip(&rings) {
         if r.density_per_ha <= 0.0 { r.density_per_ha = brush.as_ref().map_or(per_ha, |b| b.density_per_ha); }
     }
+    (g, rings)
+}
+
+/// The trees of the forest being painted that stand in `area` (min x, min z, max x, max z), as the
+/// edge of everything painted so far wants them: inside, in the edge band (from an edge preset),
+/// or gone; a tree the edge took away comes back when more painting puts it inside again.
+fn shape(app: &mut App, area: [f32; 4]) {
+    let (g, rings) = edge_gen(app);
+    let per_ha = app.forest_tool.density * 100.0;
+    let extra = fb::edge_extra(&g, per_ha);
     let edges: HashMap<String, Arc<ForestBrush>> = g.edge_presets.iter().filter(|e| !e.0.is_empty()).filter_map(|(n, _)| Some((n.clone(), forest_brush_named(app, n)?))).collect();
     let noise = dz_core::noise::Perlin::new(g.project.seed);
     let reach = edge_reach(&g);
@@ -398,7 +431,7 @@ fn shape(app: &mut App, area: [f32; 4]) {
     let dabs: Vec<([f32; 2], f32)> = session.dabs.iter().copied().chain(app.place_zone.iter().map(|c| (*c, radius))).collect();
     let depths = fb::ZoneDepth::around(&dabs, area, reach);
     let mut stroke = std::mem::take(&mut app.place_stroke);
-    let ours: HashSet<u32> = session.trees.iter().filter_map(|t| t.id).collect();
+    let mut ours: HashSet<u32> = session.trees.iter().filter_map(|t| t.id).collect();
     if let Some(doc) = app.doc.as_mut() {
         let world = &mut doc.world;
         for tree in &mut session.trees {
@@ -408,13 +441,17 @@ fn shape(app: &mut App, area: [f32; 4]) {
                 continue;
             }
             let depth = depths.at(p);
-            let fate = match tree.layer {
-                None => fb::edge_fate(&g, per_ha, p, depth, &noise),
-                Some(_) if fb::layer_stays(&g, p, depth, &noise) => EdgeFate::Inside,
-                Some(_) => EdgeFate::Gone,
+            let fate = match (tree.part, &extra) {
+                (Part::Forest, _) => fb::edge_fate(&g, per_ha, p, depth, &noise),
+                (Part::Extra, Some((g, per_ha))) => match fb::edge_fate(g, *per_ha, p, depth, &noise) {
+                    EdgeFate::Inside => EdgeFate::Gone,
+                    f => f,
+                },
+                (Part::Layer(_), _) if fb::layer_stays(&g, p, depth, &noise) => EdgeFate::Inside,
+                _ => EdgeFate::Gone,
             };
             // Next to trees that stood before, the forest goes on into them: no edge there.
-            let joined = fate != EdgeFate::Inside && {
+            let joined = fate != EdgeFate::Inside && (tree.part, fate) != (Part::Extra, EdgeFate::Gone) && {
                 let mut found = false;
                 world.objects.for_each_in(p[0] - reach, p[1] - reach, p[0] + reach, p[1] + reach, |other, q| {
                     found |= !ours.contains(&other) && (q.x - p[0]).hypot(q.z - p[1]) <= reach && crate::viewport::is_plant(world.objects.model_path(q));
@@ -422,6 +459,7 @@ fn shape(app: &mut App, area: [f32; 4]) {
                 found
             };
             let want: Option<Obj> = match (fate, joined) {
+                (_, true) if tree.part == Part::Extra => None,
                 (_, true) | (EdgeFate::Inside, _) => Some(b),
                 (EdgeFate::Gone, false) => None,
                 (EdgeFate::Edge | EdgeFate::Ring(_), false) => {
@@ -455,6 +493,7 @@ fn shape(app: &mut App, area: [f32; 4]) {
                 }
                 (_, None, Some(w)) => {
                     let id = world.objects.insert(w);
+                    ours.insert(id);
                     record(&mut stroke, id, None, Some(w));
                     tree.id = Some(id);
                 }
