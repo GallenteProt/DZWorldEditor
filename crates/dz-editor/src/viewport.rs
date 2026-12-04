@@ -1355,6 +1355,7 @@ fn begin_paint_or_sculpt(app: &mut App, p: V3, invert: bool, smooth: bool) {
             };
             let mut stroke = SculptStroke::begin(tool, brush, &doc.world, p[0], p[2]);
             if tool == SculptTool::SetHeight { stroke.target = height; }
+            (stroke.erosion.erode, stroke.erosion.deposit, stroke.talus) = (app.sculpt.erode, app.sculpt.deposit, app.sculpt.talus);
             stroke.shape = app.sculpt.shape; stroke.edge_noise = app.sculpt.noise;
             stroke.stamp = crate::brushes::stamp(&app.brushes, &app.sculpt.picture);
             stroke.spray = if app.sculpt.spray { app.sculpt.spray_density } else { 0.0 };
@@ -6036,6 +6037,26 @@ pub fn run_script(app: &mut App, ctx: &egui::Context) {
             theme::apply(ctx, app.settings.ui_scale, &app.settings.theme);
         }
         "bottom" => app.bottom = if arg == "output" { crate::app::BottomTab::Output } else if arg == "build" { crate::app::BottomTab::Build } else { crate::app::BottomTab::Content },
+        // erode x z seconds [radius]: a hydraulic erosion stroke held there; thermal with "slide".
+        "erode" | "slide" if nums.len() >= 3 => {
+            let tool = if cmd == "erode" { SculptTool::HydraulicErosion } else { SculptTool::ThermalErosion };
+            let brush = Brush { radius: nums.get(3).copied().unwrap_or(300.0), falloff: 0.5, strength: 10.0 };
+            let w = &mut app.doc.as_mut().unwrap().world;
+            let mut s = SculptStroke::begin(tool, brush, w, nums[0], nums[1]);
+            let started = std::time::Instant::now();
+            let dabs = (nums[2] * 30.0) as usize;
+            let mut area: Option<dz_core::terrain::Rect> = None;
+            for _ in 0..dabs {
+                if let Some(r) = s.apply(w, nums[0], nums[1], 1.0 / 30.0) { area = Some(area.map_or(r, |a| a.union(r))); }
+            }
+            eprintln!("ERODE {cmd} dabs={dabs} ms per dab={:.2}", started.elapsed().as_secs_f32() * 1000.0 / dabs.max(1) as f32);
+            if let (Some(r), Some(c)) = (area, s.finish()) {
+                app.doc.as_mut().unwrap().history.push("sculpt", c);
+                app.height_changed(r);
+            }
+        }
+        // sculpttool rain|slide: the erosion brush chosen in the Sculpt tab.
+        "sculpttool" => app.sculpt.tool = if arg == "slide" { SculptTool::ThermalErosion } else { SculptTool::HydraulicErosion },
         "sculpt" if nums.len() >= 2 => {
             let brush = Brush { radius: 200.0, falloff: 0.7, strength: 30.0 };
             let w = &mut app.doc.as_mut().unwrap().world;

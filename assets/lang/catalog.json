@@ -16663,5 +16663,20 @@
   "de": "Eigene",
   "pl": "Własny",
   "ru": "Свой"
+ },
+ "Landslide": {
+  "de": "Erdrutsch",
+  "pl": "Osuwisko",
+  "ru": "Оползень"
+ },
+ "Hydraulic erosion: rain washes gullies into the slopes under the brush and lays what it carries below them. Strength sets how hard it rains.": {
+  "de": "Hydraulische Erosion: Regen wäscht Rinnen in die Hänge unter dem Pinsel und lagert das Mitgeführte weiter unten ab. Die Stärke bestimmt, wie heftig es regnet.",
+  "pl": "Erozja wodna: deszcz żłobi rynny w zboczach pod pędzlem, a to, co niesie, osadza niżej. Siła ustala, jak mocno pada.",
+  "ru": "Водная эрозия: дождь промывает овраги на склонах под кистью и откладывает унесённое ниже. Сила задаёт, насколько сильно идёт дождь."
+ },
+ "Thermal erosion: ground steeper than the slope limit slides down under the brush. Strength sets how fast.": {
+  "de": "Thermische Erosion: Boden, der steiler als das Hanglimit ist, rutscht unter dem Pinsel ab. Die Stärke bestimmt, wie schnell.",
+  "pl": "Erozja termiczna: grunt bardziej stromy niż limit spadku osuwa się pod pędzlem. Siła ustala, jak szybko.",
+  "ru": "Термическая эрозия: грунт круче предельного уклона осыпается под кистью. Сила задаёт скорость."
  }
 }

@@ -2,7 +2,8 @@
 
 ![Sculpting terrain](screenshots/sculpt.jpg)
 
-Raise, Lower, Smooth, Flatten, Noise, Ramp, **Set height** and **Terrain holes**; the tools are
+Raise, Lower, Smooth, Flatten, Noise, Ramp, **Set height**, **Rain**, **Landslide** and
+**Terrain holes**; the tools are
 icons, and the tip says what each one does. **Set height** paints the ground to a height you copy
 from the map: right click the terrain (or Alt+click) to copy its height, then paint; the copied
 height can also be typed in. The brush is round, square,
@@ -10,6 +11,13 @@ diamond or a picture of your own, with radius, falloff, strength, edge noise and
 the tool, Shift smooths. `[` and `]` change the size, Shift+`[` and Shift+`]` the strength; with the
 wheel, Shift changes the size, Alt the strength and Ctrl the edge noise. These modifier keys can be
 changed in the keyboard shortcuts.
+
+**Rain** (hydraulic erosion) and **Landslide** (thermal erosion) wear down the ground under the
+brush, for example to make terrain shaped by hand look natural. Rain washes gullies into the slopes
+and lays what it carries below them; **Erosion rate** sets how much it digs and **Deposition** how
+much it leaves behind. Landslide lets ground steeper than the **Slope limit** slide down. Both work
+as long as the button is held, faster with more **Strength**, and each stroke is one step to undo.
+They are the same erosion as the generators, which wear down the whole map or whole shapes.
 
 Larger changes of the terrain are generators (terrain shape — including hills, mountains, highlands,
 moraine, islands, volcanic caldera, fjords, sand desert and karst — plus erosion and terraces) and
