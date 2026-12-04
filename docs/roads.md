@@ -156,13 +156,15 @@ road follows any curve and roads meet at any angle.
 * **Where the textures come from.** Roads between junctions, railways, signs, bridges and the walls
   of tunnels use the game's own files, named by their path; nothing is copied. The textures of
   junctions, end pieces and markings, and of the ground round tunnels, are made from the game's
-  textures and materials (Bohemia Interactive's, under the DayZ Public License): they are changed
-  (cut, scaled, mirrored, evened out, given edges that fade out) and packed into your map. Build
-  writes `NOTICE.txt` beside them, with the textures they come from, what was changed and the
-  licence, and packs it into the map too. The licence allows this for DayZ only and not for
-  commercial purposes, and asks that the changed textures stay under it: when you publish the map,
-  say so in its description too (for example, "Road junction textures are made from DayZ textures
-  by Bohemia Interactive, changed, under the DayZ Public License"), do not sell the map or access
-  to it, and do not put terms on these textures that the licence does not allow.
+  textures and materials: they are changed (cut, scaled, mirrored, evened out, given edges that
+  fade out) and packed into your map. The originals belong to Bohemia Interactive and are part of
+  the game, under its end user licence. Build writes `NOTICE.txt` beside the new textures, with the
+  textures they come from, what was changed and what they may be used for, and packs it into the
+  map too. Use them for DayZ only and not for commercial purposes: when you publish the map, say in
+  its description where they come from (for example, "Road junction textures are made from DayZ
+  textures by Bohemia Interactive, changed"), do not sell the map or access to it, and do not offer
+  the textures as your own or under a licence of your own. The editor does not give you any rights
+  to them: if you are not sure that you may share them, ask Bohemia Interactive before you publish
+  the map.
 
 [Back to the guide](guide.md)
