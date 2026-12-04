@@ -94,18 +94,18 @@ Pieces of roads, hidden objects and locked layers are left out.
 ## Place
 
 Choose a model in the Content Browser and click on the terrain, or drag models, presets or prefabs
-onto the map. Hovering in **Place one** mode or dragging from the Content Browser shows a live 3D
+onto the map. Hovering in **Places one** mode or dragging from the Content Browser shows a live 3D
 ghost preview of the object. Click an already-selected item in the Content Browser again to deselect
 it and return to a normal cursor.
 Turn on **Place on top of objects** (in the Place panel, the **Surface** button next to **Ground**
 in the toolbar, or `Shift+End`) to snap newly placed or dragged models directly onto roofs, floors,
 shelves or other objects instead of the ground.
-**Paint with a brush** places objects as you drag, with radius, spacing and **Density** (objects per 100 m² of the zone you paint). What you paint with the button held is one zone: each part of it gets its objects once, and holding still adds nothing more. **Skip spots taken by other objects** keeps the brush out of buildings and other larger objects. Random rotation, align to
+**Paints** (next to **Places one**) places objects as you drag, with radius, spacing and **Density** (objects per 100 m² of the zone you paint). What you paint with the button held is one zone: each part of it gets its objects once, and holding still adds nothing more. **Skip spots taken by other objects** keeps the brush out of buildings and other larger objects. Random rotation, align to
 slope and a scale range apply to every object placed: each object gets a random size in the range.
 An **object preset** places one of several models with its own settings; while one is chosen,
 **Rotation and size** shows and changes the preset's settings.
 
-**Turning before placing.** In **Place one** mode hold `Shift` over the view and move the mouse
+**Turning before placing.** In **Places one** mode hold `Shift` over the view and move the mouse
 sideways: no button is needed. The ghost stays where the cursor was when you pressed `Shift` and
 turns with the mouse. Hold `Alt` as well to turn it slowly, or `Ctrl` to turn it by the angle step.
 Click (with `Shift` still held) to place the object there with exactly that turn; let `Shift` go and
@@ -114,7 +114,7 @@ turn it, **Random rotation** turns off by itself, and the next objects (from a p
 too) are placed with the same turn. The **Rotation** field shows the turn and lets you type one.
 Tick **Random rotation** again to go back to random turns.
 
-**Placing precisely.** Hold `Alt` in **Place one** mode and the ghost follows the mouse five times
+**Placing precisely.** Hold `Alt` in **Places one** mode and the ghost follows the mouse five times
 slower, as objects do when you move them with `Alt`; a small ring shows where the cursor really is.
 Click with `Alt` held to place the object where the ghost is. Let `Alt` go and the cursor jumps to
 the ghost, so nothing moves.
@@ -132,7 +132,7 @@ The magnet button shows how it snaps, **Corners** or **Faces**; click that to ch
   of that side the ends line up. The side it lies against shows in red. When you move several
   objects at once they snap by corners.
 
-Snap works when you drag objects over the ground and for the ghost and the click in **Place one**.
+Snap works when you drag objects over the ground and for the ghost and the click in **Places one** mode.
 
 ![A wall turned flat against the next one by Snap in Faces mode; the side it lies against in red](screenshots/snap.jpg)
 

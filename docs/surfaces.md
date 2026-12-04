@@ -22,7 +22,7 @@ To check or lower the limit on an existing map, open `File > Project settings` a
 per tile** (changing the limit does not alter the mask on its own). Click **Check tiles** to find
 tiles over the limit and turn on **Highlight excess pixels** to mark the exact over-limit pixels in
 both the 2D and 3D views alongside the tile outlines. Under **Fix options**, choose how excess
-pixels are replaced (**Nearest kept surface**, **Most used surface on the tile**, or a specific
+pixels are replaced (**Nearest kept surface**, **Most used surface on tile**, or a specific
 **Layer**), mark surfaces as **Protect** or **Remove first** globally or for a single tile, and fix
 either **All tiles over the limit** or only the selected tile.
 

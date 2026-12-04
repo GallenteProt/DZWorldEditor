@@ -5,7 +5,7 @@
 ### New
 
 - **Generated roads (experimental).** Turn on **Edit > Settings > General > Show experimental features** and choose **Generated roads** at the top of the Roads panel. The editor makes its own road models, so a road follows any curve and roads meet at any angle. Classic and generated roads can be used on the same map.
-  - Draw roads **Live** or **By points**, or let **Route across terrain** find the way. Edit their points, mark several at once, round corners and raise roads together with their terrain.
+  - Draw roads **Live** or **By points**, or let **Route across terrain** find the way. A click with the **Select** tool shows a road in the Details, with a button to edit it. Edit its points, select several roads or points at once, round corners and raise roads together with their terrain.
   - Junctions are one seamless surface made from the game's road textures, and look the same in the game as in the editor.
   - Stop and give-way lines, arrows, pedestrian crossings, solid and dashed lines and pictures of your own can be painted on the roads. The game's traffic signs can be set where roads come in, and **Auto signs & signals** places signs, traffic lights, railway signals and crossing signs for the whole network.
   - **Terrain under the road** grades the ground, and each road is listed among the **Terrain modifiers**. Generators, baking into the satellite and the surface under objects work on these roads too.
@@ -41,8 +41,8 @@
 - **F1 now opens All commands.** Keyboard shortcuts moved to Shift+F1.
 - **Generated roads are experimental** and may still change. Check them in the game before you publish a map.
 - **Textures of generated junctions.** The textures of junctions, road ends, markings and the ground round tunnels are changed copies of DayZ textures, which belong to Bohemia Interactive. Use them for DayZ only and not for commercial purposes, and say where they come from in the description of a published map. Build writes `NOTICE.txt` beside them. If you are not sure that you may share them, ask Bohemia Interactive. See [Roads](https://mrkamil404.github.io/DZWorldEditor/roads#generated-roads-experimental).
-- Projects from 0.6.1 open in 0.7.0.
-- **Going back to 0.6.1:** a project saved in 0.7.0 opens there, but without generated roads, custom road types, road pictures, *Objects on bends* generators (the objects they placed stay) and forest rings and conditions. If 0.6.1 saves the project, these are lost, so keep a copy.
+- Projects from 0.6.1 open in 0.7.0. *Wrecks and road decals* laid on a polygon now use the roads inside it. In 0.6.1 they followed its outline, so look at them after you run them again.
+- **Going back to 0.6.1:** a project saved in 0.7.0 opens there, but without generated roads, custom road types, road pictures, *Objects on bends* generators (the objects they placed stay) and forest rings and conditions. If 0.6.1 saves the project, these are lost, so keep a copy. Road damage zones stay as they are until you run them again there: 0.6.1 lays the damage along the outline of the polygon.
 - Your library and `.dzwelib` files work in 0.6.1 without the *Objects on bends* presets. If 0.6.1 saves the library, those presets are lost.
 - **Team work:** everyone should update to 0.7.0. Version 0.6.1 leaves generated roads, custom road types and *Objects on bends* generators out of a merge.
 

@@ -13,7 +13,7 @@ const pageDescriptions: Record<string, string> = {
   'index.md': DEFAULT_DESC,
   'guide.md': 'Complete guide to DZ World Editor: interface layout, 3D and 2D views, tools, map config, map check, and one-click PBO build and play.',
   'real-places.md': 'Generate a playable DayZ map from any real place on Earth using satellite orthophotos, elevation data, and OpenStreetMap — no API key needed.',
-  'objects.md': 'Place, snap objects to each other, rotate, scale, and brush DayZ models from your P:\\ drive, paint forests with the Forest brush, build prefabs, and lay rows of walls and fences.',
+  'objects.md': 'Place, find, snap objects to each other, rotate, scale, and brush DayZ models from your P:\\ drive, paint forests with the Forest brush, build prefabs, and lay rows of walls and fences.',
   'terrain.md': 'Non-destructive DayZ terrain sculpting: brushes, terrain holes, procedural heightmaps, hydraulic and thermal erosion, terraces, and terrain stamps.',
   'surfaces.md': 'Paint DayZ surface masks within per-tile engine limits, derive masks from satellite imagery, and configure custom CfgSurfaces and layer materials.',
   'roads.md': 'Build DayZ roads and railways from vanilla Chernarus, Livonia, Sakhal, and Takistan parts with embankments, bridges, crossroads, and roundabouts, or generate roads with junctions at any angle.',
