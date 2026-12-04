@@ -208,7 +208,7 @@ const features: FeatureCard[] = [
     title: 'Objects, Prefabs & Rows',
     category: 'Place',
     color: 'var(--dz-kind-model)',
-    desc: 'Searchable P:\\ model library, transform gizmos, angle & surface snapping, snapping objects to each other by corners or faces, turning before placing, brush placement, prefabs, and a copy gizmo for rows of walls and fences.',
+    desc: 'Searchable P:\\ model library, transform gizmos, angle & surface snapping, snapping objects to each other by corners or faces, turning before placing, brush placement, finding and changing many objects at once, prefabs, and a copy gizmo for rows of walls and fences.',
     link: '/objects',
     linkLabel: 'Objects Guide',
   },
@@ -288,7 +288,8 @@ const shortcuts = [
   { keys: 'W / E / R / T', action: 'Move, rotate, scale and copy-row gizmos' },
   { keys: 'F7', action: 'Run map check, export and Build PBOs' },
   { keys: 'F5', action: 'Build and Play in a local DayZDiag server & client' },
-  { keys: 'F1 / F2', action: 'Edit keyboard shortcuts / show current tool keys' },
+  { keys: 'F1 / F2', action: 'Find and run any command / show current tool keys' },
+  { keys: 'Ctrl+Shift+F', action: 'Find objects by model, layer, ground and size, and select them' },
   { keys: 'F11', action: 'Toggle fullscreen viewport' },
 ]
 
