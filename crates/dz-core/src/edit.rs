@@ -649,6 +649,8 @@ pub struct MaskStroke {
     pub shape: BrushShape,
     /// Paints only over this surface.
     pub only_on: Option<u8>,
+    /// Paints only where the ground meets conditions; [`MaskStroke::read_ground`] before each dab.
+    pub ground: Option<crate::analysis::GroundMask>,
     /// Keeps tiles within the project's surface limit.
     pub guard: Option<crate::mask_limit::TileGuard>,
     /// A picture in place of the shape; it paints where it is lighter than mid grey.
@@ -659,10 +661,13 @@ pub struct MaskStroke {
     pub dt: f32,
     /// Counts the dabs, so every one sprays other dots.
     pub dab: u32,
+    /// Something was painted so far.
+    pub painted: bool,
+    /// Some ground under the brush met its conditions so far.
+    pub met: bool,
 }
 
 impl MaskStroke {
-    /// `hardness` breaks the edge up with noise so surfaces do not meet on a clean circle.
     /// The pixels of the mask a dab at (x, z) can touch, its middle and its radius in pixels.
     pub fn dab_area(mask: &MaskMap, size_m: f32, x: f32, z: f32, radius: f32) -> Option<(Rect, [f32; 2], f32)> {
         let px = mask.width as f32 / size_m;
@@ -676,6 +681,15 @@ impl MaskStroke {
         Some((Rect { x0: x0 as usize, y0: y0 as usize, x1: x1 as usize, y1: y1 as usize }, [cx, cy], rp))
     }
 
+    /// Reads the ground under the dab about to be laid at (x, z), when the stroke has conditions.
+    pub fn read_ground(&mut self, w: &World, x: f32, z: f32, radius: f32) {
+        let size = w.meta.size_m();
+        if let (Some(g), Some((r, _, _))) = (&mut self.ground, Self::dab_area(&w.mask, size, x, z, radius)) {
+            g.prepare(&w.height, size, r);
+        }
+    }
+
+    /// `scatter` breaks the edge up with noise so surfaces do not meet on a clean circle.
     pub fn apply(&mut self, mask: &mut MaskMap, size_m: f32, x: f32, z: f32, radius: f32, layer: u8, scatter: f32) -> Option<Rect> {
         let (r, [cx, cy], rp) = Self::dab_area(mask, size_m, x, z, radius)?;
         self.snapshot.capture(&mask.data, mask.width, mask.height, r);
@@ -697,6 +711,10 @@ impl MaskStroke {
                 if !inside || (chance < 1.0 && speckle(xp, y, self.dab) >= chance) {
                     continue;
                 }
+                if self.ground.as_ref().is_some_and(|g| !g.allows(xp, y)) {
+                    continue;
+                }
+                self.met = true;
                 let at = y * mask.width + xp;
                 if mask.data[at] == layer || self.only_on.is_some_and(|l| l != mask.data[at]) {
                     continue;
@@ -705,6 +723,7 @@ impl MaskStroke {
                     continue;
                 }
                 mask.data[at] = layer;
+                self.painted = true;
             }
         }
         Some(r)
@@ -938,6 +957,23 @@ mod tests {
         assert!(once > 50 && once < 400, "{once}");
         for _ in 0..40 { m.apply(&mut w.mask, size, 1000.0, 1000.0, 40.0, 3, 0.0); }
         assert!(covered(&w) > 1400, "{}", covered(&w));
+    }
+    #[test]
+    fn a_brush_with_conditions_paints_only_where_they_hold() {
+        use crate::analysis::{Conditions, GroundMask};
+        let mut w = mound();
+        let size = w.meta.size_m();
+        let top = Conditions { height: Some([150.0, 500.0]), ..Default::default() };
+        let ground = GroundMask::new(top, Default::default(), w.mask.width, w.mask.height);
+        let mut m = MaskStroke { ground: Some(ground), ..Default::default() };
+        for x in [1000.0, 1100.0] {
+            m.read_ground(&w, x, 1000.0, 200.0);
+            m.apply(&mut w.mask, size, x, 1000.0, 200.0, 3, 0.0).unwrap();
+        }
+        // The mound is over 150 m within 110 m of its middle, and flat ground lies round it.
+        for (x, z, painted) in [(1000.0, 1000.0, true), (1100.0, 1000.0, true), (900.0, 1000.0, true), (1125.0, 1000.0, false), (1000.0, 1125.0, false), (1000.0, 1090.0, true), (1250.0, 1000.0, false)] {
+            assert_eq!(w.mask.sample(x, z, size) == 3, painted, "{x} {z}");
+        }
     }
     #[test]
     fn mask_stroke_paints_and_undoes() {

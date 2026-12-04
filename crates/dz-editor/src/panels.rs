@@ -1453,6 +1453,9 @@ fn paint_mode(app: &mut App, ui: &mut egui::Ui) {
             let w = ui.available_width();
             theme::surface_pick(ui, "only_on", &mut app.paint.only_on, Some((None, t("(any surface)"))), &names, &pics, |i, _| Some(i), w);
         });
+        let mut conditions = std::mem::take(&mut app.paint.conditions);
+        crate::brush_ground::panel(app, ui, &mut conditions);
+        app.paint.conditions = conditions;
         theme::check_row(ui, &mut app.paint.into_modifier, t("Paint into a modifier")).on_hover_text(t("Strokes go into a mask modifier, which can be hidden, erased from or deleted, and which merges cleanly in team work when each person paints in their own. Off: strokes go straight onto the mask, under the modifiers."));
         if app.paint.into_modifier {
             let target = app.doc.as_ref().and_then(|d| app.paint.target.and_then(|id| d.world.mask_mods.modifiers.iter().find(|m| m.id == id && m.kind == dz_core::maskmod::MaskKind::Strokes)).map(|m| m.name.clone()));

@@ -4744,6 +4744,11 @@
   "pl": "Jak daleko fala wbiega na brzeg i się cofa; MaxWave w grze to 0,25 m.",
   "ru": "Как далеко волна набегает на берег и обратно; MaxWave в игре — 0,25 м."
  },
+ "How high the ground lies, in metres above 0.": {
+  "de": "Wie hoch der Boden liegt, in Metern über 0.",
+  "pl": "Jak wysoko leży grunt, w metrach nad 0.",
+  "ru": "Высота земли в метрах над 0."
+ },
  "How high the highest part of the stamp rises; less than 0 turns it upside down.": {
   "de": "Wie hoch der höchste Teil des Stempels aufragt; unter 0 kehrt ihn um.",
   "pl": "Jak wysoko wznosi się najwyższa część stempla; poniżej 0 odwraca go.",
@@ -4773,6 +4778,11 @@
   "de": "Wie viel Wasser sich sammeln muss, damit ein Lauf beginnt: höher ergibt weniger, größere.",
   "pl": "Ile wody musi się zebrać, żeby zaczął się ciek: wyżej daje mniej, ale większych.",
   "ru": "Сколько воды должно собраться, чтобы начался водоток: больше значение — меньше, но крупнее."
+ },
+ "How steep the ground is: 0 flat, 90 a wall.": {
+  "de": "Wie steil der Boden ist: 0 flach, 90 eine Wand.",
+  "pl": "Jak stromy jest grunt: 0 to płasko, 90 to ściana.",
+  "ru": "Насколько крутая земля: 0 — ровно, 90 — стена."
  },
  "How well someone lying, kneeling and standing on it is seen": {
   "de": "Wie gut man liegend, kniend und stehend darauf gesehen wird",
@@ -6104,10 +6114,20 @@
   "pl": "Brak pasujących skrótów.",
   "ru": "Подходящих ярлыков нет."
  },
+ "Nothing was painted: no ground here meets the conditions of the brush": {
+  "de": "Nichts wurde gemalt: Kein Boden hier erfüllt die Bedingungen des Pinsels",
+  "pl": "Nic nie namalowano: żaden grunt w tym miejscu nie spełnia warunków pędzla",
+  "ru": "Ничего не нарисовано: земля здесь не соответствует условиям кисти"
+ },
  "Only the shortcut goes; the folder it leads to stays.": {
   "de": "Nur die Verknüpfung wird entfernt; der Ordner, zu dem sie führt, bleibt.",
   "pl": "Znika tylko skrót; folder, do którego prowadzi, zostaje.",
   "ru": "Удаляется только ярлык; папка, на которую он ведёт, остаётся."
+ },
+ "Paint only where": {
+  "de": "Nur malen, wo",
+  "pl": "Maluj tylko tam, gdzie",
+  "ru": "Рисовать только там, где"
  },
  "Project": {
   "de": "Projekt",
@@ -6123,6 +6143,11 @@
   "de": "Schütze Oberflächen, die erhalten bleiben sollen, oder markiere Oberflächen zum vorrangigen Entfernen.",
   "pl": "Chroń powierzchnie, które chcesz zachować, lub oznacz powierzchnie do usunięcia w pierwszej kolejności.",
   "ru": "Сначала защитите поверхности, которые хотите сохранить, или отметьте те, что нужно убрать."
+ },
+ "Ragged edges": {
+  "de": "Ausgefranste Ränder",
+  "pl": "Postrzępione brzegi",
+  "ru": "Неровные края"
  },
  "Remove first": {
   "de": "Zuerst entfernen",
@@ -6168,6 +6193,11 @@
   "de": "Geländeübersicht",
   "pl": "Podsumowanie terenu",
   "ru": "Сводка по рельефу"
+ },
+ "The number on the right is the ground under the cursor.": {
+  "de": "Die Zahl rechts gilt für den Boden unter dem Mauszeiger.",
+  "pl": "Liczba po prawej to grunt pod kursorem.",
+  "ru": "Число справа — земля под курсором."
  },
  "Tile grid": {
   "de": "Kachelraster",

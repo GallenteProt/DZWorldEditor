@@ -608,48 +608,39 @@ impl World {
     }
 
     /// [`Self::sat_clone_dab`] with the colour read where `map` takes each pixel: moved, turned
-    /// and scaled. With `match_colour` the copy takes on the average colour of the place it is
-    /// painted on, so a patch from elsewhere blends in, as a healing brush does.
+    /// and scaled.
     pub fn sat_clone_dab_mapped(&mut self, id: u32, center: [f32; 2], brush: &CloneBrush, source: Option<&RgbImage>, map: &SourceMap, match_colour: bool) -> Option<PixelRect> {
-        let at = self.sat.position(id)?;
         let (w, h) = self.satellite.as_ref().map(|s| (s.width, s.height))?;
-        let r = brush.radius.max(0.5);
-        let (x0, y0) = ((center[0] - r).floor().max(0.0) as usize, (center[1] - r).floor().max(0.0) as usize);
-        let (x1, y1) = (((center[0] + r).ceil() as usize).min(w.saturating_sub(1)), ((center[1] + r).ceil() as usize).min(h.saturating_sub(1)));
-        if x0 > x1 || y0 > y1 || center[0] + r < 0.0 || center[1] + r < 0.0 {
-            return None;
-        }
+        self.sat_clone(id, &dab_pixels(center, brush, w, h), source, map, match_colour)
+    }
+
+    /// Copies onto the pixels `(x, y, strength 0..255)` of the satellite, into modifier `id`. With
+    /// `match_colour` the copy takes on the average colour of the place it is painted on, so a
+    /// patch from elsewhere blends in, as a healing brush does.
+    pub fn sat_clone(&mut self, id: u32, pixels: &[(usize, usize, u32)], source: Option<&RgbImage>, map: &SourceMap, match_colour: bool) -> Option<PixelRect> {
+        let at = self.sat.position(id)?;
         // The colours are read before anything is written, so a source under the brush is not smeared.
         let mut dabs: Vec<(usize, usize, [f32; 3], u32)> = Vec::new();
         let (mut here, mut there, mut weight) = ([0f64; 3], [0f64; 3], 0f64);
         {
             let img = source.or(self.satellite.as_ref())?;
             let shown = self.satellite.as_ref()?;
-            for y in y0..=y1 {
-                for x in x0..=x1 {
-                    let d = ((x as f32 + 0.5 - center[0]).powi(2) + (y as f32 + 0.5 - center[1]).powi(2)).sqrt() / r;
-                    if d >= 1.0 {
-                        continue;
+            for &(x, y, a) in pixels {
+                let Some(c) = sample_image(img, map.apply([x as f32 + 0.5, y as f32 + 0.5])) else { continue };
+                if match_colour {
+                    let o = (y * shown.width + x) * 3;
+                    let k = a as f64;
+                    for i in 0..3 {
+                        here[i] += shown.data[o + i] as f64 * k;
+                        there[i] += c[i] as f64 * k;
                     }
-                    let edge = if brush.hardness >= 0.999 { 1.0 } else { 1.0 - ((d - brush.hardness) / (1.0 - brush.hardness)).clamp(0.0, 1.0) };
-                    let a = (brush.opacity.clamp(0.0, 1.0) * edge * edge * (3.0 - 2.0 * edge) * 255.0) as u32;
-                    if a == 0 {
-                        continue;
-                    }
-                    let s = map.apply([x as f32 + 0.5, y as f32 + 0.5]);
-                    let Some(c) = sample_image(img, s) else { continue };
-                    if match_colour {
-                        let o = (y * shown.width + x) * 3;
-                        let k = a as f64;
-                        for i in 0..3 {
-                            here[i] += shown.data[o + i] as f64 * k;
-                            there[i] += c[i] as f64 * k;
-                        }
-                        weight += k;
-                    }
-                    dabs.push((x, y, c, a));
+                    weight += k;
                 }
+                dabs.push((x, y, c, a));
             }
+        }
+        if dabs.is_empty() {
+            return None;
         }
         // The copy moved by the difference of the averages under the brush.
         let shift: [f32; 3] = if match_colour && weight > 0.0 { std::array::from_fn(|i| ((here[i] - there[i]) / weight) as f32) } else { [0.0; 3] };
@@ -730,30 +721,16 @@ impl World {
     pub fn sat_erase_dab(&mut self, id: u32, center: [f32; 2], brush: &CloneBrush) -> Option<PixelRect> {
         let at = self.sat.position(id)?;
         let (w, h) = self.satellite.as_ref().map(|s| (s.width, s.height))?;
-        let r = brush.radius.max(0.5);
-        let (x0, y0) = ((center[0] - r).floor().max(0.0) as usize, (center[1] - r).floor().max(0.0) as usize);
-        let (x1, y1) = (((center[0] + r).ceil() as usize).min(w.saturating_sub(1)), ((center[1] + r).ceil() as usize).min(h.saturating_sub(1)));
-        if x0 > x1 || y0 > y1 || center[0] + r < 0.0 || center[1] + r < 0.0 {
-            return None;
-        }
         let mut keys = BTreeSet::new();
-        for y in y0..=y1 {
-            for x in x0..=x1 {
-                let d = ((x as f32 + 0.5 - center[0]).powi(2) + (y as f32 + 0.5 - center[1]).powi(2)).sqrt() / r;
-                if d >= 1.0 {
-                    continue;
-                }
-                let edge = if brush.hardness >= 0.999 { 1.0 } else { 1.0 - ((d - brush.hardness) / (1.0 - brush.hardness)).clamp(0.0, 1.0) };
-                let a = (brush.opacity.clamp(0.0, 1.0) * edge * edge * (3.0 - 2.0 * edge) * 255.0) as u32;
-                let key = ((x / TILE) as u16, (y / TILE) as u16);
-                let Some(tile) = self.sat.modifiers[at].tiles.get_mut(&key) else { continue };
-                let p = ((y % TILE) * TILE + x % TILE) * 4 + 3;
-                if a == 0 || tile[p] == 0 {
-                    continue;
-                }
-                Arc::make_mut(tile)[p] = (tile[p] as u32 * (255 - a) / 255) as u8;
-                keys.insert(key);
+        for (x, y, a) in dab_pixels(center, brush, w, h) {
+            let key = ((x / TILE) as u16, (y / TILE) as u16);
+            let Some(tile) = self.sat.modifiers[at].tiles.get_mut(&key) else { continue };
+            let p = ((y % TILE) * TILE + x % TILE) * 4 + 3;
+            if tile[p] == 0 {
+                continue;
             }
+            Arc::make_mut(tile)[p] = (tile[p] as u32 * (255 - a) / 255) as u8;
+            keys.insert(key);
         }
         if keys.is_empty() {
             return None;

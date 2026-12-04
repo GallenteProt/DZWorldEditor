@@ -1332,11 +1332,14 @@ fn begin_paint_or_sculpt(app: &mut App, p: V3, invert: bool, smooth: bool) {
                 app.paint.target = Some(id);
                 app.mask_mod_stroke = Some(crate::app::MaskModStroke { id, before, erase: false });
             }
+            let Some(size) = app.doc.as_ref().map(|d| (d.world.mask.width, d.world.mask.height)) else { return };
+            let conditions = app.paint.conditions.clone();
+            let ground = crate::brush_ground::mask(app, &conditions, size.0, size.1);
             let Some(doc) = &mut app.doc else { return };
             let guard = dz_core::mask_limit::TileGuard::new(&doc.world);
             let stamp = crate::brushes::stamp(&app.brushes, &app.paint.picture);
             let spray = if app.paint.spray { app.paint.spray_density } else { 0.0 };
-            app.mask_stroke = Some(MaskStroke { shape: app.paint.shape, only_on: app.paint.only_on.map(|l| l as u8), guard: Some(guard), stamp, spray, ..Default::default() });
+            app.mask_stroke = Some(MaskStroke { shape: app.paint.shape, only_on: app.paint.only_on.map(|l| l as u8), ground, guard: Some(guard), stamp, spray, ..Default::default() });
         }
         Mode::Landscape => {
             let brush = Brush { radius: app.sculpt.radius, falloff: app.sculpt.falloff, strength: app.sculpt.strength };
@@ -1365,6 +1368,44 @@ fn begin_paint_or_sculpt(app: &mut App, p: V3, invert: bool, smooth: bool) {
     }
 }
 
+/// Lays the surface brush at (x, z), as the stroke in progress says. True while there is one.
+fn paint_dab(app: &mut App, x: f32, z: f32, dt: f32) -> bool {
+    let into = app.mask_mod_stroke.as_ref().map(|m| (m.id, m.erase));
+    if let Some((id, true)) = into {
+        let d = app.doc.as_mut().unwrap();
+        let size = d.world.meta.size_m();
+        let r = MaskStroke::dab_area(&d.world.mask, size, x, z, app.paint.radius).and_then(|(_, c, rp)| d.world.mask_erase_into(id, c, rp));
+        if let Some(r) = r {
+            app.mask_recomposed(r);
+        }
+        return true;
+    } else if let Some(mut s) = app.mask_stroke.take() {
+        s.dt = dt;
+        let d = app.doc.as_mut().unwrap();
+        let size = d.world.meta.size_m();
+        // Into a modifier: the mask of the dab's area as it was, to see what changed.
+        let area = into.and_then(|_| MaskStroke::dab_area(&d.world.mask, size, x, z, app.paint.radius)).map(|(a, _, _)| {
+            let w = d.world.mask.width;
+            let before: Vec<u8> = (a.y0..=a.y1).flat_map(|y| d.world.mask.data[y * w + a.x0..=y * w + a.x1].iter().copied()).collect();
+            (a, before)
+        });
+        s.read_ground(&d.world, x, z, app.paint.radius);
+        let r = s.apply(&mut d.world.mask, size, x, z, app.paint.radius, app.paint.layer as u8, app.paint.scatter);
+        app.mask_stroke = Some(s);
+        match (into, area, r) {
+            (Some((id, _)), Some((a, before)), Some(_)) => {
+                if let Some(r) = d.world.mask_paint_into(id, a, &before) {
+                    app.mask_recomposed(r);
+                }
+            }
+            (_, _, Some(r)) => app.mask_changed(r),
+            _ => {}
+        }
+        return true;
+    }
+    false
+}
+
 fn finish_strokes(app: &mut App) {
     if let (Some(s), Some(doc)) = (app.stroke.take(), app.doc.as_mut()) {
         if let Some(c) = s.finish() {
@@ -1373,6 +1414,16 @@ fn finish_strokes(app: &mut App) {
     }
     let into = app.mask_mod_stroke.take();
     if let (Some(s), Some(doc)) = (app.mask_stroke.take(), app.doc.as_mut()) {
+        // Nothing was painted: no step to undo, and no new modifier left empty.
+        if !s.painted {
+            if let Some(m) = into {
+                doc.world.mask_mods.modifiers = m.before;
+            }
+            if s.ground.is_some() && !s.met {
+                crate::brush_ground::warn_nothing(app);
+            }
+            return;
+        }
         // A stroke into a modifier is undone by the modifiers as they were.
         let change = match &into {
             Some(m) => Some(Change::MaskMods(m.before.clone())),
@@ -2560,36 +2611,7 @@ fn tool_input(app: &mut App, ctx: &egui::Context, resp: &egui::Response, v: &Vie
                     }
                     ctx.request_repaint();
                 }
-                let into = app.mask_mod_stroke.as_ref().map(|m| (m.id, m.erase));
-                if let Some((id, true)) = into {
-                    let d = app.doc.as_mut().unwrap();
-                    let size = d.world.meta.size_m();
-                    let r = MaskStroke::dab_area(&d.world.mask, size, h[0], h[2], app.paint.radius).and_then(|(_, c, rp)| d.world.mask_erase_into(id, c, rp));
-                    if let Some(r) = r {
-                        app.mask_recomposed(r);
-                    }
-                    ctx.request_repaint();
-                } else if let Some(mut s) = app.mask_stroke.take() {
-                    s.dt = dt;
-                    let d = app.doc.as_mut().unwrap();
-                    let size = d.world.meta.size_m();
-                    // Into a modifier: the mask of the dab's area as it was, to see what changed.
-                    let area = into.and_then(|_| MaskStroke::dab_area(&d.world.mask, size, h[0], h[2], app.paint.radius)).map(|(a, _, _)| {
-                        let w = d.world.mask.width;
-                        let before: Vec<u8> = (a.y0..=a.y1).flat_map(|y| d.world.mask.data[y * w + a.x0..=y * w + a.x1].iter().copied()).collect();
-                        (a, before)
-                    });
-                    let r = s.apply(&mut d.world.mask, size, h[0], h[2], app.paint.radius, app.paint.layer as u8, app.paint.scatter);
-                    app.mask_stroke = Some(s);
-                    match (into, area, r) {
-                        (Some((id, _)), Some((a, before)), Some(_)) => {
-                            if let Some(r) = d.world.mask_paint_into(id, a, &before) {
-                                app.mask_recomposed(r);
-                            }
-                        }
-                        (_, _, Some(r)) => app.mask_changed(r),
-                        _ => {}
-                    }
+                if paint_dab(app, h[0], h[2], dt) {
                     ctx.request_repaint();
                 }
             }
@@ -6054,6 +6076,23 @@ pub fn run_script(app: &mut App, ctx: &egui::Context) {
                 app.doc.as_mut().unwrap().history.push("sculpt", c);
                 app.height_changed(r);
             }
+        }
+        // brushground {"slope":[0,10]}: the conditions of the surface and satellite brushes.
+        "brushground" => match serde_json::from_str::<dz_core::analysis::Conditions>(&arg) {
+            Ok(c) => (app.paint.conditions, app.sat.conditions) = (c.clone(), c),
+            Err(e) => eprintln!("BRUSHGROUND {e}"),
+        },
+        // paintstroke layer radius x z [x z ...]: a stroke of the surface brush.
+        "paintstroke" if nums.len() >= 4 => {
+            (app.mode, app.paint.layer, app.paint.radius) = (Mode::Paint, nums[0] as usize, nums[1]);
+            let started = std::time::Instant::now();
+            begin_paint_or_sculpt(app, [nums[2], 0.0, nums[3]], false, false);
+            let ready = started.elapsed();
+            for p in nums[2..].chunks_exact(2) {
+                paint_dab(app, p[0], p[1], 1.0 / 30.0);
+            }
+            finish_strokes(app);
+            eprintln!("PAINTSTROKE start={ready:?} all={:?} status={}", started.elapsed(), app.status);
         }
         // sculpttool rain|slide: the erosion brush chosen in the Sculpt tab.
         "sculpttool" => app.sculpt.tool = if arg == "slide" { SculptTool::ThermalErosion } else { SculptTool::HydraulicErosion },

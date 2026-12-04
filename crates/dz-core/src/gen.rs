@@ -659,6 +659,7 @@ pub fn build_biome_rules_for(layers: &[crate::world::SurfaceLayer], sea: f32, bi
                 water_dist: r.water_dist,
                 road_dist: r.road_dist,
                 edge_noise: r.edge_noise,
+                ..Default::default()
             },
         });
     }
@@ -803,7 +804,7 @@ pub fn auto_paint(w: &World, rules: &[PaintRule], seed: u64, area: Option<&crate
                 if h < r.min_height || h > r.max_height || s < r.min_slope || s > r.max_slope {
                     continue;
                 }
-                if !r.conditions.test(&maps, &edge, wx, wz) {
+                if !r.conditions.test(&w.height, &maps, &edge, wx, wz) {
                     continue;
                 }
                 if r.noise_scale > 0.0 {
@@ -896,7 +897,7 @@ pub fn scatter(w: &mut World, rule: &ScatterRule, area: Option<&crate::shapes::P
         if !layers.is_empty() && !layers.contains(&(w.mask.sample(x, z, size) as usize)) {
             continue;
         }
-        if !rule.conditions.test(&maps, &edge, x, z) {
+        if !rule.conditions.test(&w.height, &maps, &edge, x, z) {
             continue;
         }
         let key = ((x / cell).floor() as i32, (z / cell).floor() as i32);

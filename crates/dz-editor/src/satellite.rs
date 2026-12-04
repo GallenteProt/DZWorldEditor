@@ -22,6 +22,10 @@ struct Stroke {
     erase: bool,
     /// An adjust stroke: the colour each pixel had when it first reached it.
     adjust: Option<HashMap<usize, [u8; 3]>>,
+    /// Where the conditions of the brush let it paint.
+    ground: Option<dz_core::analysis::GroundMask>,
+    /// Something was painted so far.
+    painted: bool,
     last: [f32; 2],
 }
 
@@ -46,6 +50,8 @@ impl SatBrush {
 
 pub struct SatTool {
     pub brush: SatBrush,
+    /// Every brush paints only on ground that meets these.
+    pub conditions: dz_core::analysis::Conditions,
     /// What the adjust brush does to the colours.
     pub adjust: Adjust,
     /// How far the adjust brush blurs, in metres; 0 for not at all.
@@ -130,7 +136,7 @@ pub struct SatTool {
 
 impl Default for SatTool {
     fn default() -> Self {
-        Self { brush: SatBrush::Clone, adjust: Adjust::default(), blur: 0.0, colour: [122, 104, 78], blend: BlendMode::Tint, fill_layer: None, correct_whole: true, correcting: None, feather: 3.0, line_width: 4.0, radius: 8.0, hardness: 0.5, opacity: 1.0, from_file: false, file: None, source: None, aligned: true, anchor: None, turn: 0.0, scale: 1.0, match_colour: false, active: None, view_center: [0.0; 2], view_scale: 0.0, preview: None, revision: 0, stroke: None, bake_plants: false, bake_roads: false, bake_selection: true, bake_water: false, bake_decals: false, bake_above_ground: true, bake_blend: 0.35, blending: false, water_ocean: true, water_parts: true, water_above_ground: true, water_keep_above: true, water_foam: true, water_style: dz_core::satmod::WaterStyle::Natural, water_blend: 0.15, gen: Default::default(), gen_colours: Vec::new(), gen_whole: true, gen_mpp: 1.0, classify: Default::default(), classify_whole: true, class_small: None, class_view: ClassifyView::default() }
+        Self { brush: SatBrush::Clone, conditions: Default::default(), adjust: Adjust::default(), blur: 0.0, colour: [122, 104, 78], blend: BlendMode::Tint, fill_layer: None, correct_whole: true, correcting: None, feather: 3.0, line_width: 4.0, radius: 8.0, hardness: 0.5, opacity: 1.0, from_file: false, file: None, source: None, aligned: true, anchor: None, turn: 0.0, scale: 1.0, match_colour: false, active: None, view_center: [0.0; 2], view_scale: 0.0, preview: None, revision: 0, stroke: None, bake_plants: false, bake_roads: false, bake_selection: true, bake_water: false, bake_decals: false, bake_above_ground: true, bake_blend: 0.35, blending: false, water_ocean: true, water_parts: true, water_above_ground: true, water_keep_above: true, water_foam: true, water_style: dz_core::satmod::WaterStyle::Natural, water_blend: 0.15, gen: Default::default(), gen_colours: Vec::new(), gen_whole: true, gen_mpp: 1.0, classify: Default::default(), classify_whole: true, class_small: None, class_view: ClassifyView::default() }
     }
 }
 
@@ -200,6 +206,13 @@ fn brush_modifier(app: &mut App) -> Option<u32> {
     Some(id)
 }
 
+/// Where the conditions of the brush let it paint on the satellite; `None` for everywhere.
+fn brush_ground(app: &mut App) -> Option<dz_core::analysis::GroundMask> {
+    let (w, h) = app.doc.as_ref()?.world.satellite.as_ref().map(|s| (s.width, s.height))?;
+    let conditions = app.sat.conditions.clone();
+    crate::brush_ground::mask(app, &conditions, w, h)
+}
+
 /// Takes the colour of the satellite at a point of the map for the colour brush.
 pub fn pick_colour(app: &mut App, x: f32, z: f32) {
     let Some((p, _)) = pixel_of(app, x, z) else { return };
@@ -256,7 +269,7 @@ pub fn begin_stroke(app: &mut App, x: f32, z: f32, erase: bool) {
             return;
         };
         let before = d.world.sat.modifiers.clone();
-        app.sat.stroke = Some(Stroke { id, before, map: SourceMap::shift([0, 0]), erase: true, adjust: None, last: [f32::NAN; 2] });
+        app.sat.stroke = Some(Stroke { id, before, map: SourceMap::shift([0, 0]), erase: true, adjust: None, ground: None, painted: false, last: [f32::NAN; 2] });
         continue_stroke(app, x, z);
         return;
     }
@@ -267,7 +280,8 @@ pub fn begin_stroke(app: &mut App, x: f32, z: f32, erase: bool) {
         }
         let Some(before) = app.doc.as_ref().map(|d| d.world.sat.modifiers.clone()) else { return };
         let Some(id) = brush_modifier(app) else { return };
-        app.sat.stroke = Some(Stroke { id, before, map: SourceMap::shift([0, 0]), erase: false, adjust: Some(HashMap::new()), last: [f32::NAN; 2] });
+        let ground = brush_ground(app);
+        app.sat.stroke = Some(Stroke { id, before, map: SourceMap::shift([0, 0]), erase: false, adjust: Some(HashMap::new()), ground, painted: false, last: [f32::NAN; 2] });
         continue_stroke(app, x, z);
         return;
     }
@@ -293,7 +307,8 @@ pub fn begin_stroke(app: &mut App, x: f32, z: f32, erase: bool) {
         app.sat.anchor = Some((p, source));
     }
     let Some(map) = map_for(&app.sat, p) else { return };
-    app.sat.stroke = Some(Stroke { id, before, map, erase: false, adjust: None, last: [f32::NAN; 2] });
+    let ground = brush_ground(app);
+    app.sat.stroke = Some(Stroke { id, before, map, erase: false, adjust: None, ground, painted: false, last: [f32::NAN; 2] });
     continue_stroke(app, x, z);
 }
 
@@ -311,17 +326,22 @@ pub fn continue_stroke(app: &mut App, x: f32, z: f32) -> bool {
     let mut touched: Option<PixelRect> = None;
     let mut last = from;
     if let Some(d) = app.doc.as_mut() {
+        let (w, h) = d.world.satellite.as_ref().map_or((0, 0), |s| (s.width, s.height));
         for i in 1..=steps {
             let k = if stroke.last[0].is_nan() { 1.0 } else { i as f32 * spacing / length.max(1e-6) };
             let c = [from[0] + (p[0] - from[0]) * k, from[1] + (p[1] - from[1]) * k];
             last = c;
             let r = if stroke.erase {
                 d.world.sat_erase_dab(stroke.id, c, &brush)
-            } else if let Some(before) = &mut stroke.adjust {
-                let (w, h) = d.world.satellite.as_ref().map_or((0, 0), |s| (s.width, s.height));
-                d.world.sat_paint(stroke.id, &dz_core::satmod::dab_pixels(c, &brush, w, h), &paint_op(&app.sat, per_metre), before)
             } else {
-                d.world.sat_clone_dab_mapped(stroke.id, c, &brush, file.as_deref(), &stroke.map, app.sat.match_colour)
+                let mut pixels = dz_core::satmod::dab_pixels(c, &brush, w, h);
+                if let Some(g) = &mut stroke.ground {
+                    g.keep(&d.world.height, d.world.meta.size_m(), &mut pixels);
+                }
+                match &mut stroke.adjust {
+                    Some(before) => d.world.sat_paint(stroke.id, &pixels, &paint_op(&app.sat, per_metre), before),
+                    None => d.world.sat_clone(stroke.id, &pixels, file.as_deref(), &stroke.map, app.sat.match_colour),
+                }
             };
             if let Some(r) = r {
                 touched = Some(touched.map_or(r, |t| t.union(r)));
@@ -331,6 +351,7 @@ pub fn continue_stroke(app: &mut App, x: f32, z: f32) -> bool {
     if steps > 0 {
         stroke.last = last;
     }
+    stroke.painted |= touched.is_some();
     app.sat.stroke = Some(stroke);
     match touched {
         Some(r) => {
@@ -344,6 +365,12 @@ pub fn continue_stroke(app: &mut App, x: f32, z: f32) -> bool {
 pub fn finish_stroke(app: &mut App) {
     let Some(stroke) = app.sat.stroke.take() else { return };
     if let Some(d) = app.doc.as_mut() {
+        // Nothing met the conditions of the brush: no step to undo, and no empty modifier.
+        if stroke.ground.is_some() && !stroke.painted {
+            d.world.sat.modifiers = stroke.before;
+            crate::brush_ground::warn_nothing(app);
+            return;
+        }
         let label = if stroke.erase { "Erase strokes" } else if stroke.adjust.is_some() { if app.sat.brush == SatBrush::Colour { "Colour brush" } else { "Adjust brush" } } else { "Clone brush" };
         d.history.push(t(label), Change::Satellite(stroke.before));
     }
@@ -879,7 +906,7 @@ fn preview(app: &mut App, ui: &mut egui::Ui) {
     painter.rect_stroke(rect, 2.0, egui::Stroke::new(1.0f32, crate::theme::pal().outline), egui::StrokeKind::Inside);
 }
 
-/// Size, softness and strength of the brush, shared by both brushes.
+/// Size, softness and strength of the brush and where it paints, shared by all the brushes.
 fn brush_size_rows(app: &mut App, ui: &mut egui::Ui) {
     row(ui, &t("Radius"), |ui| {
         ui.add(crate::theme::ValueField::new(&mut app.sat.radius, 0.5..=500.0).logarithmic(true).suffix(" m"));
@@ -890,6 +917,9 @@ fn brush_size_rows(app: &mut App, ui: &mut egui::Ui) {
     row(ui, &t("Opacity"), |ui| {
         ui.add(crate::theme::ValueField::new(&mut app.sat.opacity, 0.05..=1.0));
     });
+    let mut conditions = std::mem::take(&mut app.sat.conditions);
+    crate::brush_ground::panel(app, ui, &mut conditions);
+    app.sat.conditions = conditions;
 }
 
 /// The modifier of `kind` the strokes go on into, and a way to start a new one.
@@ -994,7 +1024,7 @@ fn colour_panel(app: &mut App, ui: &mut egui::Ui) {
 /// Fills the selected shapes, or those of a layer, with the current brush: polygons inside,
 /// lines as a band along them.
 fn fill_section(app: &mut App, ui: &mut egui::Ui) {
-    ui.collapsing(t("Fill shapes"), |ui| {
+    crate::theme::subsection(ui, &t("Fill shapes"), false, |ui| {
         ui.weak(t("Lays the brush over whole shapes at once: inside polygons, along lines as a band. Fields, clearings, field tracks."));
         shapes_row(app, ui, "sat_fill_layer");
         row(ui, &t("Soft edge m"), |ui| { ui.add(crate::theme::ValueField::new(&mut app.sat.feather, 0.0..=40.0)); });
@@ -1172,11 +1202,21 @@ pub fn fill_shapes(app: &mut App) {
         return;
     }
     let (feather, strength, op) = (app.sat.feather * per_metre, app.sat.opacity, paint_op(&app.sat, per_metre));
+    // The conditions of the brush hold for fills too.
+    let ground = brush_ground(app).zip(app.doc.as_ref().map(|d| (d.world.height.clone(), d.world.meta.size_m())));
     let label = t("Fill shapes");
     app.spawn(label.clone(), move |job| {
         job.stage("Fill shapes");
-        let pixels = dz_core::satmod::shape_pixels(&polygons, &lines, feather, strength, w, h);
+        let mut pixels = dz_core::satmod::shape_pixels(&polygons, &lines, feather, strength, w, h);
+        let inside = !pixels.is_empty();
+        if let Some((mut g, (height, size))) = ground {
+            g.keep(&height, size, &mut pixels);
+        }
         Ok(Box::new(move |app: &mut App| {
+            if inside && pixels.is_empty() {
+                crate::brush_ground::warn_nothing(app);
+                return;
+            }
             let Some(before) = app.doc.as_ref().map(|d| d.world.sat.modifiers.clone()) else { return };
             let Some(id) = brush_modifier(app) else { return };
             let Some(d) = app.doc.as_mut() else { return };

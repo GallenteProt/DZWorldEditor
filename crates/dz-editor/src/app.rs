@@ -162,6 +162,8 @@ pub struct PaintSettings {
     pub spray_density: f32,
     /// Paint only over this surface.
     pub only_on: Option<usize>,
+    /// Paint only on ground that meets these.
+    pub conditions: dz_core::analysis::Conditions,
     /// The next click takes the surface under the cursor.
     pub picking: bool,
     /// Strokes go into a mask modifier, as those of the satellite brushes do, rather than
@@ -558,6 +560,8 @@ pub struct App {
     pub sat: crate::satellite::SatTool,
     /// The tool that stamps a surface under objects.
     pub mask_tool: crate::maskmods::MaskTool,
+    /// What the conditions of the surface and satellite brushes are tested on.
+    pub ground: crate::brush_ground::GroundMaps,
     pub place: PlaceSettings,
     pub forest_tool: crate::forest_tool::ForestTool,
     pub line: LineSettings,
@@ -781,7 +785,8 @@ impl App {
             shading3: Shading::Lit, shading2: Shading::Lit, wireframe: false, show_objects: true, show_grass: true, show_proxies: false, proxies: Default::default(), show_shadows: true, surface_catalog, step_sounds, surface_edit: None, material_edit: None, last_click: None, clutter_layers: Vec::new(), clutter_models: Vec::new(), show_water: true, show_lines: true, show_road_markers: true,
             show_land_grid: false, show_tile_grid: false, show_contours: false, synthetic_modifiers: Default::default(), view_hovered: false, view_hovered_last: false, brushes: crate::brushes::load_all(), contour_interval: 10.0, camera_under: false, select_whole: true, whole: None, road_guard: (u64::MAX, 0), hole_tool: false, hole_radius: 2.0, hole_before: None, holes_seen: 0, bottom: BottomTab::Content,
             sculpt: SculptSettings { tool: SculptTool::Raise, radius: 60.0, falloff: 0.6, strength: 10.0, shape: Default::default(), noise: 0.0, picture: None, spray: false, spray_density: 0.08, height: None, erode: 0.3, deposit: 0.3, talus: 35.0, resize_size: 2048, resize_smooth: true, resize_confirm: false },
-            paint: PaintSettings { layer: 0, radius: 15.0, scatter: 0.3, shape: Default::default(), picture: None, spray: false, spray_density: 0.08, only_on: None, picking: false, into_modifier: true, target: None },
+            ground: Default::default(),
+            paint: PaintSettings { layer: 0, radius: 15.0, scatter: 0.3, shape: Default::default(), picture: None, spray: false, spray_density: 0.08, only_on: None, conditions: Default::default(), picking: false, into_modifier: true, target: None },
             place: PlaceSettings { model: None, random_yaw: true, scale_min: 1.0, scale_max: 1.0, align: false, brush: false, brush_radius: 20.0, brush_spacing: 4.0, brush_density: 2.0, brush_avoid: false, preset: None, prefab: None, pool: Vec::new(), auto_pad: false, pad_falloff: 8.0, pad_margin: 1.0, pad_follow: false, snap_surface: false, yaw: 0.0, turned: false, brush_max_slope: 90.0 }, forest_tool: Default::default(),
             line: LineSettings { points: Vec::new(), action: LineAction::Road, family: "asf2".into(), grade: true, fence_model: String::new(), fence_spacing: 4.0, route: true, routing: Default::default(), rail_routing: dayz_road_tool::document::RoutingSettings::rail(), grade_width: 9.0, grade_falloff: 12.0, grading: Default::default(), extend: None, extend_only: true, selected_route: None, selected_point: None, point_drag: None, typed: None, forbidden: None, draw: Default::default(), crossroad_model: String::new(), crossroad_armed: false, roundabout_diameter: 40.0, roundabout_armed: false, roundabout: None, live_keep: true }, live: Default::default(), road_parts: Default::default(), net: Default::default(),
             stroke: None, mask_stroke: None, mask_mod_stroke: None,
@@ -1558,6 +1563,7 @@ impl App {
     pub fn tick(&mut self) {
         self.keep_flow();
         self.keep_density();
+        crate::brush_ground::keep(self);
         self.sync_game_surfaces();
         self.warn_foreign_edits();
         let mut messages = Vec::new();
