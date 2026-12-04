@@ -7964,11 +7964,6 @@
   "pl": "Stawia preset {0}",
   "ru": "Ставит пресет {0}"
  },
- "Places with wrecks along roads: a jam of cars in a lane, a crash, or a car left on the verge, with stains under them; and cracks, patches and tyre marks on the road. Drop it on a road, or on the map for all roads.": {
-  "de": "Stellen mit Wracks entlang der Straßen: ein Stau auf einer Spur, ein Unfall oder ein am Bankett zurückgelassenes Auto, mit Flecken darunter; dazu Risse, Flicken und Reifenspuren auf der Straße. Ziehe ihn auf eine Straße oder auf die Karte für alle Straßen.",
-  "pl": "Miejsca z wrakami wzdłuż dróg: korek aut na pasie, kolizja albo auto porzucone na poboczu, z plamami pod nimi; do tego pęknięcia, łaty i ślady opon na drodze. Upuść go na drogę albo na mapę dla wszystkich dróg.",
-  "ru": "Места с обломками вдоль дорог: пробка из машин на полосе, авария или машина на обочине с пятнами под ними; а также трещины, заплаты и следы шин на дороге. Перетащите на дорогу или на карту для всех дорог."
- },
  "Places {0}": {
   "de": "Setzt {0}",
   "pl": "Stawia {0}",
@@ -16678,5 +16673,60 @@
   "de": "Thermische Erosion: Boden, der steiler als das Hanglimit ist, rutscht unter dem Pinsel ab. Die Stärke bestimmt, wie schnell.",
   "pl": "Erozja termiczna: grunt bardziej stromy niż limit spadku osuwa się pod pędzlem. Siła ustala, jak szybko.",
   "ru": "Термическая эрозия: грунт круче предельного уклона осыпается под кистью. Сила задаёт скорость."
+ },
+ "Road damage zone: light": {
+  "de": "Straßenschadenszone: leicht",
+  "pl": "Strefa zniszczeń dróg: lekka",
+  "ru": "Зона разрушения дорог: лёгкая"
+ },
+ "Road damage zone: medium": {
+  "de": "Straßenschadenszone: mittel",
+  "pl": "Strefa zniszczeń dróg: średnia",
+  "ru": "Зона разрушения дорог: средняя"
+ },
+ "Road damage zone: heavy": {
+  "de": "Straßenschadenszone: schwer",
+  "pl": "Strefa zniszczeń dróg: ciężka",
+  "ru": "Зона разрушения дорог: тяжёлая"
+ },
+ "Debris": {
+  "de": "Trümmer",
+  "pl": "Gruz",
+  "ru": "Обломки"
+ },
+ "Nearest to the middle m": {
+  "de": "Am nächsten zur Mitte m",
+  "pl": "Najbliżej środka m",
+  "ru": "Ближе всего к середине, м"
+ },
+ "Furthest from the middle m": {
+  "de": "Am weitesten von der Mitte m",
+  "pl": "Najdalej od środka m",
+  "ru": "Дальше всего от середины, м"
+ },
+ "Nothing was placed in the zone: is there a road inside it?": {
+  "de": "In der Zone wurde nichts platziert: Liegt eine Straße darin?",
+  "pl": "Nic nie postawiono w strefie: czy jest w niej droga?",
+  "ru": "В зоне ничего не размещено: есть ли в ней дорога?"
+ },
+ "Places with wrecks along roads: a jam of cars in a lane, a crash, or a car left on the verge, with stains under them; cracks, patches and tyre marks on the road; and debris round it. Drop it on a road, on the map for all roads, or on a polygon to make a damage zone of the roads inside it.": {
+  "de": "Stellen mit Wracks entlang der Straßen: ein Stau auf einer Spur, ein Unfall oder ein am Rand liegen gelassenes Auto, mit Flecken darunter; Risse, Flicken und Reifenspuren auf der Straße und Trümmer ringsum. Auf eine Straße ziehen, auf die Karte für alle Straßen oder auf ein Polygon, um aus den Straßen darin eine Schadenszone zu machen.",
+  "pl": "Miejsca z wrakami wzdłuż dróg: korek aut na pasie, kolizja albo auto zostawione na poboczu, z plamami pod nimi; pęknięcia, łaty i ślady opon na jezdni oraz gruz wokół niej. Upuść na drogę, na mapę dla wszystkich dróg albo na wielokąt, aby zrobić strefę zniszczeń z dróg wewnątrz niego.",
+  "ru": "Места с обломками машин вдоль дорог: пробка на полосе, авария или брошенная на обочине машина, с пятнами под ними; трещины, заплатки и следы шин на дороге и мусор вокруг неё. Перетащите на дорогу, на карту для всех дорог или на многоугольник, чтобы сделать зону разрушения из дорог внутри него."
+ },
+ "On the roads inside the shape {0}": {
+  "de": "Auf den Straßen in der Form {0}",
+  "pl": "Na drogach wewnątrz kształtu {0}",
+  "ru": "На дорогах внутри фигуры {0}"
+ },
+ "On the roads inside the polygons of the layer {0}": {
+  "de": "Auf den Straßen in den Polygonen der Ebene {0}",
+  "pl": "Na drogach wewnątrz wielokątów warstwy {0}",
+  "ru": "На дорогах внутри многоугольников слоя {0}"
+ },
+ "This is a line, so the damage lies along it. For a damage zone draw a polygon.": {
+  "de": "Dies ist eine Linie, daher liegen die Schäden daran entlang. Für eine Schadenszone ein Polygon zeichnen.",
+  "pl": "To jest linia, więc zniszczenia leżą wzdłuż niej. Aby zrobić strefę zniszczeń, narysuj wielokąt.",
+  "ru": "Это линия, поэтому повреждения лежат вдоль неё. Для зоны разрушения нарисуйте многоугольник."
  }
 }

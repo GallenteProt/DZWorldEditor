@@ -1303,6 +1303,8 @@ pub struct MeshData {
     pub water: bool,
     /// Lies flat on the ground (or, when it does not `conform`, on another model) and is blended over it.
     pub decal: bool,
+    /// The surface of a road lying on the ground: drawn under the decals laid on it.
+    pub road: bool,
 }
 
 pub const IMPOSTOR_SIZE: i32 = 192;
@@ -1346,6 +1348,7 @@ struct Model {
     triangles: u32,
     conform: bool,
     decal: bool,
+    road: bool,
     /// How far over the ground a decal is drawn besides its own height: more for smaller ones.
     decal_lift: f32,
     water: bool,
@@ -2584,7 +2587,7 @@ impl Renderer {
         let size = m.vertices.len() * 4 + m.indices.len() * 4;
         self.gpu_bytes += size;
         let used = self.now();
-        self.models.insert(m.key, Model { vao, vbo, ebo, batches, batch_pass, batch_inv, passes, triangles, conform: m.conform, decal: m.decal, decal_lift, water: m.water, textures: held, bytes: size, used });
+        self.models.insert(m.key, Model { vao, vbo, ebo, batches, batch_pass, batch_inv, passes, triangles, conform: m.conform, decal: m.decal, road: m.road, decal_lift, water: m.water, textures: held, bytes: size, used });
         Ok(())
     }
 
@@ -3116,7 +3119,10 @@ impl Renderer {
             gl.uniform_1_f32(cut_u.as_ref(), 0.0);
             gl.uniform_3_f32(top_u.as_ref(), -1.0, 0.0, 0.0);
             // Solid surfaces first, then what blends over them: decals, glass and overlays, water.
-            for pass in [PASS_OPAQUE, PASS_DECAL, PASS_BLEND, PASS_WATER] {
+            // Roads on the ground blend into it before anything else does, so that the decals
+            // laid on them show, as in the game.
+            let layers = [(PASS_OPAQUE, None), (PASS_DECAL, Some(true)), (PASS_BLEND, Some(true)), (PASS_DECAL, Some(false)), (PASS_BLEND, Some(false)), (PASS_WATER, None)];
+            for (pass, roads) in layers {
                 if pass != PASS_OPAQUE {
                     gl.enable(glow::BLEND);
                     gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
@@ -3131,6 +3137,9 @@ impl Renderer {
                 gl.uniform_1_i32(decal_u.as_ref(), (pass == PASS_DECAL || pass == PASS_BLEND) as i32);
                 for (key, first, count) in f.objects.groups.iter() {
                     let Some(m) = self.models.get(key) else { continue };
+                    if roads.is_some_and(|r| m.road != r) {
+                        continue;
+                    }
                     if pass == PASS_OPAQUE {
                         stats.triangles += m.triangles as u64 * *count as u64;
                         stats.mesh_instances += *count;

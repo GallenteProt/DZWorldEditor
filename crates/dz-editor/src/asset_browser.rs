@@ -87,6 +87,8 @@ fn categories(g: Group) -> &'static [&'static str] {
 fn generator_category(kind: &dz_core::library::GeneratorKind) -> usize {
     use dz_core::library::GeneratorKind as K;
     match kind {
+        // The wrecks and decals set up as a damage zone are laid on areas, unlike the plain ones.
+        K::Wrecks(g) if g.zone => 2,
         K::Terrain(_) | K::Erosion(_) | K::ThermalErosion { .. } | K::Terraces { .. } | K::LineTerrain(_) => 0,
         K::Forest(_) | K::SurfacePaint { .. } => 1,
         K::Settlement(_) | K::Scatter(_) | K::Area(_) | K::Remove(_) | K::GridArea(_) => 2,
@@ -2991,4 +2993,19 @@ fn event_group_menu(ui: &mut egui::Ui, app: &App, prefab: u64, acts: &mut Vec<Ac
             });
         }
     });
+}
+
+#[cfg(test)]
+mod category_tests {
+    use super::*;
+
+    #[test]
+    fn road_damage_zones_are_with_the_generators_that_fill_areas() {
+        let all = dz_core::library::built_in_generators();
+        let folder = |name: &str| categories(Group::BuiltInGenerators)[generator_category(&all.iter().find(|g| g.name == name).unwrap().kind)];
+        for level in ["light", "medium", "heavy"] {
+            assert_eq!(folder(&format!("Road damage zone: {level}")), "Objects in areas");
+        }
+        assert_eq!(folder("Wrecks and road decals"), "Objects along lines");
+    }
 }
