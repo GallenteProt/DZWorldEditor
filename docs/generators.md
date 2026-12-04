@@ -121,7 +121,8 @@ vanilla layers for you.
   wrecks** turns them all (for models that face another way), and the random turn of cars in a
   jam and on the verge can be set. **Most metres from the middle** limits how far decals lie from
   the middle of the road, and **Keep decals inside the road** keeps wide ones nearer the middle so
-  their edges stay on the road.
+  their edges stay on the road. **Debris** throws rubble and other models beside the road: how many
+  **Per km**, **Nearest to the middle m** and **Furthest from the middle m**.
 * **Things round buildings** dresses the buildings already on the map by their kind: woodpiles,
   bins and kennels at houses, pallets, barrels and tyres at works, sandbags and crates at military
   buildings, hay and logs at farms. Some stand against the walls, along them, the others free

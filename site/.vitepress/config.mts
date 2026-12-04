@@ -16,7 +16,7 @@ const pageDescriptions: Record<string, string> = {
   'objects.md': 'Place, snap objects to each other, rotate, scale, and brush DayZ models from your P:\\ drive, paint forests with the Forest brush, build prefabs, and lay rows of walls and fences.',
   'terrain.md': 'Non-destructive DayZ terrain sculpting: brushes, terrain holes, procedural heightmaps, hydraulic and thermal erosion, terraces, and terrain stamps.',
   'surfaces.md': 'Paint DayZ surface masks within per-tile engine limits, derive masks from satellite imagery, and configure custom CfgSurfaces and layer materials.',
-  'roads.md': 'Build DayZ roads and railways from vanilla Chernarus, Livonia, Sakhal, and Takistan parts with embankments, bridges, crossroads, and roundabouts.',
+  'roads.md': 'Build DayZ roads and railways from vanilla Chernarus, Livonia, Sakhal, and Takistan parts with embankments, bridges, crossroads, and roundabouts, or generate roads with junctions at any angle.',
   'shapes.md': 'Draw and import polygons, polylines, points, and Terrain Builder compatible key points to drive generators and surface masks.',
   'satellite.md': 'Bake objects, roads, decals, and realistic water with depth shading and shoreline foam into the DayZ satellite image, plus clone brush tools.',
   'generators.md': 'Use built-in procedural generators for forests, rivers, ponds, coasts, fields, settlements, fences, and power lines, and share .dzwelib packages.',

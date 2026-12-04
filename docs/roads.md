@@ -142,9 +142,10 @@ road follows any curve and roads meet at any angle.
   advance markers at road–rail crossings. Every slot uses a visual 3D preview picker covering
   built-in presets, vanilla signs on `P:\` and custom `.p3d` models added in **Road catalog > Road
   signs**.
-* **Terrain Builder export**: exporting objects (`File > Export files`) or ticking **Write Terrain
-  Builder source files** in Build includes generated roads, bridges, tunnels, railways and signs in
-  the `.txt` object list and writes a `.tml` template library ready to import into Terrain Builder.
+* **Terrain Builder export**: exporting objects (**File > Export**, with **Include generated roads**
+  ticked) or **Build > Export with Terrain Builder sources** puts generated roads, bridges, tunnels,
+  railways and signs in the `.txt` object list and writes a `.tml` template library ready to import
+  into Terrain Builder.
 * **Build (F7)** writes the models and the textures made for their junctions, end pieces and markings
   (corners, paving, fading road ends, paint and pictures, each with a material that makes the light
   fall on them as on the roads) into `P:\<map>\generated_roads`,
