@@ -39,6 +39,11 @@ road follows any curve and roads meet at any angle.
   the marked point (or the road when no point is marked). The selected road's type can be changed.
   Click a junction's point to set its **Corner radius** (for all its corners, or for each one on its
   own) and the lines where its roads enter. At any other point, **Bend** sets how wide the road bends.
+* A click on a generated road with the **Select** tool shows it in the Details, with **Edit route**
+  and **Delete route**.
+* **Several roads at once**: Shift+click adds a road to the selected ones, or takes it out. With a
+  double click it adds the road from junction to junction. The road type, the railway settings, the
+  terrain under the road and deleting then work on all of them.
 * **Several points at once**: Shift+click marks more points, and so does a box drawn from an empty
   place. A double click on a road (or **Select the whole road**) selects it from junction to
   junction. Moving, raising and deleting then work on all of it.

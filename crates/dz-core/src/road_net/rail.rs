@@ -22,6 +22,11 @@ pub fn is_rail(family: &str) -> bool {
     dayz_road_tool::rails::is_track_family(family)
 }
 
+/// Crushed stone of the gravel ballast. It must be an opaque texture: the alpha of terrain ones
+/// (`cp_gravel_ca`) is their relief, which on a model makes them see-through.
+const GRAVEL: &str = "dz\\structures\\ruins\\data\\rubble_rock_co.paa";
+const GRAVEL_NORMAL: &str = "dz\\structures\\ruins\\data\\rubble_rock_nohq.paa";
+
 /// Ballast surface presets: `(id, label)`.
 pub const BALLASTS: &[(&str, &str)] = &[
     ("gravel", "Crushed gravel"),
@@ -239,7 +244,7 @@ impl RailSpec {
             "rubble" => "dz\\structures\\data\\dirt\\rubble02_co.paa",
             "dirt" => "dz\\structures\\data\\dirt\\ground_01_co.paa",
             "concrete" => "dz\\structures\\data\\concrete\\concrete_dirty_co.paa",
-            _ => "dz\\surfaces\\data\\terrain\\cp_gravel_ca.paa",
+            _ => GRAVEL,
         };
         RoadStyle {
             width: (self.ballast_bot_half * 2.0) as f32,
@@ -305,11 +310,11 @@ impl RailSkins {
             ),
             _ => b.skin_files(
                 "rail_ballast_gravel",
-                "dz\\surfaces\\data\\terrain\\cp_gravel_ca.paa",
-                "dz\\surfaces\\data\\terrain\\cp_gravel_nopx.paa",
+                GRAVEL,
+                GRAVEL_NORMAL,
                 "dz\\structures\\data\\detailmaps\\concrete_rough_dt.paa",
                 "dz\\structures\\data\\detailmaps\\concrete_rough_dtsmdi.paa",
-                2.4,
+                1.1,
                 [0.22, 0.22, 0.22],
                 44,
                 (0.80, 0.30),
@@ -1396,9 +1401,33 @@ mod tests {
         // No ballast faces should exist inside the level crossing zone (around z = 200).
         for p in &made_mid {
             let lod = &p.model.lods[0];
-            for f in lod.faces.iter().filter(|f| f.texture.contains("cp_gravel_ca")) {
+            for f in lod.faces.iter().filter(|f| f.texture == GRAVEL) {
                 let avg_z = (0..f.count as usize).map(|k| lod.points[f.vertices[k].point as usize].0[2] as f64 + p.origin[1] as f64).sum::<f64>() / f.count as f64;
                 assert!((avg_z - 200.0).abs() > 2.5, "ballast face should not protrude under level crossing (avg_z = {avg_z})");
+            }
+        }
+    }
+
+    #[test]
+    fn railways_have_no_see_through_textures() {
+        for (ballast, _) in BALLASTS {
+            let mut net = RoadNet::default();
+            let a = net.add_node([100.0, 100.0]);
+            let b = net.add_node([140.0, 100.0]);
+            let e = net.connect(a, b, "Rail_Track").unwrap();
+            net.set_rail(e, Some(Rail { ballast: ballast.to_string(), ..Default::default() }));
+            let styles = super::super::styles(None, &net);
+            let lay = super::super::layout(&net, &styles);
+            let ground = Ground::around(&net, &lay, &Heightmap::new(64, 64, 8.0, 20.0));
+            let made = super::super::pieces(&net, &styles, None, &ground, "BallastTest");
+            let textures: std::collections::BTreeSet<&str> = made.iter().filter(|p| p.height.is_some()).flat_map(|p| &p.model.lods[0].faces).map(|f| f.texture.as_str()).collect();
+            assert!(!textures.is_empty());
+            for texture in textures {
+                assert!(!texture.ends_with("_ca.paa"), "{ballast}: {texture}");
+                let Ok(bytes) = std::fs::read(std::path::Path::new("P:\\").join(texture)) else { continue };
+                let picture = forest_core::paa::decode(&bytes, 256).unwrap();
+                let clear = picture.rgba.chunks_exact(4).filter(|p| p[3] < 108).count();
+                assert!(clear * 20 < picture.rgba.len() / 4, "{ballast}: {texture}");
             }
         }
     }
@@ -1410,8 +1439,8 @@ mod tests {
             return;
         }
         for rel in [
-            "dz\\surfaces\\data\\terrain\\cp_gravel_ca.paa",
-            "dz\\surfaces\\data\\terrain\\cp_gravel_nopx.paa",
+            GRAVEL,
+            GRAVEL_NORMAL,
             "dz\\structures\\rail\\bridges\\data\\rails_bridge_metal_co.paa",
             "dz\\structures\\rail\\bridges\\data\\rails_bridge_metal_nohq.paa",
             "dz\\structures\\rail\\bridges\\data\\rails_bridge_metal_smdi.paa",
