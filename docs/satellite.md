@@ -20,6 +20,9 @@
   Choose **Natural**, **Coastal** or **Murky** style and **Blending**.
 * **Clone brush** copies from another place of the satellite image or from a picture you load.
   Choose the source in the preview, then paint on the map.
+* **Paint only where** limits the clone, adjust and colour brushes, and **Fill shapes**, to ground of a
+  chosen height, slope, wetness, or distance to water and roads, as for the
+  [surface brush](surfaces.md). Erasing ignores it.
 
 * **Colour correction** changes the colours of the whole image or of shapes, and can be changed
   later. **Use legacy** makes brightness and contrast work as Photoshop's legacy mode.

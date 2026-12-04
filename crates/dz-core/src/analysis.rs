@@ -4,10 +4,16 @@
 //!
 //! Everything is worked out on a grid no finer than the heightmap and at most `MAX_SIDE`
 //! cells a side, which is plenty for rules that decide where forests or surfaces go.
-use crate::terrain::Heightmap;
+//!
+//! [`Conditions`] are tested by the generators and, through [`GroundMask`], by the brushes of
+//! the surface mask and the satellite.
+use crate::noise::Perlin;
+use crate::terrain::{Heightmap, Rect};
 use crate::world::{ModShape, World};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 /// Most cells a side of the grid the maps are worked out on.
 pub const MAX_SIDE: usize = 2048;
@@ -80,10 +86,14 @@ impl TerrainMaps {
     /// The maps `needs` asks for. `hollow_radius` is how far round a place the ground is
     /// compared with, in metres.
     pub fn new(w: &World, marks: &Landmarks, needs: Needs, hollow_radius: f32) -> Self {
-        let h = downsample(&w.height, MAX_SIDE);
+        Self::of(&w.height, w.meta.sea_level, marks, needs, hollow_radius)
+    }
+
+    /// [`Self::new`] for a heightmap on its own.
+    pub fn of(height: &Heightmap, sea: f32, marks: &Landmarks, needs: Needs, hollow_radius: f32) -> Self {
+        let h = downsample(height, MAX_SIDE);
         let (cols, rows, cell) = (h.cols, h.rows, h.cell);
         let mut m = TerrainMaps { cols, rows, cell, ..Default::default() };
-        let sea = w.meta.sea_level;
         if needs.hollow {
             m.hollow = hollow(&h, hollow_radius);
         }
@@ -158,6 +168,22 @@ impl TerrainMaps {
         let i = ((x / self.cell) as i64).clamp(0, self.cols as i64 - 1) as usize;
         let j = ((z / self.cell) as i64).clamp(0, self.rows as i64 - 1) as usize;
         v[j * self.cols + i]
+    }
+    /// [`Self::sample`] blended between the cells, so that a limit on it is a smooth line on
+    /// images finer than the grid. `middle` is where in its cell a value stands, 0 to 1.
+    #[inline]
+    fn blend(&self, v: &[f32], x: f32, z: f32, middle: f32, missing: f32) -> f32 {
+        if v.is_empty() {
+            return missing;
+        }
+        let (fx, fz) = ((x / self.cell - middle).clamp(0.0, self.cols as f32 - 1.0), (z / self.cell - middle).clamp(0.0, self.rows as f32 - 1.0));
+        let (i, j) = (fx as usize, fz as usize);
+        let (i1, j1) = ((i + 1).min(self.cols - 1), (j + 1).min(self.rows - 1));
+        let (a, b) = (fx - i as f32, fz - j as f32);
+        let at = |i: usize, j: usize| v[j * self.cols + i];
+        let south = at(i, j) + (at(i1, j) - at(i, j)) * a;
+        let north = at(i, j1) + (at(i1, j1) - at(i, j1)) * a;
+        south + (north - south) * b
     }
     pub fn hollow_at(&self, x: f32, z: f32) -> f32 {
         self.sample(&self.hollow, x, z, 0.0)
@@ -439,11 +465,16 @@ pub fn distance_field(seeds: &[bool], cols: usize, rows: usize, cell: f32) -> Ve
     d
 }
 
-/// More that a place must be for a rule to hold there, besides its height and slope. Each is
-/// a range, and is left out when `None`.
+/// What a place must be for a rule to hold there or a brush to paint there. Each is a range,
+/// and is left out when `None`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Conditions {
+    /// Metres above 0. The rules of generators have a height and slope of their own; these
+    /// are for the brushes.
+    pub height: Option<[f32; 2]>,
+    /// Degrees.
+    pub slope: Option<[f32; 2]>,
     /// How far below the ground round it, in metres: above 0 hollows, below 0 ridges.
     pub hollow: Option<[f32; 2]>,
     /// Where water gathers, 0 dry to 1 wettest.
@@ -464,10 +495,10 @@ impl Conditions {
         Needs { hollow: self.hollow.is_some(), wetness: self.wetness.is_some(), water: self.water_dist.is_some(), roads: self.road_dist.is_some() }
     }
     pub fn is_empty(&self) -> bool {
-        !self.needs().any()
+        self.height.is_none() && self.slope.is_none() && !self.needs().any()
     }
     /// Whether the place at `x`, `z` meets every condition; `noise` moves where it is tested.
-    pub fn test(&self, maps: &TerrainMaps, noise: &crate::noise::Perlin, x: f32, z: f32) -> bool {
+    pub fn test(&self, h: &Heightmap, maps: &TerrainMaps, noise: &Perlin, x: f32, z: f32) -> bool {
         if self.is_empty() {
             return true;
         }
@@ -478,7 +509,69 @@ impl Conditions {
             (x, z)
         };
         let within = |r: &Option<[f32; 2]>, v: f32| r.is_none_or(|r| v >= r[0] && v <= r[1]);
-        within(&self.hollow, maps.hollow_at(x, z)) && within(&self.wetness, maps.wetness_at(x, z)) && within(&self.water_dist, maps.water_dist_at(x, z)) && within(&self.road_dist, maps.road_dist_at(x, z))
+        self.height.is_none_or(|_| within(&self.height, h.sample(x, z)))
+            && self.slope.is_none_or(|_| within(&self.slope, h.slope(x, z)))
+            && within(&self.hollow, maps.blend(&maps.hollow, x, z, 0.0, 0.0))
+            && within(&self.wetness, maps.blend(&maps.wetness, x, z, 0.0, 0.0))
+            // Water and roads fill the cells they are in.
+            && within(&self.water_dist, maps.blend(&maps.water_dist, x, z, 0.5, f32::MAX))
+            && within(&self.road_dist, maps.blend(&maps.road_dist, x, z, 0.5, f32::MAX))
+    }
+}
+
+/// Side of the squares of pixels a [`GroundMask`] works out at once.
+const GROUND_TILE: usize = 64;
+
+/// Which pixels of an image over the whole map (the surface mask, the satellite) meet some
+/// conditions. A brush stroke has one: the pixels are worked out as the stroke reaches them, each
+/// once, so going over a place again costs nothing.
+pub struct GroundMask {
+    conditions: Conditions,
+    maps: Arc<TerrainMaps>,
+    edge: Perlin,
+    width: usize,
+    height: usize,
+    tiles: HashMap<(usize, usize), Vec<bool>>,
+}
+
+impl GroundMask {
+    /// For an image of `width` by `height` pixels, row 0 on the north edge. `maps` hold what
+    /// the conditions need.
+    pub fn new(conditions: Conditions, maps: Arc<TerrainMaps>, width: usize, height: usize) -> Self {
+        // Always the same noise, so ragged edges stay where they are from stroke to stroke.
+        Self { conditions, maps, edge: Perlin::new(0xed6e), width, height, tiles: HashMap::new() }
+    }
+
+    fn work_out(&mut self, h: &Heightmap, size_m: f32, keys: impl IntoIterator<Item = (usize, usize)>) {
+        let missing: Vec<(usize, usize)> = keys.into_iter().filter(|k| !self.tiles.contains_key(k)).collect();
+        let (c, maps, edge, w, rows) = (&self.conditions, &*self.maps, &self.edge, self.width as f32, self.height as f32);
+        let made: Vec<_> = missing.into_par_iter().map(|(tx, ty)| {
+            let tile = (0..GROUND_TILE * GROUND_TILE).map(|p| {
+                let (x, y) = (tx * GROUND_TILE + p % GROUND_TILE, ty * GROUND_TILE + p / GROUND_TILE);
+                c.test(h, maps, edge, (x as f32 + 0.5) / w * size_m, (1.0 - (y as f32 + 0.5) / rows) * size_m)
+            }).collect();
+            ((tx, ty), tile)
+        }).collect();
+        self.tiles.extend(made);
+    }
+
+    /// Works out the pixels of `r`; [`Self::allows`] knows only those.
+    pub fn prepare(&mut self, h: &Heightmap, size_m: f32, r: Rect) {
+        let (x, y) = (r.x0 / GROUND_TILE..=r.x1 / GROUND_TILE, r.y0 / GROUND_TILE..=r.y1 / GROUND_TILE);
+        self.work_out(h, size_m, y.flat_map(|ty| x.clone().map(move |tx| (tx, ty))));
+    }
+
+    /// Whether a pixel meets the conditions.
+    #[inline]
+    pub fn allows(&self, x: usize, y: usize) -> bool {
+        self.tiles.get(&(x / GROUND_TILE, y / GROUND_TILE)).is_some_and(|t| t[(y % GROUND_TILE) * GROUND_TILE + x % GROUND_TILE])
+    }
+
+    /// Leaves out the pixels `(x, y, strength)` that do not meet the conditions.
+    pub fn keep(&mut self, h: &Heightmap, size_m: f32, pixels: &mut Vec<(usize, usize, u32)>) {
+        let keys: HashSet<(usize, usize)> = pixels.iter().map(|p| (p.0 / GROUND_TILE, p.1 / GROUND_TILE)).collect();
+        self.work_out(h, size_m, keys);
+        pixels.retain(|p| self.allows(p.0, p.1));
     }
 }
 
@@ -623,9 +716,43 @@ mod tests {
         let m = TerrainMaps::new(&w, &Landmarks::default(), Needs { wetness: true, ..Default::default() }, 20.0);
         let c = Conditions { wetness: Some([0.6, 1.0]), ..Default::default() };
         let n = crate::noise::Perlin::new(1);
-        assert!(c.test(&m, &n, 128.0, 4.0));
-        assert!(!c.test(&m, &n, 4.0, 200.0));
-        assert!(Conditions::default().test(&m, &n, 4.0, 200.0));
+        assert!(c.test(&w.height, &m, &n, 128.0, 4.0));
+        assert!(!c.test(&w.height, &m, &n, 4.0, 200.0));
+        assert!(Conditions::default().test(&w.height, &m, &n, 4.0, 200.0));
+    }
+
+    #[test]
+    fn height_and_slope_are_conditions_too() {
+        let w = valley();
+        let (m, n) = (TerrainMaps::default(), Perlin::new(1));
+        // 10 m at the south end of the floor, 74 m on the west edge, with sides of 27 degrees.
+        let high = Conditions { height: Some([50.0, 100.0]), ..Default::default() };
+        assert!(!high.is_empty() && !high.needs().any());
+        assert!(high.test(&w.height, &m, &n, 4.0, 4.0) && !high.test(&w.height, &m, &n, 128.0, 4.0));
+        let steep = Conditions { slope: Some([20.0, 90.0]), ..Default::default() };
+        assert!(steep.test(&w.height, &m, &n, 60.0, 100.0));
+        assert!(!Conditions { slope: Some([0.0, 15.0]), ..Default::default() }.test(&w.height, &m, &n, 60.0, 100.0));
+    }
+
+    #[test]
+    fn rules_of_older_projects_still_read() {
+        let c: Conditions = serde_json::from_str(r#"{"hollow":null,"wetness":[0.5,1.0],"water_dist":null,"road_dist":null,"edge_noise":3.0}"#).unwrap();
+        assert_eq!(c, Conditions { wetness: Some([0.5, 1.0]), edge_noise: 3.0, ..Default::default() });
+    }
+
+    #[test]
+    fn a_limit_on_the_distance_is_finer_than_the_grid() {
+        let w = valley();
+        let marks = Landmarks { roads: vec![vec![[0.0, 102.0], [256.0, 102.0]]], ..Default::default() };
+        let m = TerrainMaps::new(&w, &marks, Needs { roads: true, ..Default::default() }, 20.0);
+        let c = Conditions { road_dist: Some([0.0, 10.0]), ..Default::default() };
+        let n = Perlin::new(1);
+        // The grid is 4 m; the limit is where it was asked for.
+        assert!(c.test(&w.height, &m, &n, 50.0, 111.5) && !c.test(&w.height, &m, &n, 50.0, 112.5));
+        assert!(c.test(&w.height, &m, &n, 50.0, 92.5) && !c.test(&w.height, &m, &n, 50.0, 91.5));
+        // Without any road there is nothing near one.
+        let none = TerrainMaps::new(&w, &Landmarks::default(), Needs { roads: true, ..Default::default() }, 20.0);
+        assert!(!c.test(&w.height, &none, &n, 50.0, 102.0));
     }
 
     #[test]
