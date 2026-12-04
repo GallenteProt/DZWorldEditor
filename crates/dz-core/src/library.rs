@@ -1439,6 +1439,9 @@ pub fn built_in_generators() -> Vec<GeneratorPreset> {
         make(41, "Trenches", GeneratorKind::Trench(Default::default())),
         make(42, "Tourist trail", GeneratorKind::Trail(Default::default())),
         make(43, "Objects on bends", GeneratorKind::BendLine(Default::default())),
+        make(44, "Road damage zone: light", GeneratorKind::Wrecks(crate::dressing::WreckGen::damage(crate::dressing::Damage::Light))),
+        make(45, "Road damage zone: medium", GeneratorKind::Wrecks(crate::dressing::WreckGen::damage(crate::dressing::Damage::Medium))),
+        make(46, "Road damage zone: heavy", GeneratorKind::Wrecks(crate::dressing::WreckGen::damage(crate::dressing::Damage::Heavy))),
     ]
 }
 
@@ -1890,6 +1893,17 @@ pub enum GenTarget {
     Point([f32; 2]),
 }
 
+impl GenTarget {
+    /// The shapes of `kind` this target is made of; none for the map, a road or a point.
+    pub fn shapes(&self, w: &crate::world::World, kind: crate::shapes::ShapeKind) -> Vec<crate::shapes::MapShape> {
+        match self {
+            GenTarget::Layer(name) => w.shape_layers.iter().find(|l| l.name == *name).map(|l| l.shapes.iter().filter(|s| s.kind == kind).cloned().collect()).unwrap_or_default(),
+            GenTarget::Shape { layer, index } => w.shape_layers.iter().find(|l| l.name == *layer).and_then(|l| l.shapes.get(*index)).filter(|s| s.kind == kind).cloned().into_iter().collect(),
+            _ => Vec::new(),
+        }
+    }
+}
+
 /// A generator placed in the project. Running it again replaces what it made before.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct GeneratorInstance {
@@ -2072,7 +2086,7 @@ mod tests {
     #[test]
     fn built_ins_cover_every_kind() {
         let names: Vec<&str> = built_in_generators().iter().map(|g| g.kind.type_name()).collect();
-        assert_eq!(names.len(), 43);
+        assert_eq!(names.len(), 46);
         assert!(names.contains(&"River") && names.contains(&"Area: Random") && names.contains(&"Terrain shape") && names.contains(&"Line: Nodes Objects") && names.contains(&"Orchard") && names.contains(&"Tree alley") && names.contains(&"Wetland and marsh") && names.contains(&"Roadblock and checkpoint") && names.contains(&"Grid area") && names.contains(&"Trenches") && names.contains(&"Tourist trail") && names.contains(&"Objects on bends"));
     }
 

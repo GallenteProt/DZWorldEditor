@@ -55,16 +55,17 @@ impl Spacing {
     pub(crate) fn new(min: f32) -> Self {
         Self { cell: min.max(0.25), min2: min * min, grid: HashMap::new() }
     }
+    /// Whether nothing taken is near.
+    pub(crate) fn free(&self, x: f32, z: f32) -> bool {
+        let key = ((x / self.cell).floor() as i32, (z / self.cell).floor() as i32);
+        !(-1..=1).any(|dz| (-1..=1).any(|dx| self.grid.get(&(key.0 + dx, key.1 + dz)).is_some_and(|c| c.iter().any(|p| (p[0] - x).powi(2) + (p[1] - z).powi(2) < self.min2))))
+    }
     /// Takes the place when it is free.
     pub(crate) fn claim(&mut self, x: f32, z: f32) -> bool {
-        let key = ((x / self.cell).floor() as i32, (z / self.cell).floor() as i32);
-        for dz in -1..=1 {
-            for dx in -1..=1 {
-                if self.grid.get(&(key.0 + dx, key.1 + dz)).is_some_and(|c| c.iter().any(|p| (p[0] - x).powi(2) + (p[1] - z).powi(2) < self.min2)) {
-                    return false;
-                }
-            }
+        if !self.free(x, z) {
+            return false;
         }
+        let key = ((x / self.cell).floor() as i32, (z / self.cell).floor() as i32);
         self.grid.entry(key).or_default().push([x, z]);
         true
     }

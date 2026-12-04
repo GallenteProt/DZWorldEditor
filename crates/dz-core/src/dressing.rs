@@ -1,16 +1,23 @@
 //! Generators that dress what is already on the map: wrecks and decals on the roads, and the
 //! things that stand round buildings (woodpiles, bins, pallets, sandbags...).
 //!
+//! Applied to polygons, the wrecks and decals make a road damage zone: only the stretches of the
+//! roads inside them are hurt. Zones may lie one inside another, a heavily bombed quarter in a
+//! town that is worn all over: each adds its own damage and leaves the places another has taken.
+//! The game has the pieces for it: cracks in `dz\structures\roads\decals` (a small one is
+//! 3 m across, a medium one 8 m, a long one 6 by 13 m), burn marks in `dz\structures\wrecks`,
+//! rubble in `dz\structures\ruins` and shell craters in `dz\structures_bliss\military\training`.
+//!
 //! Generators work on a copy of the world without its objects, so the roads and buildings
 //! they dress are handed to them.
 use crate::check::{contains, is_house};
 use crate::gen::slope_angles;
 use crate::landscape::Follow;
-use crate::library::ObjectSet;
+use crate::library::{GenTarget, ObjectSet};
 use crate::model_info::{ModelDb, ModelInfo};
 use crate::modules::{Picker, Spacing};
 use crate::objects::Obj;
-use crate::shapes::PolygonIndex;
+use crate::shapes::{PolygonIndex, ShapeKind, ShapeLayer};
 use crate::world::World;
 use crate::Job;
 use anyhow::Result;
@@ -87,6 +94,12 @@ pub struct WreckGen {
     pub decals_inside: bool,
     /// Decals only on paved roads, not on gravel and dirt tracks.
     pub decals_paved_only: bool,
+    /// Rubble and other debris thrown about, per kilometre, from so many to so many metres off
+    /// the middle of the road, on either side.
+    pub debris: ObjectSet,
+    pub debris_per_km: f32,
+    pub debris_from: f32,
+    pub debris_to: f32,
     /// Which roads it follows when it works on the whole map.
     pub follow: Follow,
     pub seed: u64,
@@ -106,7 +119,106 @@ impl Default for WreckGen {
             scenes_per_km: 1.5, jam_share: 0.2, crash_share: 0.3, jam_max: 7, lane: 2.0, road_half: 3.5, wreck_turn: 0.0, jam_turn: 6.0, verge_turn: 15.0,
             under: models("wrecks\\vehicles", &["wreck_decal_small1", "wreck_decal_small2", "wreck_decal_big"]), under_share: 0.7,
             decals: ObjectSet { models: decals, random_yaw: false, scale_min: 0.9, scale_max: 1.1, align: true, ..Default::default() },
-            decals_per_km: 12.0, decal_reach: 2.5, decals_inside: true, decals_paved_only: true, follow: Follow::Roads, seed: 1,
+            decals_per_km: 12.0, decal_reach: 2.5, decals_inside: true, decals_paved_only: true,
+            debris: ObjectSet { random_yaw: true, scale_min: 0.9, scale_max: 1.1, align: true, ..Default::default() }, debris_per_km: 0.0, debris_from: 3.0, debris_to: 8.0,
+            follow: Follow::Roads, seed: 1,
+        }
+    }
+}
+
+/// How badly the roads of a damage zone are hurt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Damage {
+    /// Cracks and potholes here and there.
+    Light,
+    /// Many breaks, a few abandoned and crashed cars.
+    Medium,
+    /// Bombed: shell craters, burn marks, wrecks and rubble.
+    Heavy,
+}
+
+impl WreckGen {
+    /// The settings of a road damage zone.
+    pub fn damage(level: Damage) -> WreckGen {
+        let mixed = |folder: &str, items: &[(&str, f32)]| items.iter().map(|(n, k)| (format!("{folder}\\{n}.p3d"), *k)).collect::<Vec<_>>();
+        let roads = r"dz\structures\roads\decals";
+        let ruins = r"dz\structures\ruins";
+        let training = r"dz\structures_bliss\military\training";
+        let burns = r"dz\structures\wrecks\vehicles";
+        let base = WreckGen::default();
+        let decals = |models: Vec<(String, f32)>| ObjectSet { models, ..base.decals.clone() };
+        let debris = |models: Vec<(String, f32)>| ObjectSet { models, ..base.debris.clone() };
+        let none = || ObjectSet { models: Vec::new(), ..base.wrecks.clone() };
+        match level {
+            Damage::Light => WreckGen {
+                wrecks: none(), scenes_per_km: 0.0, under: Vec::new(),
+                decals: decals(mixed(roads, &[("decal_damage_small1", 3.0), ("decal_damage_small2", 3.0), ("decal_damage_medium1", 1.0), ("decal_damage_medium2", 1.0)])),
+                decals_per_km: 60.0,
+                ..base.clone()
+            },
+            Damage::Medium => WreckGen {
+                scenes_per_km: 3.0, jam_share: 0.1, crash_share: 0.2, under_share: 0.4,
+                decals: decals(mixed(roads, &[("decal_damage_small1", 2.0), ("decal_damage_small2", 2.0), ("decal_damage_medium1", 2.0), ("decal_damage_medium2", 2.0), ("decal_damage_long1", 1.5), ("decal_damage_long2", 1.5), ("decal_damage_long3", 1.5)])),
+                decals_per_km: 130.0,
+                debris: debris([mixed(ruins, &[("rubble_dirtpile_small", 2.0), ("rubble_glass", 1.0)])].concat()),
+                debris_per_km: 8.0,
+                ..base.clone()
+            },
+            Damage::Heavy => WreckGen {
+                scenes_per_km: 10.0, jam_share: 0.2, crash_share: 0.5, under_share: 0.9,
+                decals: decals([
+                    mixed(roads, &[("decal_damage_medium1", 2.0), ("decal_damage_medium2", 2.0), ("decal_damage_long1", 2.0), ("decal_damage_long2", 2.0), ("decal_damage_long3", 2.0), ("decal_damage_long4", 2.0), ("decal_damage_long5", 2.0)]),
+                    mixed(training, &[("shellcrater1_decal", 4.0)]),
+                    mixed(burns, &[("wreck_decal_small1", 1.5), ("wreck_decal_small2", 1.5)]),
+                ].concat()),
+                decals_per_km: 220.0, decal_reach: 3.5,
+                debris: debris([
+                    mixed(ruins, &[("rubble_bricks1", 1.0), ("rubble_bricks2", 1.0), ("rubble_bricks3", 1.0), ("rubble_concrete2", 1.0), ("rubble_wood1", 0.7), ("rubble_metal1", 0.7), ("rubble_glass", 1.0), ("rubble_dirtpile_small", 2.0), ("rubble_dirtpile_medium1", 1.0)]),
+                    mixed(training, &[("shellcrater1", 2.0), ("shellcrater2_debris", 1.5)]),
+                ].concat()),
+                debris_per_km: 60.0, debris_from: 2.0, debris_to: 9.0,
+                ..base.clone()
+            },
+        }
+    }
+}
+
+/// The roads a wrecks and decals generator works on.
+#[derive(Default)]
+pub struct RoadWork {
+    pub lines: Vec<Vec<[f32; 2]>>,
+    /// For each line whether its road is paved; missing ones are.
+    pub paved: Vec<bool>,
+    /// Only what falls inside these polygons is placed: the generator is a damage zone.
+    pub zone: Option<PolygonIndex>,
+    /// Where other wrecks and decals generators have things, which a zone leaves to them, so
+    /// that zones lying one inside another do not pile their decals on each other.
+    pub taken: Vec<[f32; 2]>,
+}
+
+/// What the wrecks and decals generator `id` of `w` works on when applied to `target`: every
+/// road of the kind it follows on the map; one road; the drawn lines of shapes; or, when the
+/// shapes have polygons, the roads of the map (and those lines) inside them.
+pub fn road_work(w: &World, id: u64, target: &GenTarget, follow: Follow) -> RoadWork {
+    let roads = |list: Vec<crate::world::RoadLine>| -> (Vec<Vec<[f32; 2]>>, Vec<bool>) {
+        list.into_iter().flat_map(|r| { let paved = is_paved(&r.family); r.on_ground.into_iter().filter(|l| l.len() > 1).map(move |l| (l, paved)) }).unzip()
+    };
+    let all = || roads(w.road_lines().into_iter().filter(|r| follow.takes(&r.family)).collect());
+    match target {
+        GenTarget::Map => { let (lines, paved) = all(); RoadWork { lines, paved, ..Default::default() } }
+        GenTarget::Route(road) => { let (lines, paved) = roads(w.road_line(*road).into_iter().collect()); RoadWork { lines, paved, ..Default::default() } }
+        _ => {
+            let drawn: Vec<Vec<[f32; 2]>> = target.shapes(w, ShapeKind::Polyline).into_iter().map(|s| s.points).filter(|l| l.len() > 1).collect();
+            let polygons = target.shapes(w, ShapeKind::Polygon);
+            if polygons.is_empty() {
+                let paved = vec![true; drawn.len()];
+                return RoadWork { lines: drawn, paved, ..Default::default() };
+            }
+            let (mut lines, mut paved) = all();
+            paved.extend(drawn.iter().map(|_| true));
+            lines.extend(drawn);
+            let taken = w.generators.iter().filter(|g| g.id != id && matches!(g.kind, crate::library::GeneratorKind::Wrecks(_))).flat_map(|g| g.objects.iter().filter_map(|o| w.objects.get(*o)).map(|o| [o.x, o.z])).collect();
+            RoadWork { lines, paved, zone: Some(PolygonIndex::new(&ShapeLayer { name: String::new(), visible: true, shapes: polygons })), taken }
         }
     }
 }
@@ -118,13 +230,19 @@ pub fn is_paved(family: &str) -> bool {
     !["grav", "dirt", "mud", "path", "track", "forest", "field", "sand", "ground"].iter().any(|k| f.contains(k))
 }
 
-/// Wrecks in scenes along the roads, stains under them, and decals on the road. `paved` says
-/// for each line whether it is a paved road (missing ones are). `db` gives the sizes of the
-/// decals, so they can be kept inside the road.
-pub fn wreck_objects(w: &mut World, db: &ModelDb, g: &WreckGen, lines: &[Vec<[f32; 2]>], paved: &[bool], job: &Job) -> Result<Vec<Obj>> {
+/// Wrecks in scenes along the roads of `work`, stains under them, decals on the road and debris
+/// round it; in a zone only what falls inside it. `db` gives the sizes of the decals, so they
+/// can be kept inside the road.
+pub fn wreck_objects(w: &mut World, db: &ModelDb, g: &WreckGen, work: &RoadWork, job: &Job) -> Result<Vec<Obj>> {
+    let (lines, paved) = (&work.lines, &work.paved);
     let mut rng = StdRng::seed_from_u64(g.seed);
     let size = w.meta.size_m();
-    let inside = |p: [f32; 2]| p[0] >= 0.0 && p[1] >= 0.0 && p[0] <= size && p[1] <= size;
+    let inside = |p: [f32; 2]| p[0] >= 0.0 && p[1] >= 0.0 && p[0] <= size && p[1] <= size && work.zone.as_ref().is_none_or(|z| z.contains(p[0], p[1]));
+    // Places another generator has: nothing of this one's goes on them.
+    let mut others = Spacing::new(2.5);
+    for p in &work.taken {
+        others.claim(p[0], p[1]);
+    }
     let mut out = Vec::new();
     let heading = |dir: [f32; 2]| dir[0].atan2(dir[1]).to_degrees();
     let has = |s: &ObjectSet| !s.models.is_empty() || s.preset.is_some();
@@ -164,7 +282,7 @@ pub fn wreck_objects(w: &mut World, db: &ModelDb, g: &WreckGen, lines: &[Vec<[f3
                 for (along, across, turn) in cars {
                     let Some((p, dir)) = point_at(line, (s + along).clamp(0.0, len)) else { continue };
                     let (x, z) = (p[0] + dir[1] * across, p[1] - dir[0] * across);
-                    if !inside([x, z]) || !spacing.claim(x, z) {
+                    if !inside([x, z]) || !others.free(x, z) || !spacing.claim(x, z) {
                         continue;
                     }
                     let yaw = heading(dir) + if back { 180.0 } else { 0.0 } + turn + g.wreck_turn;
@@ -200,7 +318,7 @@ pub fn wreck_objects(w: &mut World, db: &ModelDb, g: &WreckGen, lines: &[Vec<[f3
                 let reach = if g.decals_inside { g.decal_reach.min(g.road_half - half) } else { g.decal_reach }.max(0.0);
                 let across = rng.gen_range(-reach..=reach);
                 let (x, z) = (p[0] + dir[1] * across, p[1] - dir[0] * across);
-                if !inside([x, z]) {
+                if !inside([x, z]) || !others.free(x, z) {
                     continue;
                 }
                 let yaw = heading(dir) + if rng.gen() { 0.0 } else { 180.0 };
@@ -209,6 +327,25 @@ pub fn wreck_objects(w: &mut World, db: &ModelDb, g: &WreckGen, lines: &[Vec<[f3
                     (o.pitch, o.roll) = slope_angles(&w.height, x, z, yaw);
                 }
                 out.push(o);
+            }
+        }
+    }
+    if has(&g.debris) && g.debris_per_km > 0.0 {
+        let picker = Picker::new(w, &g.debris)?;
+        let mut apart = Spacing::new(4.0);
+        let (from, to) = (g.debris_from.min(g.debris_to).max(0.0), g.debris_to.max(g.debris_from).max(0.0));
+        for line in lines {
+            job.check()?;
+            let len = length(line);
+            for _ in 0..count(&mut rng, len / 1000.0 * g.debris_per_km) {
+                let Some((p, dir)) = point_at(line, rng.gen_range(0.0..len.max(0.01))) else { continue };
+                let across = rng.gen_range(from..=to) * if rng.gen() { 1.0 } else { -1.0 };
+                let (x, z) = (p[0] + dir[1] * across, p[1] - dir[0] * across);
+                if !inside([x, z]) || !others.free(x, z) || !apart.claim(x, z) {
+                    continue;
+                }
+                let model = picker.model(&mut rng);
+                out.push(picker.object(w, &mut rng, model, x, z, None));
             }
         }
     }
@@ -543,12 +680,63 @@ mod tests {
         World::new(WorldMeta::new("T", 128, 4.0), 10.0)
     }
 
+    fn along(road: &[[f32; 2]], paved: bool) -> RoadWork {
+        RoadWork { lines: vec![road.to_vec()], paved: vec![paved], ..Default::default() }
+    }
+
+    #[test]
+    fn a_damage_zone_hurts_only_the_roads_inside_it() {
+        use crate::library::{GeneratorInstance, GeneratorKind};
+        use crate::shapes::MapShape;
+        let mut w = world();
+        let road = |id, x: f32, family: &str| crate::world::RoadRoute { id, name: format!("r{id}"), family: family.into(), points: vec![[x, 20.0], [x, 480.0]], centerline: vec![[x, 20.0], [x, 480.0]], objects: Vec::new(), decks: Vec::new(), terrain_route: false, settings: Default::default(), grade: false, grade_width: 8.0, grade_falloff: 4.0, grading: Default::default(), profile: Vec::new(), modifier: None, parts: Vec::new(), fitted: Vec::new(), method: Default::default() };
+        w.routes = vec![road(1, 100.0, "asf2"), road(2, 400.0, "asf2")];
+        let square = |x0: f32, z0: f32, x1: f32, z1: f32| MapShape { kind: ShapeKind::Polygon, points: vec![[x0, z0], [x1, z0], [x1, z1], [x0, z1]], attributes: Vec::new(), holes: Vec::new() };
+        w.shape_layers = vec![ShapeLayer { name: "zones".into(), visible: true, shapes: vec![square(50.0, 100.0, 150.0, 400.0), square(80.0, 200.0, 120.0, 300.0)] }];
+        let zone = |index| GenTarget::Shape { layer: "zones".into(), index };
+        let db = ModelDb::new("Z:/none");
+        let g = WreckGen::damage(Damage::Heavy);
+        let work = road_work(&w, 1, &zone(0), g.follow);
+        assert_eq!(work.lines.len(), 2, "both roads are looked at");
+        let outer = wreck_objects(&mut w, &db, &g, &work, &Job::default()).unwrap();
+        assert!(outer.len() > 30, "{}", outer.len());
+        assert!(outer.iter().all(|o| (50.0..=150.0).contains(&o.x) && (100.0..=400.0).contains(&o.z)), "only inside the zone");
+        // A zone inside it adds its damage where the first has nothing.
+        let ids: Vec<u32> = outer.iter().map(|o| w.objects.insert(*o)).collect();
+        w.generators = vec![GeneratorInstance { id: 1, name: "town".into(), kind: GeneratorKind::Wrecks(g.clone()), target: zone(0), objects: ids, modifier: None, removed: Vec::new(), mask_modifier: None }];
+        let work = road_work(&w, 2, &zone(1), g.follow);
+        assert_eq!(work.taken.len(), outer.len());
+        let inner = wreck_objects(&mut w, &db, &WreckGen { seed: 9, ..g.clone() }, &work, &Job::default()).unwrap();
+        assert!(!inner.is_empty() && inner.iter().all(|o| (80.0..=120.0).contains(&o.x) && (200.0..=300.0).contains(&o.z)));
+        assert!(inner.iter().all(|o| outer.iter().all(|p| (p.x - o.x).hypot(p.z - o.z) >= 2.5)), "not on top of the outer zone's");
+        // Its own earlier run is not in its way, and without a polygon nothing is a zone.
+        assert_eq!(road_work(&w, 1, &zone(0), g.follow).taken.len(), 0);
+        assert!(road_work(&w, 1, &GenTarget::Map, g.follow).zone.is_none());
+    }
+
+    #[test]
+    fn heavier_damage_places_more_and_old_settings_have_no_debris() {
+        let road = vec![[100.0, 20.0], [100.0, 480.0]];
+        let n: Vec<usize> = [Damage::Light, Damage::Medium, Damage::Heavy].into_iter().map(|d| {
+            let mut w = world();
+            wreck_objects(&mut w, &ModelDb::new("Z:/none"), &WreckGen::damage(d), &along(&road, true), &Job::default()).unwrap().len()
+        }).collect();
+        assert!(n[0] > 5 && n[1] > n[0] && n[2] > n[1], "{n:?}");
+        for d in [Damage::Light, Damage::Medium, Damage::Heavy] {
+            let g = WreckGen::damage(d);
+            assert!(g.decals.models.iter().chain(&g.debris.models).all(|m| m.0.starts_with("dz\\") && m.0.ends_with(".p3d") && !m.0.contains("\\\\")));
+        }
+        // A generator saved before debris came has none.
+        let old: WreckGen = serde_json::from_str(r#"{"decals_per_km": 5.0}"#).unwrap();
+        assert!(old.debris.models.is_empty() && old.debris_per_km == 0.0);
+    }
+
     #[test]
     fn a_jam_lines_cars_up_in_a_lane() {
         let mut w = world();
         let road = vec![[100.0, 20.0], [100.0, 480.0]];
         let g = WreckGen { scenes_per_km: 20.0, jam_share: 1.0, crash_share: 0.0, decals_per_km: 0.0, under: Vec::new(), ..Default::default() };
-        let objects = wreck_objects(&mut w, &ModelDb::new("Z:/none"), &g, std::slice::from_ref(&road), &[], &Job::default()).unwrap();
+        let objects = wreck_objects(&mut w, &ModelDb::new("Z:/none"), &g, &along(&road, true), &Job::default()).unwrap();
         assert!(objects.len() >= 3, "{}", objects.len());
         // In a lane, along the road.
         assert!(objects.iter().all(|o| ((o.x - 100.0).abs() - 2.0).abs() < 0.5), "{:?}", objects.iter().map(|o| o.x).collect::<Vec<_>>());
@@ -561,11 +749,11 @@ mod tests {
         let road = vec![[100.0, 20.0], [100.0, 480.0]];
         // Every car of a jam turned a quarter, with no random turn.
         let g = WreckGen { scenes_per_km: 20.0, jam_share: 1.0, crash_share: 0.0, decals_per_km: 0.0, under: Vec::new(), wreck_turn: 90.0, jam_turn: 0.0, ..Default::default() };
-        let objects = wreck_objects(&mut w, &ModelDb::new("Z:/none"), &g, std::slice::from_ref(&road), &[], &Job::default()).unwrap();
+        let objects = wreck_objects(&mut w, &ModelDb::new("Z:/none"), &g, &along(&road, true), &Job::default()).unwrap();
         assert!(!objects.is_empty() && objects.iter().all(|o| (o.yaw.rem_euclid(180.0) - 90.0).abs() < 1e-3), "{:?}", objects.iter().map(|o| o.yaw).collect::<Vec<_>>());
         // Decals within a metre of the middle.
         let g = WreckGen { scenes_per_km: 0.0, decals_per_km: 80.0, decal_reach: 1.0, ..Default::default() };
-        let objects = wreck_objects(&mut w, &ModelDb::new("Z:/none"), &g, std::slice::from_ref(&road), &[], &Job::default()).unwrap();
+        let objects = wreck_objects(&mut w, &ModelDb::new("Z:/none"), &g, &along(&road, true), &Job::default()).unwrap();
         assert!(objects.len() > 10 && objects.iter().all(|o| (o.x - 100.0).abs() <= 1.0 + 1e-3));
     }
 
@@ -574,11 +762,11 @@ mod tests {
         let mut w = world();
         let road = vec![[100.0, 20.0], [100.0, 480.0]];
         let g = WreckGen { scenes_per_km: 0.0, decals_per_km: 60.0, ..Default::default() };
-        let objects = wreck_objects(&mut w, &ModelDb::new("Z:/none"), &g, std::slice::from_ref(&road), &[], &Job::default()).unwrap();
+        let objects = wreck_objects(&mut w, &ModelDb::new("Z:/none"), &g, &along(&road, true), &Job::default()).unwrap();
         assert!(objects.len() > 10);
         assert!(objects.iter().all(|o| (o.x - 100.0).abs() <= 2.5));
         // None on a gravel track.
-        let objects = wreck_objects(&mut w, &ModelDb::new("Z:/none"), &g, std::slice::from_ref(&road), &[false], &Job::default()).unwrap();
+        let objects = wreck_objects(&mut w, &ModelDb::new("Z:/none"), &g, &along(&road, false), &Job::default()).unwrap();
         assert!(objects.is_empty());
         assert!(is_paved("asf2") && !is_paved("grav"));
     }

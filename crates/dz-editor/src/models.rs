@@ -140,7 +140,7 @@ fn from_model3d(mesh: &model3d::ModelMesh, center: [f32; 3], key: (u32, u8), wit
         impostor_fit = [fit.world_size, fit.center[0] + center[0], fit.center[1] + center[1]];
         impostor_mips(rgba, IMPOSTOR_SIZE as usize)
     });
-    MeshData { key, vertices, indices: mesh.indices.clone(), batches, textures, raw, lod_count: mesh.lod_count.clamp(1, 255) as u8, shadings: mesh.shadings.clone(), impostor, impostor_fit, conform: false, water: false, decal: false }
+    MeshData { key, vertices, indices: mesh.indices.clone(), batches, textures, raw, lod_count: mesh.lod_count.clamp(1, 255) as u8, shadings: mesh.shadings.clone(), impostor, impostor_fit, conform: false, water: false, decal: false, road: false }
 }
 
 /// MLOD models and everything `model3d` refuses go through the road tool's reader.
@@ -166,6 +166,7 @@ fn generated_road(m: &dayz_road_tool::mesh3d::ModelMesh, root: &Path, cache: &da
     // below, layer over layer in the model's order, as the game draws roads: their ends fade.
     mesh.conform = lies == Lies::OnGround;
     mesh.decal = lies != Lies::Solid;
+    mesh.road = lies == Lies::OnGround;
     Some(mesh)
 }
 
@@ -222,7 +223,7 @@ fn from_surfaces(m: &dayz_road_tool::mesh3d::ModelMesh, file: &Path, root: &Path
         raw.push(t.raw);
         textures.push((n, t.width, t.height, t.rgba));
     }
-    (!indices.is_empty()).then_some(MeshData { key: (key.0, 0), vertices, indices, batches, textures, raw, lod_count: 1, shadings: maps.shadings, impostor: None, impostor_fit: [0.0; 3], conform: false, water: false, decal: false })
+    (!indices.is_empty()).then_some(MeshData { key: (key.0, 0), vertices, indices, batches, textures, raw, lod_count: 1, shadings: maps.shadings, impostor: None, impostor_fit: [0.0; 3], conform: false, water: false, decal: false, road: false })
 }
 
 impl ModelLoader {
@@ -339,6 +340,7 @@ fn load(db: &ModelDb, path: &str, key: (u32, u8), cache: &dayz_road_tool::mesh3d
     if path.contains("\\roads\\parts\\") {
         tessellate(&mut mesh, 2.0);
         mesh.conform = true;
+        mesh.road = true;
     }
     // Decals are drawn flat on what is under them, with their edges faded out.
     if is_decal_model(path, &info) {
@@ -421,7 +423,7 @@ mod tests {
             vertices: [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 10.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0].to_vec(),
             indices: vec![0, 1, 2],
             batches: vec![(0, 3, Some(0), None)],
-            textures: Vec::new(), raw: Vec::new(), lod_count: 1, shadings: Vec::new(), impostor: None, impostor_fit: [0.0; 3], conform: false, water: false, decal: false,
+            textures: Vec::new(), raw: Vec::new(), lod_count: 1, shadings: Vec::new(), impostor: None, impostor_fit: [0.0; 3], conform: false, water: false, decal: false, road: false,
         };
         tessellate(&mut m, 2.0);
         assert!(m.indices.len() > 30);

@@ -1208,7 +1208,7 @@ fn kind_ui(ui: &mut egui::Ui, kind: &mut GeneratorKind, cx: &KindContext) -> boo
             row(ui, &t("Seed"), |ui| { ui.add(egui::DragValue::new(&mut g.seed)); });
         }
         GeneratorKind::Wrecks(g) => {
-            ui.weak(t("Places with wrecks along roads: a jam of cars in a lane, a crash, or a car left on the verge, with stains under them; and cracks, patches and tyre marks on the road. Drop it on a road, or on the map for all roads."));
+            ui.weak(t("Places with wrecks along roads: a jam of cars in a lane, a crash, or a car left on the verge, with stains under them; cracks, patches and tyre marks on the road; and debris round it. Drop it on a road, on the map for all roads, or on a polygon to make a damage zone of the roads inside it."));
             number(ui, t("Places per km"), &mut g.scenes_per_km, 0.0..=20.0);
             number(ui, t("Share of jams"), &mut g.jam_share, 0.0..=1.0);
             number(ui, t("Share of crashes"), &mut g.crash_share, 0.0..=1.0);
@@ -1238,6 +1238,12 @@ fn kind_ui(ui: &mut egui::Ui, kind: &mut GeneratorKind, cx: &KindContext) -> boo
                 ui.checkbox(&mut g.decals_inside, t("Keep decals inside the road")).on_hover_text(t("A wide decal stays nearer the middle, so its edge does not reach past half the road width."));
                 ui.checkbox(&mut g.decals_paved_only, t("Only on paved roads"));
                 objects_ui(ui, &mut g.decals, cx);
+            });
+            group(ui, "road_debris", t("Debris"), false, |ui| {
+                number(ui, t("Per km"), &mut g.debris_per_km, 0.0..=200.0);
+                number(ui, t("Nearest to the middle m"), &mut g.debris_from, 0.0..=30.0);
+                number(ui, t("Furthest from the middle m"), &mut g.debris_to, 0.0..=40.0);
+                objects_ui(ui, &mut g.debris, cx);
             });
             follow_row(ui, &mut g.follow);
             row(ui, &t("Seed"), |ui| { ui.add(egui::DragValue::new(&mut g.seed)); });
@@ -1356,7 +1362,7 @@ pub(crate) fn preview_of(app: &App, kind: &GeneratorKind) -> Preview {
         GeneratorKind::Coast(g) => first_of(&g.objects),
         GeneratorKind::Fields(g) => first_of(&g.objects),
         GeneratorKind::Roadside(g) => first_of(&g.plants),
-        GeneratorKind::Wrecks(g) => first_of(&g.wrecks),
+        GeneratorKind::Wrecks(g) => first_of(&g.wrecks).or_else(|| first_of(&g.debris)).or_else(|| first_of(&g.decals)),
         GeneratorKind::Dressing(g) => first_of(&g.residential),
         GeneratorKind::Orchard(g) => first_of(&g.objects),
         GeneratorKind::TreeAlley(g) => first_of(&g.objects),
@@ -2230,11 +2236,7 @@ fn target_lines(w: &World, target: &GenTarget) -> Vec<Vec<[f32; 2]>> {
 }
 
 fn target_shapes(w: &World, target: &GenTarget, kind: ShapeKind) -> Vec<MapShape> {
-    match target {
-        GenTarget::Layer(name) => w.shape_layers.iter().find(|l| l.name == *name).map(|l| l.shapes.iter().filter(|s| s.kind == kind).cloned().collect()).unwrap_or_default(),
-        GenTarget::Shape { layer, index } => w.shape_layers.iter().find(|l| l.name == *layer).and_then(|l| l.shapes.get(*index)).filter(|s| s.kind == kind).cloned().into_iter().collect(),
-        _ => Vec::new(),
-    }
+    target.shapes(w, kind)
 }
 
 /// Runs a generator; what it made before is replaced.
@@ -2522,7 +2524,7 @@ pub fn run_generator(app: &mut App, id: u64) {
                 }) as Finish)
             });
         }
-        kind @ (GeneratorKind::Wrecks(_) | GeneratorKind::Dressing(_)) => run_dressing(app, id, label, kind, &g_target, polygons, lines),
+        kind @ (GeneratorKind::Wrecks(_) | GeneratorKind::Dressing(_)) => run_dressing(app, id, label, kind, &g_target, polygons),
         GeneratorKind::Roadside(mut g) => {
             g.plants = g.plants.resolved(&presets);
             g.signs = g.signs.resolved(&presets);
@@ -2721,7 +2723,7 @@ fn g_target_is_map(t: &GenTarget) -> bool {
 }
 
 /// Runs the generators that dress roads and buildings already on the map.
-fn run_dressing(app: &mut App, id: u64, label: String, kind: GeneratorKind, target: &GenTarget, polygons: Vec<MapShape>, lines: Vec<Vec<[f32; 2]>>) {
+fn run_dressing(app: &mut App, id: u64, label: String, kind: GeneratorKind, target: &GenTarget, polygons: Vec<MapShape>) {
     let Some(doc) = &app.doc else { return };
     let world = &doc.world;
     let mut lite = world.lite();
@@ -2731,25 +2733,21 @@ fn run_dressing(app: &mut App, id: u64, label: String, kind: GeneratorKind, targ
         GeneratorKind::Wrecks(mut g) => {
             g.wrecks = g.wrecks.resolved(&presets);
             g.decals = g.decals.resolved(&presets);
-            // Which of the lines are paved roads: those of a route by its kind, drawn lines are.
-            let (lines, paved): (Vec<Vec<[f32; 2]>>, Vec<bool>) = match target {
-                GenTarget::Map | GenTarget::Route(_) => {
-                    let roads: Vec<_> = match target {
-                        GenTarget::Route(id) => world.road_line(*id).into_iter().collect(),
-                        _ => world.road_lines().into_iter().filter(|r| g.follow.takes(&r.family)).collect(),
-                    };
-                    roads.into_iter().flat_map(|r| { let paved = dz_core::dressing::is_paved(&r.family); r.on_ground.into_iter().filter(|l| l.len() > 1).map(move |l| (l, paved)) }).unzip()
-                }
-                _ => { let n = lines.len(); (lines, vec![true; n]) }
-            };
-            if lines.is_empty() {
+            g.debris = g.debris.resolved(&presets);
+            // On polygons it is a damage zone of the roads inside them.
+            let work = dz_core::dressing::road_work(world, id, target, g.follow);
+            if work.lines.is_empty() {
                 app.warn(t("There are no roads to follow"));
                 return;
             }
             app.spawn(label, move |job| {
-                let objects = dz_core::dressing::wreck_objects(&mut lite, &db, &g, &lines, &paved, job)?;
+                let objects = dz_core::dressing::wreck_objects(&mut lite, &db, &g, &work, job)?;
                 let models = model_list(&lite);
-                Ok(Box::new(move |a: &mut App| { store_generated(a, id, models, objects); }) as Finish)
+                let empty_zone = work.zone.is_some() && objects.is_empty();
+                Ok(Box::new(move |a: &mut App| {
+                    store_generated(a, id, models, objects);
+                    if empty_zone { a.warn(t("Nothing was placed in the zone: is there a road inside it?")); }
+                }) as Finish)
             });
         }
         GeneratorKind::Dressing(mut g) => {

@@ -75,7 +75,7 @@ that match your existing layers automatically and can add any missing vanilla la
 | Terrain | Terrain shape (including volcanic island, fjords, sand desert and karst), hydraulic and thermal erosion, terraces, terrain along a line |
 | Surfaces and clean-up | Rule-based surface painting (with biome presets), removing objects by category or name |
 | Landscape | Coast, cliffs and rocks, fields, wetland and marsh |
-| Along roads | Road verges with bushes and signs, railway surroundings, wrecks and road decals, roadblocks and checkpoints, tree alleys, objects on bends (guardrails), tourist trails |
+| Along roads | Road verges with bushes and signs, railway surroundings, wrecks and road decals, road damage zones, roadblocks and checkpoints, tree alleys, objects on bends (guardrails), tourist trails |
 | Round buildings | Things round the buildings already on the map |
 
 * **Coast** paints beaches by the water and sand on the shallow sea floor (a layer named like sand,
@@ -123,6 +123,14 @@ that match your existing layers automatically and can add any missing vanilla la
   buildings, hay and logs at farms. Some stand against the walls, along them, the others free
   nearby; none inside another building or on a road. The game's models do not say where their
   doors are, so a thing can end up in front of one: move it, or run again with another seed.
+* **Road damage zones** are the same generator laid on polygons: draw a shape over a part of the
+  map and drop *Road damage zone: light*, *medium* or *heavy* (in **Built-in > Generators**) on
+  it. Only the roads inside the polygon are hurt, classic and generated ones; bridges and tunnels
+  are left alone. Light has cracks here and there, medium many breaks, a few wrecks and some dirt,
+  heavy shell craters, burn marks, crashed cars and rubble. Zones can lie one inside another, such
+  as a bombed quarter in a town that is worn all over: each adds its damage and leaves the places
+  another zone has used. Dropped on a shape layer, one generator makes a zone of each of its
+  polygons. How much of everything there is, and which models, can be changed in the Details.
 * **Settlement** can take the game's buildings of a village, town, farm, industrial area or
   military base from the work drive, gives each building a yard with its own surface, and fences
   some of the plots, leaving the side to the street open.
