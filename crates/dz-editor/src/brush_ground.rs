@@ -1,7 +1,9 @@
 //! Where the surface and satellite brushes paint: only on ground that meets conditions (height,
 //! slope, hollows, wetness, water and roads near by), as the rules of the generators.
 use crate::app::{App, Mode};
-use crate::i18n::{t, tf};
+use crate::i18n::t;
+use crate::library_ui::{condition_fields, ConditionField};
+use crate::theme::{check_row, row, ValueField};
 use dz_core::analysis::{downsample, Conditions, GroundMask, Landmarks, Needs, TerrainMaps, HOLLOW_RADIUS, MAX_SIDE};
 use eframe::egui;
 use std::hash::{Hash, Hasher};
@@ -100,26 +102,61 @@ pub fn warn_nothing(app: &mut App) {
     app.warn(t("Nothing was painted: no ground here meets the conditions of the brush"));
 }
 
-/// The conditions of the brush in its panel, with what the ground under the cursor is like.
+/// The conditions of the brush in its panel. Beside the switch of each stands what the ground
+/// under the cursor is like, which helps to choose its range.
 pub fn panel(app: &App, ui: &mut egui::Ui, c: &mut Conditions) {
     // The tick shows that the brush has conditions while they are folded away.
     let title = t("Paint only where") + if c.is_empty() { "" } else { " ✔" };
     crate::theme::subsection(ui, &title, !c.is_empty(), |ui| {
-        crate::library_ui::condition_rows(ui, c, true);
-        let (Some(p), Some(d)) = (app.cursor_ground, &app.doc) else { return };
-        let (x, z, h, maps) = (p[0], p[2], &d.world.height, &app.ground.maps);
-        let mut text = tf("Under the cursor: {0} m high, slope {1}°", &[&format!("{:.0}", h.sample(x, z)), &format!("{:.0}", h.slope(x, z))]);
-        let distance = |v: f32| if v < 1e9 { format!("{v:.0}") } else { "-".into() };
-        for (on, label, value) in [
-            (c.hollow.is_some() && !maps.hollow.is_empty(), "Hollows and ridges m", format!("{:.1}", maps.hollow_at(x, z))),
-            (c.wetness.is_some() && !maps.wetness.is_empty(), "Wetness", format!("{:.2}", maps.wetness_at(x, z))),
-            (c.water_dist.is_some() && !maps.water_dist.is_empty(), "Distance to water m", distance(maps.water_dist_at(x, z))),
-            (c.road_dist.is_some() && !maps.road_dist.is_empty(), "Distance to roads m", distance(maps.road_dist_at(x, z))),
-        ] {
-            if on {
-                text += &format!("\n{}: {value}", t(label));
-            }
+        let heights = app.doc.as_ref().map_or([0.0, 100.0], |d| d.height_range);
+        let here = app.cursor_ground.zip(app.doc.as_ref()).map(|(p, d)| {
+            let (x, z, m) = (p[0], p[2], &app.ground.maps);
+            let known = |map: &[f32], v: f32, text: String| if map.is_empty() || v > 1e9 { String::new() } else { text };
+            let (hollow, wet, water, road) = (m.hollow_at(x, z), m.wetness_at(x, z), m.water_dist_at(x, z), m.road_dist_at(x, z));
+            [
+                format!("{:.0}", d.world.height.sample(x, z)),
+                format!("{:.0}", d.world.height.slope(x, z)),
+                known(&m.hollow, hollow, format!("{hollow:.1}")),
+                known(&m.wetness, wet, format!("{wet:.2}")),
+                known(&m.water_dist, water, format!("{water:.0}")),
+                known(&m.road_dist, road, format!("{road:.0}")),
+            ]
+        }).unwrap_or_default();
+        // Height and slope are read apart from the rest, which generators have too.
+        let (mut height, mut slope) = (c.height, c.slope);
+        let own = [
+            ConditionField { label: t("Height m"), hint: t("How high the ground lies, in metres above 0."), value: &mut height, default: [0.0, 100.0], bounds: heights[0].floor()..=heights[1].ceil(), speed: 1.0 },
+            ConditionField { label: t("Slope °"), hint: t("How steep the ground is: 0 flat, 90 a wall."), value: &mut slope, default: [0.0, 15.0], bounds: 0.0..=90.0, speed: 0.5 },
+        ];
+        for (f, here) in own.into_iter().chain(condition_fields(c)).zip(here) {
+            condition(ui, f, &here);
         }
-        ui.weak(text);
+        (c.height, c.slope) = (height, slope);
+        if !c.is_empty() {
+            row(ui, &t("Ragged edges"), |ui| { ui.add(ValueField::new(&mut c.edge_noise, 0.0..=50.0).suffix(" m")); });
+        }
+    });
+}
+
+/// One condition: its switch, and once it is on its range in two fields.
+fn condition(ui: &mut egui::Ui, f: ConditionField, here: &str) {
+    let mut on = f.value.is_some();
+    let right = ui.max_rect().right() - 6.0;
+    let resp = check_row(ui, &mut on, &f.label).on_hover_text(format!("{}\n{}", f.hint, t("The number on the right is the ground under the cursor.")));
+    ui.painter().text(egui::pos2(right, resp.rect.center().y), egui::Align2::RIGHT_CENTER, here, egui::FontId::proportional(12.5), crate::theme::pal().text_dim);
+    if resp.changed() {
+        *f.value = on.then_some(f.default);
+    }
+    let Some([lo, hi]) = f.value else { return };
+    row(ui, &format!("{} – {}", t("from"), t("to")), |ui| {
+        let gap = ui.spacing().item_spacing.x;
+        ui.spacing_mut().slider_width = (ui.available_width() - gap) / 2.0 - 40.0;
+        // Distances matter most close by.
+        let log = *f.bounds.end() > 1000.0 && *f.bounds.start() >= 0.0;
+        let low = ui.add(ValueField::new(lo, f.bounds.clone()).logarithmic(log));
+        let high = ui.add(ValueField::new(hi, f.bounds).logarithmic(log));
+        // The end that is moved pushes the other along.
+        if low.changed() { *hi = hi.max(*lo); }
+        if high.changed() { *lo = lo.min(*hi); }
     });
 }

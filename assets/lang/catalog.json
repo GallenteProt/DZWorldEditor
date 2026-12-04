@@ -6144,6 +6144,11 @@
   "pl": "Chroń powierzchnie, które chcesz zachować, lub oznacz powierzchnie do usunięcia w pierwszej kolejności.",
   "ru": "Сначала защитите поверхности, которые хотите сохранить, или отметьте те, что нужно убрать."
  },
+ "Ragged edges": {
+  "de": "Ausgefranste Ränder",
+  "pl": "Postrzępione brzegi",
+  "ru": "Неровные края"
+ },
  "Remove first": {
   "de": "Zuerst entfernen",
   "pl": "Usuń najpierw",
@@ -6189,6 +6194,11 @@
   "pl": "Podsumowanie terenu",
   "ru": "Сводка по рельефу"
  },
+ "The number on the right is the ground under the cursor.": {
+  "de": "Die Zahl rechts gilt für den Boden unter dem Mauszeiger.",
+  "pl": "Liczba po prawej to grunt pod kursorem.",
+  "ru": "Число справа — земля под курсором."
+ },
  "Tile grid": {
   "de": "Kachelraster",
   "pl": "Siatka kafelków",
@@ -6208,11 +6218,6 @@
   "de": "Kacheln über dem Limit",
   "pl": "Kafelki ponad limit",
   "ru": "Тайлы сверх лимита"
- },
- "Under the cursor: {0} m high, slope {1}°": {
-  "de": "Unter dem Mauszeiger: {0} m hoch, Neigung {1}°",
-  "pl": "Pod kursorem: wysokość {0} m, nachylenie {1}°",
-  "ru": "Под курсором: высота {0} м, уклон {1}°"
  },
  "Waiting for an earlier version": {
   "de": "Wartet auf eine frühere Version",

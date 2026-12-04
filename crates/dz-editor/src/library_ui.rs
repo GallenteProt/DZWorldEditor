@@ -315,34 +315,41 @@ fn range_row(ui: &mut egui::Ui, label: String, lo: &mut f32, hi: &mut f32, range
 /// The conditions of a rule beyond height and slope.
 fn conditions_ui(ui: &mut egui::Ui, c: &mut dz_core::analysis::Conditions) {
     let open = !c.is_empty();
-    egui::CollapsingHeader::new(t("More conditions")).id_salt("conditions").default_open(open).show(ui, |ui| condition_rows(ui, c, false));
+    egui::CollapsingHeader::new(t("More conditions")).id_salt("conditions").default_open(open).show(ui, |ui| condition_rows(ui, c));
 }
 
-/// The conditions, each switched on with its box. `brush` has height and slope among them,
-/// which rules of generators have on their own.
-pub fn condition_rows(ui: &mut egui::Ui, c: &mut dz_core::analysis::Conditions, brush: bool) {
-    let range = |ui: &mut egui::Ui, label: String, hint: String, v: &mut Option<[f32; 2]>, default: [f32; 2], bounds: std::ops::RangeInclusive<f32>, speed: f64| {
-        let mut on = v.is_some();
-        ui.checkbox(&mut on, &label).on_hover_text(hint);
-        match (on, v.is_some()) {
-            (true, false) => *v = Some(default),
-            (false, true) => *v = None,
-            _ => {}
+/// One condition as it is offered to the user.
+pub struct ConditionField<'a> {
+    pub label: String,
+    pub hint: String,
+    pub value: &'a mut Option<[f32; 2]>,
+    /// The range it starts with.
+    pub default: [f32; 2],
+    pub bounds: std::ops::RangeInclusive<f32>,
+    pub speed: f64,
+}
+
+/// The conditions on the ground round a place, for generators and brushes alike.
+pub fn condition_fields(c: &mut dz_core::analysis::Conditions) -> [ConditionField<'_>; 4] {
+    [
+        ConditionField { label: t("Hollows and ridges m"), hint: t("How far the ground lies below the ground round it: above 0 in hollows and valleys, below 0 on ridges and crests."), value: &mut c.hollow, default: [1.0, 50.0], bounds: -50.0..=50.0, speed: 0.1 },
+        ConditionField { label: t("Wetness"), hint: t("Where water runs and gathers: 0 dry crests, 1 the wettest valley floors. The view shows it as Water flow."), value: &mut c.wetness, default: [0.6, 1.0], bounds: 0.0..=1.0, speed: 0.01 },
+        ConditionField { label: t("Distance to water m"), hint: t("From the sea, ponds and river models."), value: &mut c.water_dist, default: [0.0, 30.0], bounds: 0.0..=5000.0, speed: 1.0 },
+        ConditionField { label: t("Distance to roads m"), hint: t("From the centre lines of the roads."), value: &mut c.road_dist, default: [0.0, 20.0], bounds: 0.0..=5000.0, speed: 1.0 },
+    ]
+}
+
+/// The conditions in the settings of a generator, each switched on with its box.
+fn condition_rows(ui: &mut egui::Ui, c: &mut dz_core::analysis::Conditions) {
+    for f in condition_fields(c) {
+        let mut on = f.value.is_some();
+        if ui.checkbox(&mut on, &f.label).on_hover_text(f.hint).changed() {
+            *f.value = on.then_some(f.default);
         }
-        if let Some(r) = v {
-            let (mut lo, mut hi) = (r[0], r[1]);
-            range_row(ui, String::new(), &mut lo, &mut hi, bounds, speed);
-            *r = [lo, hi];
+        if let Some([lo, hi]) = f.value {
+            range_row(ui, String::new(), lo, hi, f.bounds, f.speed);
         }
-    };
-    if brush {
-        range(ui, t("Height m"), t("How high the ground lies, in metres above 0."), &mut c.height, [0.0, 100.0], -200.0..=9000.0, 1.0);
-        range(ui, t("Slope °"), t("How steep the ground is: 0 flat, 90 a wall."), &mut c.slope, [0.0, 15.0], 0.0..=90.0, 0.5);
     }
-    range(ui, t("Hollows and ridges m"), t("How far the ground lies below the ground round it: above 0 in hollows and valleys, below 0 on ridges and crests."), &mut c.hollow, [1.0, 50.0], -50.0..=50.0, 0.1);
-    range(ui, t("Wetness"), t("Where water runs and gathers: 0 dry crests, 1 the wettest valley floors. The view shows it as Water flow."), &mut c.wetness, [0.6, 1.0], 0.0..=1.0, 0.01);
-    range(ui, t("Distance to water m"), t("From the sea, ponds and river models."), &mut c.water_dist, [0.0, 30.0], 0.0..=5000.0, 1.0);
-    range(ui, t("Distance to roads m"), t("From the centre lines of the roads."), &mut c.road_dist, [0.0, 20.0], 0.0..=5000.0, 1.0);
     if !c.is_empty() {
         number(ui, t("Ragged edges m"), &mut c.edge_noise, 0.0..=50.0);
     }

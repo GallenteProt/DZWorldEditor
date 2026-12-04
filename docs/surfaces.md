@@ -7,9 +7,9 @@ Paints the surface mask with the layers of the project, which come from the surf
 spray; the **Eyedropper** (or Alt) picks the surface under the pointer, and **Paint only on** limits
 the brush to one surface. **Paint only where** limits it by the ground: height, slope, hollows and
 ridges, wetness, and the distance to water and to roads. Switch on the conditions you need and paint
-freely: mud stays in the hollows, rock on the steep slopes, gravel along the roads. The ground under
-the cursor is described below them, which helps to choose the numbers, and **Ragged edges** breaks up
-the border. Erasing ignores the conditions. **Surface under objects** stamps a surface under the objects, buildings by
+freely: mud stays in the hollows, rock on the steep slopes, gravel along the roads. The number at the
+right of each condition is the ground under the cursor, which helps to choose the range, and **Ragged
+edges** breaks up the border. Erasing ignores the conditions. **Surface under objects** stamps a surface under the objects, buildings by
 their footprint. With the **Geometry** patch shape, **Only what is above the ground** follows only the
 parts of each object above the terrain, so a rock sunk half into the ground paints round what shows
 of it, as baking into the satellite does. The lists of surfaces show the texture of each and have a search field.

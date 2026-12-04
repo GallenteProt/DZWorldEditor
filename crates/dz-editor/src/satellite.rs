@@ -1024,7 +1024,7 @@ fn colour_panel(app: &mut App, ui: &mut egui::Ui) {
 /// Fills the selected shapes, or those of a layer, with the current brush: polygons inside,
 /// lines as a band along them.
 fn fill_section(app: &mut App, ui: &mut egui::Ui) {
-    ui.collapsing(t("Fill shapes"), |ui| {
+    crate::theme::subsection(ui, &t("Fill shapes"), false, |ui| {
         ui.weak(t("Lays the brush over whole shapes at once: inside polygons, along lines as a band. Fields, clearings, field tracks."));
         shapes_row(app, ui, "sat_fill_layer");
         row(ui, &t("Soft edge m"), |ui| { ui.add(crate::theme::ValueField::new(&mut app.sat.feather, 0.0..=40.0)); });
