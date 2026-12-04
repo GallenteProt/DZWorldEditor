@@ -37,9 +37,9 @@
 - **Generated roads are experimental** and may still change. Check them in the game before you publish a map.
 - **Licence of generated junction textures.** The textures of junctions, road ends, markings and the ground round tunnels are made from DayZ textures and fall under the DayZ Public License: for DayZ only and not for commercial use. Build writes `NOTICE.txt` beside them. Say so in the description of a published map. See [Roads](https://mrkamil404.github.io/DZWorldEditor/roads#generated-roads-experimental).
 - Projects from 0.6.1 open in 0.7.0.
-- **Going back to 0.6.1:** a project saved in 0.7.0 opens there, but without generated roads, custom road types and road pictures, and without forest rings and conditions. If 0.6.1 saves the project, these are lost, so keep a copy.
-- **A project with an *Objects on bends* generator does not open in 0.6.1.** Delete that generator before going back. If you saved it as a preset in your library, 0.6.1 cannot read the library and shows it empty; keep a copy of `%LOCALAPPDATA%\DZWorldEditor\library.json`.
-- **Team work:** everyone should update to 0.7.0. Version 0.6.1 leaves generated roads and custom road types out of a merge.
+- **Going back to 0.6.1:** a project saved in 0.7.0 opens there, but without generated roads, custom road types, road pictures, *Objects on bends* generators (the objects they placed stay) and forest rings and conditions. If 0.6.1 saves the project, these are lost, so keep a copy.
+- Your library and `.dzwelib` files work in 0.6.1 without the *Objects on bends* presets. If 0.6.1 saves the library, those presets are lost.
+- **Team work:** everyone should update to 0.7.0. Version 0.6.1 leaves generated roads, custom road types and *Objects on bends* generators out of a merge.
 
 ## 0.6.1
 

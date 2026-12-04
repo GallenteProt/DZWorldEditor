@@ -46,9 +46,13 @@ struct ProjectFile {
     active_shape_layer: usize,
     #[serde(default)]
     generators: Vec<crate::library::GeneratorInstance>,
-    /// Newer generator kinds kept apart from `generators` so older versions still open the project.
+    /// Generator kinds added after 0.4.4, kept apart from `generators` so that versions before
+    /// them still open the project. 0.5 to 0.6.1 read this field, so it takes no newer kinds.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     extra_generators: Vec<(usize, crate::library::GeneratorInstance)>,
+    /// Generator kinds added after 0.6.1, apart from both lists above.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::apart::known")]
+    newer_generators: Vec<(usize, crate::library::GeneratorInstance)>,
     #[serde(default)]
     road_removed: std::collections::BTreeSet<String>,
     #[serde(default)]
@@ -74,42 +78,6 @@ struct ProjectFile {
     /// Who made the modifiers, roads and generators, in team work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     authors: Option<std::collections::BTreeMap<u64, String>>,
-}
-
-/// The modifiers without the terrain stamps, and the stamps with their places in the list.
-fn split_stamps(all: Vec<TerrainModifier>) -> (Vec<TerrainModifier>, Vec<(usize, TerrainModifier)>) {
-    let (mut rest, mut stamps) = (Vec::new(), Vec::new());
-    for (k, m) in all.into_iter().enumerate() {
-        if m.is_form() { stamps.push((k, m)) } else { rest.push(m) }
-    }
-    (rest, stamps)
-}
-
-/// The modifiers with the terrain stamps back in their places.
-fn join_stamps(mut rest: Vec<TerrainModifier>, mut stamps: Vec<(usize, TerrainModifier)>) -> Vec<TerrainModifier> {
-    stamps.sort_by_key(|s| s.0);
-    for (k, m) in stamps {
-        let at = k.min(rest.len());
-        rest.insert(at, m);
-    }
-    rest
-}
-
-fn split_generators(all: Vec<crate::library::GeneratorInstance>) -> (Vec<crate::library::GeneratorInstance>, Vec<(usize, crate::library::GeneratorInstance)>) {
-    let (mut rest, mut extra) = (Vec::new(), Vec::new());
-    for (k, g) in all.into_iter().enumerate() {
-        if g.kind.is_extended() { extra.push((k, g)) } else { rest.push(g) }
-    }
-    (rest, extra)
-}
-
-fn join_generators(mut rest: Vec<crate::library::GeneratorInstance>, mut extra: Vec<(usize, crate::library::GeneratorInstance)>) -> Vec<crate::library::GeneratorInstance> {
-    extra.sort_by_key(|e| e.0);
-    for (k, g) in extra {
-        let at = k.min(rest.len());
-        rest.insert(at, g);
-    }
-    rest
 }
 
 /// Which parts need rewriting; rasters are large, so unchanged ones are skipped.
@@ -163,12 +131,15 @@ pub fn save(w: &World, dir: &Path, parts: SaveParts) -> Result<()> {
     for m in &mut modifiers {
         m.attached = m.attached.and_then(|id| ordinal.get(&id).copied());
     }
-    let (modifiers, terrain_stamps) = split_stamps(modifiers);
+    let (modifiers, terrain_stamps) = crate::apart::split(modifiers, TerrainModifier::is_form);
     let mut generators = w.generators.clone();
     for g in &mut generators {
         g.objects = g.objects.iter().filter_map(|id| ordinal.get(id).copied()).collect();
     }
-    let (generators, extra_generators) = split_generators(generators);
+    // Newest first: their places are in the whole list, and those of the rest in what is left,
+    // which is the list an older version puts together.
+    let (generators, newer_generators) = crate::apart::split(generators, |g| g.kind.is_newer());
+    let (generators, extra_generators) = crate::apart::split(generators, |g| g.kind.is_extended());
     let mut routes = w.routes.clone();
     for r in &mut routes {
         r.objects = r.objects.iter().filter_map(|id| ordinal.get(id).copied()).collect();
@@ -192,6 +163,7 @@ pub fn save(w: &World, dir: &Path, parts: SaveParts) -> Result<()> {
         active_shape_layer: w.active_shape_layer,
         generators,
         extra_generators,
+        newer_generators,
         road_removed: w.road_removed.clone(),
         road_added: w.road_added.clone(),
         custom_roads: w.custom_roads.clone(),
@@ -306,7 +278,7 @@ pub fn load_with(dir: &Path, satellite: bool) -> Result<World> {
         None => None,
     };
     let objects = ObjectStore::from_bytes(&std::fs::read(dir.join("objects.dzob")).context("objects.dzob")?)?;
-    let modifiers = join_stamps(file.modifiers, file.terrain_stamps);
+    let modifiers = crate::apart::join(file.modifiers, file.terrain_stamps);
     let mut w = World::from_parts(file.meta, base, mask, file.layers, satellite, objects, modifiers);
     if let Ok(bytes) = std::fs::read(dir.join("mask.mods")) {
         w.mask_mods = crate::maskmod::MaskLayers::from_bytes(&bytes).context("mask.mods")?;
@@ -320,7 +292,7 @@ pub fn load_with(dir: &Path, satellite: bool) -> Result<World> {
     }
     w.shape_layers = file.shape_layers;
     w.active_shape_layer = file.active_shape_layer;
-    w.generators = join_generators(file.generators, file.extra_generators);
+    w.generators = crate::apart::join(crate::apart::join(file.generators, file.extra_generators), file.newer_generators);
     w.road_removed = file.road_removed;
     w.road_added = file.road_added;
     w.custom_roads = file.custom_roads;
@@ -494,6 +466,43 @@ mod tests {
     }
 
     #[test]
+    fn newer_generators_are_a_field_0_6_1_skips() {
+        use crate::library::{GenTarget, GeneratorInstance, GeneratorKind};
+        let d = tempfile::tempdir().unwrap();
+        let mut w = World::new(WorldMeta::new("Newer", 64, 8.0), 10.0);
+        let mk = |id, kind| GeneratorInstance {
+            id, name: format!("g{id}"), kind, target: GenTarget::Map, objects: Vec::new(), modifier: None, removed: Vec::new(), mask_modifier: None,
+        };
+        let bends = || GeneratorKind::BendLine(Default::default());
+        w.generators = vec![
+            mk(1, GeneratorKind::Fields(Default::default())),
+            mk(2, bends()),
+            mk(3, GeneratorKind::Orchard(Default::default())),
+            mk(4, bends()),
+            mk(5, GeneratorKind::Coast(Default::default())),
+        ];
+        let ids = |g: &[GeneratorInstance]| g.iter().map(|g| g.id).collect::<Vec<_>>();
+        save(&w, d.path(), SaveParts::ALL).unwrap();
+        let read = || -> serde_json::Value { serde_json::from_slice(&std::fs::read(d.path().join(PROJECT_FILE)).unwrap()).unwrap() };
+        let file = read();
+        for list in ["generators", "extra_generators"] {
+            assert!(!file[list].to_string().contains("BendLine"), "{list} is read by 0.6.1");
+        }
+        // 0.6.1 puts its two lists together in the order the generators were in.
+        let list = |name: &str| file[name].clone();
+        let classic: Vec<GeneratorInstance> = serde_json::from_value(list("generators")).unwrap();
+        let extra: Vec<(usize, GeneratorInstance)> = serde_json::from_value(list("extra_generators")).unwrap();
+        assert_eq!(ids(&crate::apart::join(classic, extra)), vec![1, 3, 5]);
+        assert_eq!(ids(&load(d.path()).unwrap().generators), vec![1, 2, 3, 4, 5]);
+
+        // A kind of a later version is left out, and the project still opens.
+        let mut file = read();
+        file["newer_generators"][0][1]["kind"] = serde_json::json!({ "FromTheFuture": {} });
+        std::fs::write(d.path().join(PROJECT_FILE), serde_json::to_vec(&file).unwrap()).unwrap();
+        assert_eq!(ids(&load(d.path()).unwrap().generators), vec![1, 3, 4, 5]);
+    }
+
+    #[test]
     fn a_backup_can_take_the_satellite_image_from_the_project() {
         let d = tempfile::tempdir().unwrap();
         let mut w = World::new(WorldMeta::new("Sat", 64, 8.0), 50.0);
@@ -597,7 +606,7 @@ mod tests {
         let e = w.road_net.connect(a, b, "my_highway").unwrap();
         w.road_net.set_custom_marking(e, a, "line_double".into());
 
-        // Extended generator (BendLine) must stay in `extra_generators` for older versions.
+        // A generator kind 0.6.1 does not know.
         w.generators.push(crate::library::GeneratorInstance {
             id: 42,
             name: "Guardrails".into(),
@@ -612,10 +621,11 @@ mod tests {
         let proj_dir = d.path().join("proj");
         save(&w, &proj_dir, SaveParts::ALL).unwrap();
 
-        // Check raw JSON forward compatibility: BendLine is kept in `extra_generators`, and `mark_a` stays None.
+        // Check raw JSON forward compatibility: BendLine is kept in `newer_generators`, and `mark_a` stays None.
         let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(proj_dir.join(PROJECT_FILE)).unwrap()).unwrap();
         assert!(raw["generators"].as_array().unwrap().is_empty(), "BendLine must be kept out of `generators`");
-        assert_eq!(raw["extra_generators"].as_array().unwrap().len(), 1);
+        assert!(raw.get("extra_generators").is_none(), "0.6.1 reads this list, and fails on a kind it does not know");
+        assert_eq!(raw["newer_generators"].as_array().unwrap().len(), 1);
         assert!(raw["road_net"]["edges"][0].get("mark_a").is_none());
         assert_eq!(raw["road_net"]["edges"][0]["custom_mark_a"].as_str(), Some("line_double"));
 

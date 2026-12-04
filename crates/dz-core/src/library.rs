@@ -616,7 +616,12 @@ impl GeneratorKind {
             GeneratorKind::Terrain(_) | GeneratorKind::Erosion(_) | GeneratorKind::ThermalErosion { .. } | GeneratorKind::Terraces { .. } => TargetKind::Area,
         }
     }
-    /// Variants added after 0.4.4, stored in a separate project field so older versions still open the file.
+    /// Variants added after 0.6.1. Whatever is saved keeps them in a `newer_generators` field
+    /// of its own (see [`crate::apart`]), so every new kind goes here and nowhere else.
+    pub fn is_newer(&self) -> bool {
+        matches!(self, GeneratorKind::BendLine(_))
+    }
+    /// Variants of 0.4.4 to 0.6.1 that projects keep in `extra_generators`.
     pub fn is_extended(&self) -> bool {
         matches!(
             self,
@@ -627,7 +632,6 @@ impl GeneratorKind {
                 | GeneratorKind::GridArea(_)
                 | GeneratorKind::Trench(_)
                 | GeneratorKind::Trail(_)
-                | GeneratorKind::BendLine(_)
         ) || matches!(self, GeneratorKind::Terrain(t) if t.kind.is_extended())
     }
     /// Name of the built-in generator this one derives from.
@@ -713,6 +717,10 @@ impl ObjectPreset {
 #[serde(default)]
 pub struct Library {
     pub generators: Vec<GeneratorPreset>,
+    /// Only in the file: presets of generator kinds older versions do not know, with their
+    /// places in `generators`. Loading puts them back there.
+    #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::apart::known")]
+    newer_generators: Vec<(usize, GeneratorPreset)>,
     pub objects: Vec<ObjectPreset>,
     /// Forest presets read from DayZForests files.
     pub forest_presets: Vec<UserPreset>,
@@ -1150,13 +1158,17 @@ impl Library {
         }
     }
     pub fn load(path: &Path) -> Self {
-        std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        let mut l: Self = std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        l.generators = crate::apart::join(std::mem::take(&mut l.generators), std::mem::take(&mut l.newer_generators));
+        l
     }
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
         if let Some(d) = path.parent() {
             std::fs::create_dir_all(d)?;
         }
-        crate::fsutil::atomic_write(path, &serde_json::to_vec_pretty(self)?)
+        let mut file = self.clone();
+        (file.generators, file.newer_generators) = crate::apart::split(file.generators, |g| g.kind.is_newer());
+        crate::fsutil::atomic_write(path, &serde_json::to_vec_pretty(&file)?)
     }
 }
 
@@ -1172,6 +1184,9 @@ pub struct LibraryBundle {
     pub format: String,
     pub version: u32,
     pub generators: Vec<GeneratorPreset>,
+    /// Only in the file, as in [`Library`].
+    #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::apart::known")]
+    newer_generators: Vec<(usize, GeneratorPreset)>,
     pub objects: Vec<ObjectPreset>,
     pub prefabs: Vec<Prefab>,
     /// The folders the things lay in, so that they can be made again.
@@ -1340,15 +1355,18 @@ impl LibraryBundle {
         self.generators.is_empty() && self.objects.is_empty() && self.prefabs.is_empty()
     }
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
-        crate::fsutil::atomic_write(path, &serde_json::to_vec_pretty(self)?)
+        let mut file = self.clone();
+        (file.generators, file.newer_generators) = crate::apart::split(file.generators, |g| g.kind.is_newer());
+        crate::fsutil::atomic_write(path, &serde_json::to_vec_pretty(&file)?)
     }
     /// Reads a `.dzwelib` file. Anything else is refused with a reason.
     pub fn load(path: &Path) -> anyhow::Result<Self> {
         let bytes = std::fs::read(path)?;
-        let b: LibraryBundle = serde_json::from_slice(&bytes).map_err(|e| anyhow::anyhow!("not a library file: {e}"))?;
+        let mut b: LibraryBundle = serde_json::from_slice(&bytes).map_err(|e| anyhow::anyhow!("not a library file: {e}"))?;
         if b.format != BUNDLE_FORMAT {
             anyhow::bail!("not a DZ World Editor library file");
         }
+        b.generators = crate::apart::join(std::mem::take(&mut b.generators), std::mem::take(&mut b.newer_generators));
         Ok(b)
     }
 }
@@ -1390,6 +1408,32 @@ mod bundle_tests {
         // Importing again adds copies and never touches what is there.
         other.import_bundle(b, "");
         assert_eq!((other.generators.len(), other.objects.len()), (2, 2));
+    }
+
+    #[test]
+    fn presets_older_versions_do_not_know_are_apart_in_the_library_and_its_files() {
+        let mut l = library();
+        l.generators.insert(0, GeneratorPreset { id: 2, name: "Guardrails".into(), folder: String::new(), kind: GeneratorKind::BendLine(Default::default()) });
+        let dir = tempfile::tempdir().unwrap();
+        let (own, shared) = (dir.path().join("library.json"), dir.path().join("x.dzwelib"));
+        l.save(&own).unwrap();
+        l.export_bundle(&[1, 2], &[], &[]).save(&shared).unwrap();
+        // What 0.6.1 reads holds nothing it would fail on, or it would show the library empty.
+        for path in [&own, &shared] {
+            let file: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            assert!(!file["generators"].to_string().contains("BendLine"), "{}", file["generators"]);
+            assert_eq!(file["newer_generators"].as_array().unwrap().len(), 1);
+        }
+        let names = |g: &[GeneratorPreset]| g.iter().map(|g| g.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&Library::load(&own).generators), ["Guardrails", "Farm fence"]);
+        assert_eq!(names(&LibraryBundle::load(&shared).unwrap().generators), ["Guardrails", "Farm fence"]);
+
+        // A kind of a later version is left out, and the rest of the library stays.
+        let mut file: serde_json::Value = serde_json::from_slice(&std::fs::read(&own).unwrap()).unwrap();
+        file["newer_generators"][0][1]["kind"] = serde_json::json!({ "FromTheFuture": {} });
+        std::fs::write(&own, serde_json::to_vec(&file).unwrap()).unwrap();
+        let back = Library::load(&own);
+        assert_eq!((names(&back.generators), back.objects.len()), (vec!["Farm fence".to_string()], 1));
     }
 
     #[test]
