@@ -1985,7 +1985,7 @@ impl App {
                 app.net.forget_beds();
                 {
                     let mut r = app.renderer.lock().unwrap();
-                    r.reset_terrain(&doc.world.height);
+                    r.replace_height(&doc.world.height);
                     r.set_holes(&doc.world);
                 }
                 let cell = format!("{:.2}", doc.world.meta.terrain_cell);

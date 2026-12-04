@@ -6025,6 +6025,8 @@ pub fn run_script(app: &mut App, ctx: &egui::Context) {
                 _ => ViewMode::Perspective,
             }
         }
+        // `terrainsize 1024`: another resolution of the terrain, as in Sculpt.
+        "terrainsize" => app.resize_terrain(arg.parse().unwrap_or(1024), true),
         "wireframe" => app.wireframe = arg == "1",
         "shadows" => app.show_shadows = arg == "1",
         "shade" => {
