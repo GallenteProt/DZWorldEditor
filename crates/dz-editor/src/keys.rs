@@ -83,7 +83,7 @@ fn key_name(k: Key) -> &'static str {
     }
 }
 
-/// Everything the keyboard can do.
+/// Everything the keyboard can do. New actions go at the end: see [`Action::in_0_6_1`].
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize)]
 pub enum Action {
     NewProject,
@@ -186,6 +186,10 @@ impl Action {
         Action::RoadPieceAdd, Action::RoadPiecePrev, Action::RoadPieceNext, Action::RoadPieceSide,
         Action::CameraForward, Action::CameraBack, Action::CameraLeft, Action::CameraRight, Action::CameraUp, Action::CameraDown,
     ];
+    /// Whether version 0.6.1 has this action. Its settings cannot hold any other.
+    fn in_0_6_1(self) -> bool {
+        self <= Action::IsolateSelection
+    }
     pub fn name(self) -> &'static str {
         match self {
             Action::NewProject => "New project",
@@ -430,11 +434,39 @@ impl Hold {
 
 /// The keys the user chose; what is not listed keeps its default.
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(default)]
+#[serde(from = "SavedKeys", into = "SavedKeys")]
 pub struct KeyMap {
     /// Shortcut text by action; empty leaves the action without a key.
     pub keys: BTreeMap<Action, String>,
     pub holds: BTreeMap<Hold, ModKey>,
+}
+
+/// [`KeyMap`] as `settings.json` holds it. Version 0.6.1 drops all its settings when `keys` names
+/// an action it does not know, so the actions added later are kept apart. Unknown ones are skipped.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct SavedKeys {
+    keys: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    newer_keys: BTreeMap<String, String>,
+    holds: BTreeMap<Hold, ModKey>,
+}
+
+impl From<SavedKeys> for KeyMap {
+    fn from(s: SavedKeys) -> Self {
+        let action = |name: String| serde_json::from_value::<Action>(name.into()).ok();
+        let keys = s.keys.into_iter().chain(s.newer_keys).filter_map(|(a, k)| Some((action(a)?, k))).collect();
+        KeyMap { keys, holds: s.holds }
+    }
+}
+
+impl From<KeyMap> for SavedKeys {
+    fn from(k: KeyMap) -> Self {
+        let (old, new): (Vec<_>, Vec<_>) = k.keys.into_iter().partition(|(a, _)| a.in_0_6_1());
+        // The name of a variant is also how serde writes it.
+        let named = |v: Vec<(Action, String)>| v.into_iter().map(|(a, k)| (format!("{a:?}"), k)).collect();
+        SavedKeys { keys: named(old), newer_keys: named(new), holds: k.holds }
+    }
 }
 
 impl KeyMap {
@@ -788,6 +820,27 @@ mod tests {
         assert_eq!(back.get(Action::Focus), None);
         assert!(Shortcut::ctrl(Key::Z).matches(Key::Z, Modifiers::COMMAND));
         assert!(!Shortcut::ctrl(Key::Z).matches(Key::Z, Modifiers::COMMAND | Modifiers::SHIFT));
+    }
+    #[test]
+    fn newer_actions_are_kept_apart_so_older_versions_read_the_settings() {
+        let mut k = KeyMap::default();
+        for a in Action::ALL {
+            k.set(a, Some(Shortcut::ctrl_shift(Key::F12)));
+        }
+        let saved = serde_json::to_value(&k).unwrap();
+        // 0.6.1 has 67 actions, and none of those added since may be among them.
+        assert_eq!(saved["keys"].as_object().unwrap().len(), 67);
+        for name in ["Commands", "FindObjects"] {
+            assert!(saved["keys"].get(name).is_none(), "{name}");
+            assert!(saved["newer_keys"].get(name).is_some(), "{name}");
+        }
+        assert!(serde_json::from_value::<KeyMap>(saved).unwrap() == k);
+        // The settings of 0.6.1, and those of a later version with an action unknown here.
+        let old: KeyMap = serde_json::from_str(r#"{"keys":{"Save":"Ctrl+Shift+W"},"holds":{"Fast":"Alt"}}"#).unwrap();
+        assert_eq!(old.get(Action::Save), Some(Shortcut::ctrl_shift(Key::W)));
+        assert!(old.hold(Hold::Fast) == ModKey::Alt);
+        let later: KeyMap = serde_json::from_str(r#"{"keys":{"Save":"Ctrl+Shift+W"},"newer_keys":{"Unheard":"F9"}}"#).unwrap();
+        assert!(later.keys == old.keys);
     }
     #[test]
     fn the_defaults_do_not_clash() {
