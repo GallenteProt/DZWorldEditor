@@ -1,11 +1,13 @@
 //! The map check: what would break the build or the game, and what is most likely a mistake,
-//! in a window where a click goes to the place. Building checks the map first, and stops on
-//! errors until the user says to build anyway.
+//! in a window where a click goes to the place or puts it right. Building checks the map first,
+//! and stops on errors until the user says to build anyway.
 use crate::app::{App, Finish};
 use crate::i18n::{t, tf};
 use crate::icons;
 use dz_core::check::{Issue, IssueKind, Level};
+use dz_core::edit::Change;
 use eframe::egui;
+use std::collections::HashSet;
 
 #[derive(Default)]
 pub struct MapCheck {
@@ -67,6 +69,8 @@ fn describe(i: &Issue) -> String {
         IssueKind::Outside => tf("{0} objects lie outside the map", &[&n]),
         IssueKind::Duplicate => tf("{0} objects stand twice in the same place", &[&n]),
         IssueKind::Overlap => tf("{0} buildings stand in other buildings", &[&n]),
+        IssueKind::PlantInBuilding => tf("{0} trees or bushes grow inside buildings", &[&n]),
+        IssueKind::PlantOnRoad => tf("{0} trees or bushes grow on roads or railways", &[&n]),
         IssueKind::EmptyRoad => tf("The road '{0}' has no parts", &[&i.name]),
         IssueKind::BadSpawn => t("The player start is outside the map or in the sea"),
         IssueKind::NoKeyPoints => t("The map has no key points, so the in-game map shows no names"),
@@ -87,11 +91,85 @@ fn go_to(app: &mut App, i: &Issue) {
     }
 }
 
-/// Removes the objects of an issue (twice in one place, outside the map), as one undo step.
-fn remove(app: &mut App, i: &Issue) {
-    app.selection = i.objects.iter().copied().collect();
-    app.selection_rev += 1;
+/// What a button of the window does.
+enum Act {
+    GoTo(Issue),
+    /// Puts the objects of these kinds right; of one issue, or of all of them.
+    Fix(Vec<IssueKind>, Option<Issue>),
+}
+
+/// The issues an object that hangs can be let down for, and those whose objects can go.
+const DROP: [IssueKind; 1] = [IssueKind::Floating];
+const PLANTS: [IssueKind; 2] = [IssueKind::PlantInBuilding, IssueKind::PlantOnRoad];
+const DELETE: [IssueKind; 4] = [IssueKind::Duplicate, IssueKind::Outside, IssueKind::PlantInBuilding, IssueKind::PlantOnRoad];
+
+/// Lets hanging objects down or deletes what should not be there, as one undo step, and takes
+/// them off the list.
+fn fix(app: &mut App, kinds: &[IssueKind], one: Option<Issue>) {
+    let all = app.check.issues.iter().flatten().filter(|i| kinds.contains(&i.kind));
+    let mut ids: Vec<u32> = one.map_or_else(|| all.flat_map(|i| i.objects.iter().copied()).collect(), |i| i.objects);
+    ids.sort_unstable();
+    ids.dedup();
+    let drop = kinds.iter().all(|k| DROP.contains(k));
+    let done = if drop { drop_to_ground(app, &ids) } else { remove(app, &ids) };
+    if done.is_empty() {
+        app.warn(t("Nothing was changed: the objects are locked, belong to a road or hang over a building or the sea"));
+        return;
+    }
+    let n = done.len().to_string();
+    app.info(if drop { tf("Dropped {0} objects onto the ground", &[&n]) } else { tf("Deleted {0} objects", &[&n]) });
+    // Deleted objects are no longer a problem of any kind.
+    for i in app.check.issues.iter_mut().flatten().filter(|i| !drop || kinds.contains(&i.kind)) {
+        if !i.objects.is_empty() {
+            i.objects.retain(|id| !done.contains(id));
+            i.count = i.objects.len();
+        }
+    }
+    if let Some(issues) = &mut app.check.issues {
+        issues.retain(|i| i.count > 0 || !has_objects(i.kind));
+    }
+}
+
+/// Lets all hanging objects down, or removes the plants in the way.
+pub fn fix_all(app: &mut App, plants: bool) {
+    fix(app, if plants { &PLANTS } else { &DROP }, None);
+}
+
+/// Whether an issue of this kind is about objects, so it is gone with them.
+fn has_objects(kind: IssueKind) -> bool {
+    use IssueKind::*;
+    matches!(kind, MissingModel | Floating | Buried | InSea | Outside | Duplicate | Overlap | PlantInBuilding | PlantOnRoad)
+}
+
+/// Lets objects down onto the ground. Gives those that are there now.
+fn drop_to_ground(app: &mut App, ids: &[u32]) -> HashSet<u32> {
+    let Some(d) = &mut app.doc else { return HashSet::new() };
+    let moved = dz_core::repair::drop_to_ground(&d.world, &app.db, ids);
+    if moved.is_empty() {
+        return HashSet::new();
+    }
+    for (id, _, after) in &moved {
+        d.world.objects.update(*id, *after);
+    }
+    let done = moved.iter().map(|m| m.0).filter(|id| ids.binary_search(id).is_ok()).collect();
+    d.history.push(t("Drop onto the ground"), Change::Objects(moved.into_iter().map(|(id, before, after)| (id, Some(before), Some(after))).collect()));
+    d.dirty.objects = true;
+    done
+}
+
+/// Deletes objects and keeps the selection of the user. Gives those that are gone.
+fn remove(app: &mut App, ids: &[u32]) -> HashSet<u32> {
+    let Some(d) = &app.doc else { return HashSet::new() };
+    let gone: HashSet<u32> = dz_core::repair::removable(&d.world, ids).into_iter().collect();
+    if gone.is_empty() {
+        return gone;
+    }
+    let whole = app.whole.take();
+    let mut selected = std::mem::replace(&mut app.selection, gone.iter().copied().collect());
     app.delete_selection();
+    selected.retain(|id| !gone.contains(id));
+    (app.selection, app.whole) = (selected, whole);
+    gone
 }
 
 pub fn window(app: &mut App, ctx: &egui::Context) {
@@ -99,7 +177,7 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
         return;
     }
     let mut open = true;
-    let mut action: Option<(Issue, bool)> = None;
+    let mut action = None;
     let mut again = false;
     let mut build_anyway = None;
     let title = icons::with(icons::LIST_CHECKS, &t("Map check"));
@@ -124,6 +202,18 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
                 if ui.button(t("Build anyway")).clicked() { build_anyway = Some(play); }
             });
         }
+        let found = |kinds: &[IssueKind]| issues.iter().filter(|i| kinds.contains(&i.kind)).map(|i| i.objects.len()).sum::<usize>();
+        let (hanging, plants) = (found(&DROP), found(&PLANTS));
+        if hanging + plants > 0 {
+            ui.horizontal_wrapped(|ui| {
+                if hanging > 0 && ui.button(icons::with(icons::ARROW_DOWN, &tf("Drop hanging objects ({0})", &[&hanging.to_string()]))).on_hover_text(t("Lets all objects that hang over the ground down onto it, with what stands in them.")).clicked() {
+                    action = Some(Act::Fix(DROP.to_vec(), None));
+                }
+                if plants > 0 && ui.button(icons::with(icons::TRASH, &tf("Remove plants in the way ({0})", &[&plants.to_string()]))).on_hover_text(t("Deletes all trees and bushes that grow inside buildings and on roads or railways.")).clicked() {
+                    action = Some(Act::Fix(PLANTS.to_vec(), None));
+                }
+            });
+        }
         if issues.is_empty() {
             ui.colored_label(crate::theme::pal().ok, icons::with(icons::CHECK_CIRCLE, &t("Nothing found")));
         }
@@ -140,10 +230,13 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
                     };
                     ui.colored_label(colour, icon);
                     if i.at.is_some() && ui.small_button(icons::CROSSHAIR).on_hover_text(t("Go there and select the objects")).clicked() {
-                        action = Some((i.clone(), false));
+                        action = Some(Act::GoTo(i.clone()));
                     }
-                    if matches!(i.kind, IssueKind::Duplicate | IssueKind::Outside) && ui.small_button(icons::TRASH).on_hover_text(t("Delete these objects")).clicked() {
-                        action = Some((i.clone(), true));
+                    if DROP.contains(&i.kind) && ui.small_button(icons::ARROW_DOWN).on_hover_text(t("Drop these objects onto the ground")).clicked() {
+                        action = Some(Act::Fix(vec![i.kind], Some(i.clone())));
+                    }
+                    if DELETE.contains(&i.kind) && ui.small_button(icons::TRASH).on_hover_text(t("Delete these objects")).clicked() {
+                        action = Some(Act::Fix(vec![i.kind], Some(i.clone())));
                     }
                     ui.add(egui::Label::new(describe(i)).wrap());
                 }));
@@ -151,8 +244,10 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
         });
     });
     app.check.open = open;
-    if let Some((i, delete)) = action {
-        if delete { remove(app, &i); } else { go_to(app, &i); }
+    match action {
+        Some(Act::GoTo(i)) => go_to(app, &i),
+        Some(Act::Fix(kinds, one)) => fix(app, &kinds, one),
+        None => {}
     }
     if again {
         run(app, None);

@@ -17023,5 +17023,60 @@
   "de": "{0} Objekte gefunden",
   "pl": "Znalezione obiekty: {0}",
   "ru": "Найдено объектов: {0}"
+ },
+ "{0} trees or bushes grow inside buildings": {
+  "de": "{0} Bäume oder Büsche wachsen in Gebäuden",
+  "pl": "Drzewa lub krzaki rosnące w budynkach: {0}",
+  "ru": "Деревья или кусты внутри зданий: {0}"
+ },
+ "{0} trees or bushes grow on roads or railways": {
+  "de": "{0} Bäume oder Büsche wachsen auf Straßen oder Gleisen",
+  "pl": "Drzewa lub krzaki rosnące na drogach lub torach: {0}",
+  "ru": "Деревья или кусты на дорогах или путях: {0}"
+ },
+ "Nothing was changed: the objects are locked, belong to a road or hang over a building or the sea": {
+  "de": "Nichts wurde geändert: Die Objekte sind gesperrt, gehören zu einer Straße oder hängen über einem Gebäude oder dem Meer",
+  "pl": "Nic nie zmieniono: obiekty są zablokowane, należą do drogi albo wiszą nad budynkiem lub morzem",
+  "ru": "Ничего не изменено: объекты заблокированы, относятся к дороге или висят над зданием либо морем"
+ },
+ "Dropped {0} objects onto the ground": {
+  "de": "{0} Objekte auf den Boden gesetzt",
+  "pl": "Opuszczono na teren obiekty: {0}",
+  "ru": "Опущено на землю объектов: {0}"
+ },
+ "Deleted {0} objects": {
+  "de": "{0} Objekte gelöscht",
+  "pl": "Usunięto obiekty: {0}",
+  "ru": "Удалено объектов: {0}"
+ },
+ "Drop onto the ground": {
+  "de": "Auf den Boden setzen",
+  "pl": "Opuść na teren",
+  "ru": "Опустить на землю"
+ },
+ "Drop hanging objects ({0})": {
+  "de": "Schwebende Objekte absetzen ({0})",
+  "pl": "Opuść wiszące obiekty ({0})",
+  "ru": "Опустить висящие объекты ({0})"
+ },
+ "Lets all objects that hang over the ground down onto it, with what stands in them.": {
+  "de": "Setzt alle Objekte, die über dem Boden schweben, mit ihrem Inhalt auf ihn ab.",
+  "pl": "Opuszcza na teren wszystkie obiekty, które nad nim wiszą, razem z tym, co w nich stoi.",
+  "ru": "Опускает на землю все висящие над ней объекты вместе с тем, что в них стоит."
+ },
+ "Remove plants in the way ({0})": {
+  "de": "Störende Pflanzen entfernen ({0})",
+  "pl": "Usuń przeszkadzające rośliny ({0})",
+  "ru": "Удалить мешающие растения ({0})"
+ },
+ "Deletes all trees and bushes that grow inside buildings and on roads or railways.": {
+  "de": "Löscht alle Bäume und Büsche, die in Gebäuden und auf Straßen oder Gleisen wachsen.",
+  "pl": "Usuwa wszystkie drzewa i krzaki, które rosną w budynkach oraz na drogach lub torach.",
+  "ru": "Удаляет все деревья и кусты, растущие внутри зданий, на дорогах или путях."
+ },
+ "Drop these objects onto the ground": {
+  "de": "Diese Objekte auf den Boden setzen",
+  "pl": "Opuść te obiekty na teren",
+  "ru": "Опустить эти объекты на землю"
  }
 }
