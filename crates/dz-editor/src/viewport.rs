@@ -586,13 +586,7 @@ pub fn drop_selection_on_surface(app: &mut App) {
         let info = app.db.get(doc.world.objects.model_path(&before));
         let ground = doc.world.height.sample(before.x, before.z);
         let cur_y = ObjectStore::origin_y(&before, &doc.world.height);
-        let base_elev = if info.contact_count > 0 {
-            -info.contact_y * before.scale
-        } else if info.known {
-            -info.min[1] * before.scale
-        } else {
-            0.0
-        };
+        let base_elev = -info.bottom() * before.scale;
         // Cast straight down from slightly above the object's base/origin to the terrain.
         let start_y = (cur_y - base_elev).max(cur_y) + 0.35;
         let max_t = (start_y - ground).max(0.0) + 1.0;
@@ -5432,7 +5426,9 @@ fn shortcuts(app: &mut App, ctx: &egui::Context) {
         }
     }
     let keys = app.settings.keys.clone();
-    let k = |a: Action| keys.pressed(ctx, a);
+    // An action chosen in the list of all commands runs as if its key was pressed.
+    let asked = app.asked_action.take();
+    let k = |a: Action| asked == Some(a) || keys.pressed(ctx, a);
     // These work everywhere, also while flying. While a road or line is being drawn, Undo
     // takes back its last point instead of a change of the map.
     line_angle_step_input(app, ctx);
@@ -5449,6 +5445,8 @@ fn shortcuts(app: &mut App, ctx: &egui::Context) {
     if k(Action::Build) && app.doc.is_some() && app.task.is_none() { app.build(false); }
     if k(Action::Play) && app.doc.is_some() && app.task.is_none() { app.build(true); }
     if k(Action::GoTo) && app.doc.is_some() { crate::goto::open(app); }
+    if k(Action::FindObjects) && app.doc.is_some() { crate::find_ui::open(app, None); }
+    if k(Action::Commands) { crate::commands::open(app, ""); }
     if k(Action::SearchAssets) {
         app.bottom = crate::app::BottomTab::Content;
         app.focus_search = true;
@@ -5923,6 +5921,17 @@ pub fn run_script(app: &mut App, ctx: &egui::Context) {
     match cmd {
         "wait" => app.autoscript.as_mut().unwrap().wait = arg.parse().unwrap_or(10),
         "open" => app.open_project(arg.into()),
+        // The list of all commands with a text typed, or the first command that fits it run.
+        "commands" => crate::commands::open(app, &arg),
+        "command" => crate::commands::run_first(app, &arg),
+        // The window that finds objects, and everything it finds selected.
+        "find" => crate::find_ui::open(app, Some(arg)),
+        // findroad m: only objects up to m metres from a road.
+        "findroad" => app.find.query.ground.road_dist = nums.first().map(|m| [0.0, *m]),
+        "findselect" => {
+            crate::find_ui::select(app, crate::app::Pick::Replace, None);
+            eprintln!("FOUND {}", app.selection.len());
+        }
         "importscan" => app.scan_for_import(arg.into()),
         // The project's own surfaces and the layers that get none.
         "surfinfo" => {

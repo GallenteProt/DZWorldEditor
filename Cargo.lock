@@ -927,6 +927,7 @@ dependencies = [
  "forest-core",
  "image",
  "native-tls",
+ "rand 0.8.8",
  "rayon",
  "rfd",
  "road-core",

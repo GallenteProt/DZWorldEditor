@@ -69,6 +69,28 @@ level). **Replace model** puts another model in place of the selected objects: c
 Content Browser, or drop one on it. Where the objects stand, how they are turned and their size stay;
 with several models each object takes one of them.
 
+**Change together**, in the Details of several selected objects, changes all of them in one step:
+
+* **At random** turns, sizes, moves and raises each object by an amount of its own, within the limits
+  you set.
+* **The same for all** gives them all the same yaw, scale or height over the ground.
+* **A random part** keeps only some percent of them selected, or deletes that part.
+
+## Find objects
+
+**Edit > Find objects** (Ctrl+Shift+F) finds objects that meet all the conditions you set, and shows
+how many there are and of which models. **Select**, **Add** and **Take out** change the selection.
+
+* **Text**: part of the model name or folder. Every word must be in it. A word after a minus must not,
+  and a comma stands between alternatives: `wreck -boat, barrel`.
+* **Objects**: the layer, who placed them (you or a generator), only inside areas selected in the
+  Shapes tool, how high they are over the ground, how far they lean, and their scale.
+* **Ground under them**: height, slope, hollows and ridges, wetness, distance to water and to roads.
+* **Found models**: click one to select only its objects.
+
+For example, `tree` with **Distance to roads** 0 to 4 finds trees that stand too close to a road.
+Pieces of roads, hidden objects and locked layers are left out.
+
 ## Place
 
 Choose a model in the Content Browser and click on the terrain, or drag models, presets or prefabs

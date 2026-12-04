@@ -42,7 +42,7 @@ pub fn menu(ui: &mut egui::Ui, spot: Option<Spot>) -> Option<Spot> {
     spot.filter(|_| clicked)
 }
 
-fn describe(f: &Found) -> String {
+pub(crate) fn describe(f: &Found) -> String {
     let at = format!("{:.0}, {:.0}", f.spot.x, f.spot.z);
     match f.kind {
         FoundKind::Cell => tf("Grid square {0} {1}", &[&format!("{:03}", (f.spot.x / dz_core::goto::GAME_GRID) as u32), &format!("{:03}", (f.spot.z / dz_core::goto::GAME_GRID) as u32)]),

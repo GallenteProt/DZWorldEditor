@@ -980,11 +980,6 @@
   "ru": "Авторы"
  },
  "Auto": {
-  "de": "Automatisch",
-  "pl": "Automatycznie",
-  "ru": "Авто"
- },
- "Auto": {
   "de": "Auto",
   "pl": "Auto",
   "ru": "Авто"
@@ -16773,5 +16768,260 @@
   "de": "Dies ist eine Linie, daher liegen die Schäden daran entlang. Für eine Schadenszone ein Polygon zeichnen.",
   "pl": "To jest linia, więc zniszczenia leżą wzdłuż niej. Aby zrobić strefę zniszczeń, narysuj wielokąt.",
   "ru": "Это линия, поэтому повреждения лежат вдоль неё. Для зоны разрушения нарисуйте многоугольник."
+ },
+ "1 is the size of the model.": {
+  "de": "1 ist die Größe des Modells.",
+  "pl": "1 to rozmiar modelu.",
+  "ru": "1 — размер модели."
+ },
+ "A generator": {
+  "de": "Ein Generator",
+  "pl": "Generator",
+  "ru": "Генератор"
+ },
+ "A random part": {
+  "de": "Ein zufälliger Teil",
+  "pl": "Losowa część",
+  "ru": "Случайная часть"
+ },
+ "Adds these objects to the selection.": {
+  "de": "Fügt diese Objekte zur Auswahl hinzu.",
+  "pl": "Dodaje te obiekty do zaznaczenia.",
+  "ru": "Добавляет эти объекты к выделению."
+ },
+ "All commands": {
+  "de": "Alle Befehle",
+  "pl": "Wszystkie polecenia",
+  "ru": "Все команды"
+ },
+ "All commands...": {
+  "de": "Alle Befehle...",
+  "pl": "Wszystkie polecenia...",
+  "ru": "Все команды..."
+ },
+ "Anyone": {
+  "de": "Beliebig",
+  "pl": "Dowolnie",
+  "ru": "Кем угодно"
+ },
+ "Apply to all": {
+  "de": "Auf alle anwenden",
+  "pl": "Ustaw wszystkim",
+  "ru": "Применить ко всем"
+ },
+ "At random": {
+  "de": "Zufällig",
+  "pl": "Losowo",
+  "ru": "Случайно"
+ },
+ "Change together": {
+  "de": "Gemeinsam ändern",
+  "pl": "Zmień razem",
+  "ru": "Изменить вместе"
+ },
+ "Changed {0} objects": {
+  "de": "{0} Objekte geändert",
+  "pl": "Zmieniono obiekty: {0}",
+  "ru": "Изменено объектов: {0}"
+ },
+ "Clear all conditions": {
+  "de": "Alle Bedingungen löschen",
+  "pl": "Wyczyść wszystkie warunki",
+  "ru": "Сбросить все условия"
+ },
+ "Click selects only these. With Shift they are added to the selection.": {
+  "de": "Ein Klick wählt nur diese aus. Mit Umschalt werden sie zur Auswahl hinzugefügt.",
+  "pl": "Kliknięcie zaznacza tylko te obiekty. Z klawiszem Shift dodaje je do zaznaczenia.",
+  "ru": "Щелчок выделяет только их. С Shift они добавляются к выделению."
+ },
+ "Command": {
+  "de": "Befehl",
+  "pl": "Polecenie",
+  "ru": "Команда"
+ },
+ "Command, place or model on the map": {
+  "de": "Befehl, Ort oder Modell auf der Karte",
+  "pl": "Polecenie, miejsce albo model na mapie",
+  "ru": "Команда, место или модель на карте"
+ },
+ "Deletes this part of the objects; the others stay selected.": {
+  "de": "Löscht diesen Teil der Objekte; die übrigen bleiben ausgewählt.",
+  "pl": "Usuwa tę część obiektów, a pozostałe zostają zaznaczone.",
+  "ru": "Удаляет эту часть объектов; остальные остаются выделенными."
+ },
+ "Each object changes by an amount of its own. Click again to change them further; Undo takes it back.": {
+  "de": "Jedes Objekt ändert sich um einen eigenen Wert. Ein weiterer Klick ändert sie weiter; Rückgängig nimmt es zurück.",
+  "pl": "Każdy obiekt zmienia się o własną wartość. Kolejne kliknięcie zmienia je dalej, a Cofnij to odwraca.",
+  "ru": "Каждый объект меняется на своё значение. Повторный щелчок меняет их дальше; отмена возвращает всё назад."
+ },
+ "Every layer": {
+  "de": "Jede Ebene",
+  "pl": "Każda warstwa",
+  "ru": "Любой слой"
+ },
+ "Every word must be in the name. A word after a minus must not, and a comma stands between alternatives: wreck -boat, barrel": {
+  "de": "Jedes Wort muss im Namen stehen. Ein Wort nach einem Minus darf es nicht, und ein Komma trennt Alternativen: wreck -boat, barrel",
+  "pl": "Każde słowo musi być w nazwie. Słowo po minusie nie może w niej być, a przecinek oddziela możliwości: wreck -boat, barrel",
+  "ru": "Каждое слово должно быть в названии. Слова после минуса в нём быть не должно, а запятая разделяет варианты: wreck -boat, barrel"
+ },
+ "Find objects": {
+  "de": "Objekte finden",
+  "pl": "Znajdź obiekty",
+  "ru": "Найти объекты"
+ },
+ "Find objects...": {
+  "de": "Objekte finden...",
+  "pl": "Znajdź obiekty...",
+  "ru": "Найти объекты..."
+ },
+ "Found models": {
+  "de": "Gefundene Modelle",
+  "pl": "Znalezione modele",
+  "ru": "Найденные модели"
+ },
+ "From the ground up to the bottom of the object; below 0 it is sunk into the ground.": {
+  "de": "Vom Boden bis zur Unterseite des Objekts; unter 0 steckt es im Boden.",
+  "pl": "Od ziemi do spodu obiektu. Poniżej 0 obiekt jest zagłębiony w ziemi.",
+  "ru": "От земли до низа объекта; ниже 0 он утоплен в землю."
+ },
+ "Ground under them": {
+  "de": "Boden darunter",
+  "pl": "Teren pod nimi",
+  "ru": "Земля под ними"
+ },
+ "Hand or import": {
+  "de": "Hand oder Import",
+  "pl": "Ręcznie lub z importu",
+  "ru": "Вручную или импортом"
+ },
+ "Height over the ground m": {
+  "de": "Höhe über dem Boden m",
+  "pl": "Wysokość nad ziemią m",
+  "ru": "Высота над землёй, м"
+ },
+ "How far the object leans from upright.": {
+  "de": "Wie weit das Objekt von der Senkrechten abweicht.",
+  "pl": "Jak bardzo obiekt odchyla się od pionu.",
+  "ru": "Насколько объект отклонён от вертикали."
+ },
+ "How many": {
+  "de": "Wie viele",
+  "pl": "Ile",
+  "ru": "Сколько"
+ },
+ "In the selected areas": {
+  "de": "In den ausgewählten Flächen",
+  "pl": "W zaznaczonych obszarach",
+  "ru": "В выделенных областях"
+ },
+ "Keep selected": {
+  "de": "Ausgewählt lassen",
+  "pl": "Zostaw zaznaczone",
+  "ru": "Оставить выделенными"
+ },
+ "Leaning °": {
+  "de": "Neigung °",
+  "pl": "Przechył °",
+  "ru": "Наклон °"
+ },
+ "Move ±m": {
+  "de": "Verschieben ±m",
+  "pl": "Przesuń ±m",
+  "ru": "Сдвиг ±м"
+ },
+ "No area is selected in the Shapes tool.": {
+  "de": "Im Werkzeug Formen ist keine Fläche ausgewählt.",
+  "pl": "W narzędziu Kształty nie zaznaczono żadnego obszaru.",
+  "ru": "В инструменте «Фигуры» не выделена ни одна область."
+ },
+ "Only inside the areas selected in the Shapes tool.": {
+  "de": "Nur innerhalb der im Werkzeug Formen ausgewählten Flächen.",
+  "pl": "Tylko wewnątrz obszarów zaznaczonych w narzędziu Kształty.",
+  "ru": "Только внутри областей, выделенных в инструменте «Фигуры»."
+ },
+ "Only this part of the objects stays selected.": {
+  "de": "Nur dieser Teil der Objekte bleibt ausgewählt.",
+  "pl": "Tylko ta część obiektów zostaje zaznaczona.",
+  "ru": "Выделенной остаётся только эта часть объектов."
+ },
+ "Over the ground m": {
+  "de": "Über dem Boden m",
+  "pl": "Nad ziemią m",
+  "ru": "Над землёй, м"
+ },
+ "Part of the model name or folder": {
+  "de": "Teil des Modellnamens oder Ordners",
+  "pl": "Część nazwy modelu lub folderu",
+  "ru": "Часть названия модели или папки"
+ },
+ "Placed by": {
+  "de": "Platziert von",
+  "pl": "Postawione przez",
+  "ru": "Размещено"
+ },
+ "Raise or lower ±m": {
+  "de": "Heben oder senken ±m",
+  "pl": "Podnieś lub opuść ±m",
+  "ru": "Поднять или опустить ±м"
+ },
+ "Randomize": {
+  "de": "Zufällig ändern",
+  "pl": "Losuj",
+  "ru": "Изменить случайно"
+ },
+ "Select objects by model, layer, ground, size and more.": {
+  "de": "Objekte nach Modell, Ebene, Boden, Größe und mehr auswählen.",
+  "pl": "Zaznacz obiekty według modelu, warstwy, terenu, rozmiaru i innych cech.",
+  "ru": "Выделить объекты по модели, слою, земле, размеру и другим признакам."
+ },
+ "Selects these objects instead of what is selected now.": {
+  "de": "Wählt diese Objekte statt der jetzigen Auswahl aus.",
+  "pl": "Zaznacza te obiekty zamiast tego, co jest zaznaczone teraz.",
+  "ru": "Выделяет эти объекты вместо того, что выделено сейчас."
+ },
+ "Size × from – to": {
+  "de": "Größe × von – bis",
+  "pl": "Rozmiar × od – do",
+  "ru": "Размер × от – до"
+ },
+ "Take out": {
+  "de": "Entfernen",
+  "pl": "Odejmij",
+  "ru": "Убрать"
+ },
+ "Takes these objects out of the selection.": {
+  "de": "Nimmt diese Objekte aus der Auswahl.",
+  "pl": "Usuwa te obiekty z zaznaczenia.",
+  "ru": "Убирает эти объекты из выделения."
+ },
+ "The same for all": {
+  "de": "Für alle gleich",
+  "pl": "To samo dla wszystkich",
+  "ru": "Одинаково для всех"
+ },
+ "Turn ±°": {
+  "de": "Drehen ±°",
+  "pl": "Obróć ±°",
+  "ru": "Поворот ±°"
+ },
+ "Type to find any command, place or model on the map.": {
+  "de": "Tippen, um Befehle, Orte oder Modelle auf der Karte zu finden.",
+  "pl": "Zacznij pisać, aby znaleźć polecenie, miejsce albo model na mapie.",
+  "ru": "Начните вводить, чтобы найти команду, место или модель на карте."
+ },
+ "Working out the ground...": {
+  "de": "Boden wird berechnet...",
+  "pl": "Obliczanie terenu...",
+  "ru": "Расчёт земли..."
+ },
+ "and {0} more models": {
+  "de": "und {0} weitere Modelle",
+  "pl": "i jeszcze {0} modeli",
+  "ru": "и ещё моделей: {0}"
+ },
+ "{0} objects found": {
+  "de": "{0} Objekte gefunden",
+  "pl": "Znalezione obiekty: {0}",
+  "ru": "Найдено объектов: {0}"
  }
 }
