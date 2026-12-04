@@ -108,7 +108,7 @@ pub fn terrain_hit(h: &Heightmap, o: V3, d: V3, ortho: bool) -> Option<V3> {
     pick_terrain(h, o, d, ortho)
 }
 
-fn pick_terrain(h: &Heightmap, o: V3, d: V3, ortho: bool) -> Option<V3> {
+pub(crate) fn pick_terrain(h: &Heightmap, o: V3, d: V3, ortho: bool) -> Option<V3> {
     let (w, depth) = (h.width_m(), h.height_m());
     let inside = |x: f32, z: f32| x >= 0.0 && z >= 0.0 && x <= w && z <= depth;
     if ortho {
@@ -2922,6 +2922,8 @@ fn finish_selection_in(app: &mut App, v: &View, a: Pos2, b: Pos2, op: BoxOp, out
             } else {
                 app.selection.insert(id);
             }
+        } else if let Some(id) = (!add_mode).then(|| crate::road_net_ui::pick(app, v, b)).flatten() {
+            app.whole = Some(SelectedWhole::NetRoad(id));
         } else if let Some(id) = (!add_mode).then(|| pick_modifier(app, v, b, true)).flatten() {
             // Nothing solid under the cursor, but inside a terrain stamp.
             app.selected_modifier = Some(id);
@@ -4074,6 +4076,8 @@ fn draw_overlays(app: &App, ui: &egui::Ui, v: &View, resp: &egui::Response) {
         let mods = painter.ctx().input(|i| i.modifiers);
         let cursor = resp.hover_pos().and_then(|m| { let (o, d) = v.ray(m); pick_terrain(&world.height, o, d, v.ortho).map(|h| crate::road_net_ui::snap(app, v, m, line_point(app, &app.line.points, [h[0], h[2]], mods))) });
         crate::road_net_ui::draw(app, &painter, v, world, cursor);
+    } else if let (Mode::Select, Some(SelectedWhole::NetRoad(id))) = (app.mode, app.whole) {
+        crate::road_net_ui::draw_picked(app, &painter, v, world, id);
     }
     if app.mode == Mode::Lines && !app.line.points.is_empty() {
         let mut pts = app.line.points.clone();
@@ -5418,7 +5422,9 @@ fn shortcuts(app: &mut App, ctx: &egui::Context) {
         return;
     }
     let looking = ctx.input(|i| i.pointer.secondary_down());
-    if app.selection.is_empty() { app.whole = None; }
+    // A generated road has no objects; it stays picked while the Select tool is in use.
+    let net_road = app.mode == Mode::Select && matches!(app.whole, Some(SelectedWhole::NetRoad(_)));
+    if app.selection.is_empty() && !net_road { app.whole = None; }
     if let Some(d) = &app.doc {
         if app.holes_seen != d.world.holes_rev {
             app.holes_seen = d.world.holes_rev;

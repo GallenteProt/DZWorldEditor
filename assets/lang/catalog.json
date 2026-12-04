@@ -15949,10 +15949,10 @@
   "pl": "Podniesienie drogi",
   "ru": "Подъём дороги"
  },
- "Shift+click or a box marks more points; a double click on a road selects it from junction to junction. The green arrows over a marked point raise it with its terrain.": {
-  "de": "Umschalt+Klick oder ein Rahmen markiert weitere Punkte; ein Doppelklick auf eine Straße wählt sie von Kreuzung zu Kreuzung aus. Die grünen Pfeile über einem markierten Punkt heben ihn mit seinem Gelände an.",
-  "pl": "Shift+klik lub ramka zaznacza więcej punktów; podwójne kliknięcie drogi zaznacza ją od skrzyżowania do skrzyżowania. Zielone strzałki nad zaznaczonym punktem podnoszą go razem z terenem.",
-  "ru": "Shift+щелчок или рамка отмечает больше точек; двойной щелчок по дороге выделяет её от перекрёстка до перекрёстка. Зелёные стрелки над отмеченной точкой поднимают её вместе с рельефом."
+ "Shift+click selects more roads or points, a box marks points; a double click on a road selects it from junction to junction. The green arrows over a marked point raise it with its terrain.": {
+  "de": "Umschalt+Klick wählt weitere Straßen oder Punkte aus, ein Rahmen markiert Punkte; ein Doppelklick auf eine Straße wählt sie von Kreuzung zu Kreuzung aus. Die grünen Pfeile über einem markierten Punkt heben ihn mit seinem Gelände an.",
+  "pl": "Shift+klik zaznacza kolejne drogi lub punkty, a ramka punkty; podwójne kliknięcie drogi zaznacza ją od skrzyżowania do skrzyżowania. Zielone strzałki nad zaznaczonym punktem podnoszą go razem z terenem.",
+  "ru": "Shift+щелчок выделяет другие дороги или точки, рамка отмечает точки; двойной щелчок по дороге выделяет её от перекрёстка до перекрёстка. Зелёные стрелки над отмеченной точкой поднимают её вместе с рельефом."
  },
  "Select the whole road": {
   "de": "Ganze Straße auswählen",

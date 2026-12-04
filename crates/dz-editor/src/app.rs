@@ -54,6 +54,8 @@ pub enum ShapeTool {
 pub enum SelectedWhole {
     Route(u64),
     Generator(u64),
+    /// A generated road. It has no objects, so the selection is empty.
+    NetRoad(u64),
 }
 
 pub struct ShapePanel {
@@ -2340,6 +2342,12 @@ impl App {
                 self.selection_rev += 1;
                 return;
             }
+            Some(SelectedWhole::NetRoad(id)) => {
+                if let Some(parts) = self.net.parts_of(id) {
+                    crate::deleting::request(self, crate::deleting::Target::NetRoad(parts));
+                }
+                return;
+            }
             None => {}
         }
         let Some(doc) = &mut self.doc else { return };
@@ -2902,6 +2910,7 @@ impl App {
         match self.whole {
             Some(SelectedWhole::Route(id)) => return self.duplicate_route(id),
             Some(SelectedWhole::Generator(id)) => return self.duplicate_generator(id),
+            Some(SelectedWhole::NetRoad(_)) => return,
             None => {}
         }
         let ids: Vec<u32> = self.selection.iter().copied().collect();
@@ -3018,6 +3027,7 @@ impl App {
         let Some(whole) = self.whole else { return steps };
         let Some(doc) = &mut self.doc else { return steps };
         match whole {
+            SelectedWhole::NetRoad(_) => {}
             SelectedWhole::Route(id) => {
                 let Some(i) = doc.world.routes.iter().position(|r| r.id == id) else { return steps };
                 steps.push(Change::Routes(doc.world.routes.clone()));

@@ -82,6 +82,8 @@ pub struct NetTool {
     /// The selected node and road.
     pub selected: Option<u64>,
     pub selected_edge: Option<u64>,
+    /// More parts of roads selected along with `selected_edge`.
+    with: BTreeSet<u64>,
     /// More nodes marked along with the selected one.
     more: BTreeSet<u64>,
     /// The selected road is meant from junction to junction, not only its one part.
@@ -162,13 +164,37 @@ impl NetTool {
     /// Every selected part of a road.
     fn parts_marked(&self) -> Vec<u64> {
         let Some(e) = self.selected_edge else { return Vec::new() };
-        self.parts.iter().find(|p| self.whole && p.contains(&e)).cloned().unwrap_or_else(|| vec![e])
+        let mut parts = self.parts.iter().find(|p| self.whole && p.contains(&e)).cloned().unwrap_or_else(|| vec![e]);
+        parts.extend(self.with.iter().filter(|w| **w != e));
+        parts
+    }
+
+    /// The parts of the whole road `id`.
+    pub fn parts_of(&self, id: u64) -> Option<Vec<u64>> {
+        self.parts.get(self.roads.iter().position(|r| r.id == id)?).cloned()
+    }
+
+    /// Adds a part of a road to the selected ones, or takes it from them. With `whole` the road
+    /// it is part of is added, from junction to junction.
+    fn toggle_part(&mut self, edge: u64, whole: bool) {
+        let mut parts: BTreeSet<u64> = self.parts_marked().into_iter().collect();
+        let was = self.selected_edge;
+        if whole {
+            parts.insert(edge);
+            parts.extend(self.parts.iter().filter(|p| p.contains(&edge)).flatten());
+        } else if !parts.remove(&edge) {
+            parts.insert(edge);
+        }
+        self.mark(None);
+        self.selected_edge = Some(edge).filter(|e| parts.contains(e)).or(was.filter(|e| parts.contains(e))).or_else(|| parts.first().copied());
+        self.with = parts;
     }
 
     /// Marks one node, or none.
     pub fn mark(&mut self, node: Option<u64>) {
         self.selected = node;
         self.more.clear();
+        self.with.clear();
         self.whole = false;
     }
 
@@ -216,6 +242,15 @@ pub fn selected_road(app: &App) -> Option<u64> {
 pub fn road_at(app: &App, v: &View, mouse: Pos2, hit: [f32; 3]) -> Option<u64> {
     let (edge, _) = edge_at(&app.net, &app.doc.as_ref()?.world, v, mouse, [hit[0], hit[2]])?;
     app.net.road_of(edge).map(|r| r.id)
+}
+
+/// The whole generated road under a click of the Select tool.
+pub fn pick(app: &App, v: &View, mouse: Pos2) -> Option<u64> {
+    if !app.settings.experimental {
+        return None;
+    }
+    let (o, d) = v.ray(mouse);
+    road_at(app, v, mouse, crate::viewport::pick_terrain(&app.doc.as_ref()?.world.height, o, d, v.ortho)?)
 }
 
 /// The generated roads tool is in use.
@@ -595,7 +630,7 @@ fn lay(app: &mut App, path: road_net::route::Path) {
         doc.history.push(t("New road"), Change::RoadNet(before));
     }
     app.net.selected_edge = made;
-    app.net.selected = None;
+    app.net.mark(None);
 }
 
 /// Where the + of the selected road is: the middle of its line.
@@ -631,8 +666,9 @@ pub fn edit_input(app: &mut App, ctx: &egui::Context, resp: &egui::Response, v: 
     let snap_held = app.settings.keys.held(crate::keys::Hold::AngleSnap, app.modifiers_now);
     let step = app.settings.angle_step;
     let tool = &mut app.net;
+    tool.with.retain(|e| doc.world.road_net.edge(*e).is_some());
     if tool.selected_edge.is_some_and(|e| doc.world.road_net.edge(e).is_none()) {
-        tool.selected_edge = None;
+        tool.selected_edge = tool.with.first().copied();
     }
     tool.more.retain(|n| doc.world.road_net.node(*n).is_some());
     if tool.selected.is_some_and(|n| doc.world.road_net.node(n).is_none()) {
@@ -758,7 +794,9 @@ pub fn edit_input(app: &mut App, ctx: &egui::Context, resp: &egui::Response, v: 
             tool.mark(Some(id));
             doc.history.push(t("Edit route"), Change::RoadNet(before));
         } else if let Some((e, at)) = hit.and_then(|h| edge_at(tool, &doc.world, v, mouse, [h[0], h[2]])) {
-            if resp.double_clicked() {
+            if shift {
+                tool.toggle_part(e, resp.double_clicked());
+            } else if resp.double_clicked() {
                 let net = &doc.world.road_net;
                 tool.select_whole(net, e);
                 // The handle is at the point nearest the click.
@@ -768,7 +806,7 @@ pub fn edit_input(app: &mut App, ctx: &egui::Context, resp: &egui::Response, v: 
                 tool.selected_edge = Some(e);
                 tool.mark(None);
             }
-        } else {
+        } else if !shift {
             tool.selected_edge = None;
             tool.mark(None);
         }
@@ -792,6 +830,52 @@ pub fn edit_input(app: &mut App, ctx: &egui::Context, resp: &egui::Response, v: 
     }
 }
 
+fn picked_stroke() -> Stroke {
+    Stroke::new(2.0_f32, Color32::from_rgb(255, 170, 40))
+}
+
+/// The outline of one part of a road: on the ground, or up on its bridge.
+fn draw_outline(tool: &NetTool, painter: &egui::Painter, v: &View, world: &dz_core::world::World, e: &road_net::EdgeShape, stroke: Stroke) {
+    let mut outline = e.outline();
+    outline.extend(outline.first().copied());
+    if !tool.decks.iter().any(|d| d.0 == e.edge) {
+        return crate::viewport::draw_polyline(painter, v, world, &outline, stroke);
+    }
+    let line: Vec<Option<Pos2>> = outline.iter().map(|p| screen(tool, world, v, Some(e.edge), *p)).collect();
+    for w in line.windows(2) {
+        if let [Some(a), Some(b)] = w {
+            painter.line_segment([*a, *b], stroke);
+        }
+    }
+}
+
+/// The outline of the generated road picked with the Select tool.
+pub fn draw_picked(app: &App, painter: &egui::Painter, v: &View, world: &dz_core::world::World, id: u64) {
+    let parts = app.net.parts_of(id).unwrap_or_default();
+    for e in app.net.layout.edges.iter().filter(|e| parts.contains(&e.edge)) {
+        draw_outline(&app.net, painter, v, world, e, picked_stroke());
+    }
+}
+
+/// The Details of a generated road picked with the Select tool, as those of a classic road.
+pub fn whole_details(app: &mut App, ui: &mut egui::Ui, id: u64) {
+    let (Some(doc), Some(road)) = (&app.doc, app.net.roads.iter().find(|r| r.id == id)) else { app.whole = None; return };
+    let family = doc.world.road_net.edge(id).map_or("", |e| &e.family);
+    theme::details_head(ui, crate::icons::ROAD_HORIZON, theme::pal().kind_road, &road.name, &format!("{family}  ·  {}", t("generated")));
+    let (mut edit, mut delete) = (false, false);
+    ui.horizontal_wrapped(|ui| {
+        edit = ui.button(t("Edit route")).clicked();
+        delete = ui.button(t("Delete route")).clicked();
+    });
+    if edit {
+        app.whole = None;
+        open_road(app, id);
+    }
+    if delete {
+        app.delete_selection();
+    }
+}
+
 /// The network over the view: road outlines and their points, the road being drawn at its
 /// width, and the handles of the selected road.
 pub fn draw(app: &App, painter: &egui::Painter, v: &View, world: &dz_core::world::World, cursor: Option<[f32; 2]>) {
@@ -801,22 +885,7 @@ pub fn draw(app: &App, painter: &egui::Painter, v: &View, world: &dz_core::world
     let (marked, parts) = if editing { (tool.marked(), tool.parts_marked()) } else { Default::default() };
     let edge_colour = Color32::from_rgba_unmultiplied(255, 190, 90, 110);
     for e in &tool.layout.edges {
-        let selected = parts.contains(&e.edge);
-        let mut outline = e.outline();
-        if let Some(first) = outline.first().copied() {
-            outline.push(first);
-        }
-        let stroke = if selected { Stroke::new(2.0_f32, Color32::from_rgb(255, 170, 40)) } else { Stroke::new(1.0_f32, edge_colour) };
-        if tool.decks.iter().any(|d| d.0 == e.edge) {
-            let line: Vec<Option<Pos2>> = outline.iter().map(|p| screen(tool, world, v, Some(e.edge), *p)).collect();
-            for w in line.windows(2) {
-                if let [Some(a), Some(b)] = w {
-                    painter.line_segment([*a, *b], stroke);
-                }
-            }
-            continue;
-        }
-        crate::viewport::draw_polyline(painter, v, world, &outline, stroke);
+        draw_outline(tool, painter, v, world, e, if parts.contains(&e.edge) { picked_stroke() } else { Stroke::new(1.0_f32, edge_colour) });
     }
     for j in &tool.layout.junctions {
         let mut outline = j.outline.clone();
@@ -1043,7 +1112,7 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
             }
         } else {
             hint(ui, &t("Click a route to edit it. Drag its points; the + between two points adds one; Ctrl+click beyond an end extends it; Delete or Backspace removes the marked point."));
-            hint(ui, &t("Shift+click or a box marks more points; a double click on a road selects it from junction to junction. The green arrows over a marked point raise it with its terrain."));
+            hint(ui, &t("Shift+click selects more roads or points, a box marks points; a double click on a road selects it from junction to junction. The green arrows over a marked point raise it with its terrain."));
         }
     });
     if app.line.action != LineAction::Edit {
@@ -1325,6 +1394,7 @@ fn grade_section(app: &mut App, ui: &mut egui::Ui) {
     let Some(doc) = &mut app.doc else { return };
     settle(&doc.world.road_net, &mut doc.history, &mut app.net.grade_before, settled, "Terrain under the road");
     let Some(e) = app.net.selected_edge.and_then(|e| doc.world.road_net.edge(e)).cloned() else { return };
+    let parts = app.net.parts_marked();
     section(ui, &crate::icons::with(crate::icons::MOUNTAINS, &t("Terrain under the road")), false, |ui| {
         let mut on = e.grade.is_some();
         // Switched on again it is as the settings of new roads say.
@@ -1347,7 +1417,7 @@ fn grade_section(app: &mut App, ui: &mut egui::Ui) {
             if app.net.grade_before.is_none() {
                 app.net.grade_before = Some(doc.world.road_net.clone());
             }
-            doc.world.road_net.set_grade(e.id, new);
+            parts.iter().for_each(|p| doc.world.road_net.set_grade(*p, new));
         }
     });
 }

@@ -1531,6 +1531,10 @@ fn whole_route_details(app: &mut App, ui: &mut egui::Ui, id: u64) {
 }
 
 pub fn details(app: &mut App, ui: &mut egui::Ui) -> bool {
+    if let Some(SelectedWhole::NetRoad(id)) = app.whole {
+        crate::road_net_ui::whole_details(app, ui, id);
+        return true;
+    }
     if let Some(SelectedWhole::Route(id)) = app.whole {
         whole_route_details(app, ui, id);
         return true;
