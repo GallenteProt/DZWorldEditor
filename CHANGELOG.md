@@ -13,6 +13,9 @@
 ### Fixed
 
 - Object thumbnails took the full-size texture of a model only from the work drive, so a model from a linked mod drew with its small cached texture. The full-size texture is now looked up in the linked roots as well.
+- A DayZ Editor mapping with one broken placement no longer fails as a whole. DayZ Editor can store a `NaN` position for an object nobody moved; such placements are now skipped and counted in a warning, and the rest of the file imports.
+- A mod folder named `comp` was mistaken for the `COM` device when a PBO was unpacked to the linked-mod cache, so a valid archive was refused. Only `COM0` to `COM9` and `LPT0` to `LPT9` are devices now.
+- A map whose `source.pbo` ships a flat placeholder heightmap at another scale now keeps the size the built WRP gives it. The heightmap is stretched over that size instead of resizing the map, so the objects of a mapping stay inside it.
 
 ## 0.7.0
 

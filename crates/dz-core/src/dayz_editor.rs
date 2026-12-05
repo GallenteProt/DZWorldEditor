@@ -185,6 +185,9 @@ struct Placement {
     scale: f32,
     editor_only: bool,
     has_runtime_data: bool,
+    /// The file stores a `NaN` or infinite position, orientation or scale: the placement is
+    /// skipped instead of stopping the import.
+    broken: bool,
 }
 
 // FileSerializer layout from Dabs Framework's EditorSaveData, EditorObjectData,
@@ -216,6 +219,14 @@ impl<'a> BinCursor<'a> {
         Ok(value)
     }
 
+    /// A float of a placement transform. DayZ Editor writes a broken transform now and then
+    /// (`NaN` in the position of an object nobody moved), and one such entry must not stop the
+    /// rest of the file from importing: the value is returned as it is and the placement is
+    /// skipped later.
+    fn f32_loose(&mut self) -> Result<f32> {
+        Ok(f32::from_bits(self.u32()?))
+    }
+
     fn boolean(&mut self) -> Result<bool> {
         match self.u32()? {
             0 => Ok(false),
@@ -240,6 +251,17 @@ impl<'a> BinCursor<'a> {
             anyhow::ensure!(self.u32()? == 3, "Invalid DZE vector size");
         }
         Ok([self.f32()?, self.f32()?, self.f32()?])
+    }
+
+    /// The position and orientation of a placement, or `None` when the file carries a broken
+    /// (`NaN` or infinite) one. The bytes are still consumed, so the entries after it are read
+    /// in the right place.
+    fn transform_vector(&mut self) -> Result<Option<[f32; 3]>> {
+        if self.counted_vectors {
+            anyhow::ensure!(self.u32()? == 3, "Invalid DZE vector size");
+        }
+        let v = [self.f32_loose()?, self.f32_loose()?, self.f32_loose()?];
+        Ok(v.iter().all(|c| c.is_finite()).then_some(v))
     }
 
     fn parameter(&mut self) -> Result<()> {
@@ -269,9 +291,11 @@ impl<'a> BinCursor<'a> {
         anyhow::ensure!(depth <= 32, "DZE attachments nested too deeply");
         let name = self.string()?.to_owned();
         self.string()?; // DisplayName
-        let pos = self.vector()?;
-        let ypr = self.vector()?;
-        let scale = self.f32()?;
+        let pos = self.transform_vector()?;
+        let ypr = self.transform_vector()?;
+        let scale = self.f32_loose()?;
+        let broken = pos.is_none() || ypr.is_none() || !scale.is_finite() || scale <= 0.0;
+        let (pos, ypr, scale) = (pos.unwrap_or([0.0; 3]), ypr.unwrap_or([0.0; 3]), if scale.is_finite() { scale } else { 1.0 });
         self.u32()?; // Flags control editor overlays, independent of EditorOnly.
         let mut has_runtime_data = false;
         if (2..8).contains(&version) {
@@ -311,7 +335,7 @@ impl<'a> BinCursor<'a> {
             }
         }
 
-        Ok(Placement { name, model, pos, ypr, scale, editor_only, has_runtime_data })
+        Ok(Placement { name, model, pos, ypr, scale, editor_only, has_runtime_data, broken })
     }
 }
 
@@ -390,7 +414,7 @@ fn mapping_root(bytes: &[u8]) -> Result<Mapping> {
             if editor_only {
                 // Editor helper entries need not contain a placeable model or transform.
                 return Ok(Placement { name: String::new(), model: None, pos: [0.0; 3], ypr: [0.0; 3],
-                    scale: 1.0, editor_only, has_runtime_data: false });
+                    scale: 1.0, editor_only, has_runtime_data: false, broken: false });
             }
             let name = item.get(name).and_then(Value::as_str).context("Missing mapping object name")?.to_owned();
             let pos = parse_vec3(item.get(pos)).context("Invalid mapping object position")?;
@@ -413,7 +437,8 @@ fn mapping_root(bytes: &[u8]) -> Result<Mapping> {
             } else {
                 enabled("enableCEPersistency")
             };
-            Ok(Placement { name, model, pos, ypr, scale, editor_only, has_runtime_data })
+            let broken = ![pos, ypr].into_iter().flatten().all(f32::is_finite) || !scale.is_finite() || scale <= 0.0;
+            Ok(Placement { name, model, pos, ypr, scale, editor_only, has_runtime_data, broken })
         };
         mapping.objects.push(parse().with_context(|| format!("Mapping object {}", index + 1))?);
     }
@@ -433,6 +458,8 @@ pub struct MappingImport {
     pub ignored_deletions: usize,
     pub editor_only: usize,
     pub static_only: usize,
+    /// Placements whose transform in the file was `NaN` or infinite, so they were left out.
+    pub broken: usize,
 }
 
 impl MappingImport {
@@ -460,6 +487,7 @@ impl MappingImport {
             (self.ignored_deletions, "DZE deletions ignored; original world objects were left alone"),
             (self.editor_only, "EditorOnly entries skipped"),
             (self.static_only, "objects imported as static models without attachments, parameters, simulation or persistence"),
+            (self.broken, "placements skipped: the file stores a broken position, orientation or scale"),
         ];
         counts.into_iter().filter(|(count, _)| *count > 0)
             .map(|(count, note)| format!("{count} {note}"))
@@ -486,6 +514,10 @@ fn import_placements(
     for (index, item) in mapping.objects.into_iter().enumerate() {
         if item.editor_only {
             result.editor_only += 1;
+            continue;
+        }
+        if item.broken {
+            result.broken += 1;
             continue;
         }
         let i = index + 1;
@@ -646,6 +678,47 @@ mod tests {
         assert_eq!((result.objects.len(), result.editor_only, result.ignored_deletions), (1, 1, 1));
         assert_eq!(to_dayz_transform(&result.objects[0], &world), ([100.0, 75.0, 200.0], [45.0, 10.0, -5.0]));
         assert!(parse_vec3(Some(&serde_json::json!("0 nope 1 2"))).is_none());
+    }
+
+    #[test]
+    fn a_placement_with_a_nan_transform_is_skipped_and_the_rest_is_read() {
+        fn word(bytes: &mut Vec<u8>, value: u32) { bytes.extend(value.to_le_bytes()); }
+        fn string(bytes: &mut Vec<u8>, value: &str) { word(bytes, value.len() as u32); bytes.extend(value.as_bytes()); }
+        fn vector(bytes: &mut Vec<u8>, value: [f32; 3]) {
+            word(bytes, 3);
+            for coordinate in value { word(bytes, coordinate.to_bits()); }
+        }
+        fn placement(bytes: &mut Vec<u8>, pos: [f32; 3], scale: f32) {
+            string(bytes, "dz/test.p3d");
+            string(bytes, "Test");
+            vector(bytes, pos);
+            vector(bytes, [0.0, 0.0, 0.0]);
+            word(bytes, scale.to_bits());
+            word(bytes, 0); // flags
+            word(bytes, 0); // parameters
+            for value in [false, false, false, false] { word(bytes, u32::from(value)); }
+            string(bytes, "dz/test.p3d");
+            word(bytes, 0); // attachment slots
+        }
+
+        let mut bytes = BIN_MAGIC.to_vec();
+        word(&mut bytes, 8);
+        string(&mut bytes, "Example");
+        vector(&mut bytes, [0.0; 3]);
+        string(&mut bytes, "");
+        for value in [0, 0, 0, 3] { word(&mut bytes, value); } // credits, LastModified, CreationDate, placements
+        placement(&mut bytes, [100.0, 50.0, 100.0], 1.0);
+        // DayZ Editor can store a transform nobody ever moved as NaN; the bytes are 0xffc00000.
+        placement(&mut bytes, [f32::from_bits(0xffc0_0000); 3], 1.0);
+        placement(&mut bytes, [300.0, 50.0, 300.0], 1.0);
+        word(&mut bytes, 0);
+        word(&mut bytes, 0);
+
+        let mut world = World::new(WorldMeta::new("Flat", 64, 10.0), 50.0);
+        let result = parse_flat_mapping(&bytes, &mut world, &AssetIndex::default(), None).unwrap();
+        assert_eq!((result.objects.len(), result.broken), (2, 1));
+        assert_eq!(to_dayz_transform(&result.objects[1], &world), ([300.0, 50.0, 300.0], [0.0, 0.0, 0.0]));
+        assert!(result.warnings().any(|w| w.contains("broken position")));
     }
 
     #[test]

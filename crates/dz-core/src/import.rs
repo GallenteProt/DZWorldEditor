@@ -434,6 +434,11 @@ pub struct ImportPlan {
     pub shapes: Vec<ShapeFile>,
     /// Most surfaces one texture tile may use.
     pub max_tile_surfaces: u8,
+    /// Size in metres to use instead of the heightmap's own `cells × cellsize`.
+    ///
+    /// Some maps ship a flat placeholder heightmap at another scale in their `source.pbo`;
+    /// their built WRP names the real size, and the heightmap is only sampled over it.
+    pub size_override: Option<f32>,
 }
 
 impl ImportPlan {
@@ -470,6 +475,7 @@ impl ImportPlan {
             // Lists are usually exports of the same layers.
             lists: scan.objects.iter().map(|p| (p.clone(), !has_layers && scan.wrp.is_empty())).collect(),
             asc,
+            size_override: None,
         }
     }
     pub fn can_import(&self) -> bool {
@@ -658,6 +664,12 @@ fn world_from_asc(asc: &Path, plan: &ImportPlan, job: &Job) -> Result<World> {
     let asc = read_asc(asc)?;
     ensure!(asc.map.cols == asc.map.rows, "Only square heightmaps are supported");
     let mut meta = WorldMeta::new(&plan.name, asc.map.cols as u32, asc.map.cell);
+    // A placeholder heightmap of another scale: the map keeps its own size and the grid is
+    // only stretched over it.
+    if let Some(size) = plan.size_override {
+        ensure!(size > 0.0, "Invalid map size {size}");
+        meta.terrain_cell = size / asc.map.cols as f32;
+    }
     if asc.xll != 0.0 {
         meta.easting = asc.xll;
     }

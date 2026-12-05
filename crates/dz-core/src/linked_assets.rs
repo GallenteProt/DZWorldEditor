@@ -22,9 +22,10 @@ pub fn archives(source: &Path) -> Result<Vec<PathBuf>> {
 fn safe_archive_path(path: &str) -> bool {
     !path.is_empty() && path.split(['\\', '/']).all(|part| {
         let base = part.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+        // `COM1` is a device, `comp` is an ordinary folder of a mod.
+        let numbered = |prefix: &str| base.strip_prefix(prefix).is_some_and(|rest| rest.len() == 1 && rest.as_bytes()[0].is_ascii_digit());
         let device = matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
-            || base.starts_with("COM") && base.len() == 4
-            || base.starts_with("LPT") && base.len() == 4;
+            || numbered("COM") || numbered("LPT");
         !part.is_empty() && !part.ends_with(['.', ' ']) && !device
             && !part.contains([':', '*', '?', '"', '<', '>', '|'])
             && !part.chars().any(|c| c.is_control() || matches!(c, '¹' | '²' | '³'))
@@ -81,7 +82,10 @@ mod tests {
     #[test]
     fn archive_paths_stay_under_the_cache() {
         assert!(safe_archive_path(r"mod\models\wall 01.p3d"));
-        for invalid in [r"..\wall.p3d", "mod/../wall.p3d", "C:/file.p3d", "/a.p3d", "mod/NUL.txt", "mod/dir. /wall.p3d"] {
+        // A mod folder named `comp` is not the `COM` device.
+        assert!(safe_archive_path(r"Mod\comp\data\wall.p3d"));
+        assert!(safe_archive_path(r"Mod\com\wall.p3d"));
+        for invalid in [r"..\wall.p3d", "mod/../wall.p3d", "C:/file.p3d", "/a.p3d", "mod/NUL.txt", "mod/dir. /wall.p3d", r"mod\COM1\wall.p3d", r"mod\lpt9.txt"] {
             assert!(!safe_archive_path(invalid), "{invalid}");
         }
     }
