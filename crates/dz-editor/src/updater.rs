@@ -18,7 +18,8 @@ const USER_AGENT: &str = concat!("DayZWorldCraft-updater/", env!("CARGO_PKG_VERS
 /// Ustawienie tej zmiennej wyłącza automatyczne sprawdzanie przy starcie.
 const SKIP_CHECK_ENV: &str = "DZWORLDEDITOR_NO_UPDATE_CHECK";
 const API_ENV: &str = "DZWORLDEDITOR_UPDATE_API";
-const GUI_ASSET_PREFIX: &str = "dzworldeditor";
+const GUI_ASSET_NAME: &str = "DayZWorldCraft.exe";
+const RELEASE_PREFIX: &str = "world-craft-v";
 
 pub fn version() -> &'static str {
     // Cargo only knows three numbers, so a fourth one is written as build metadata.
@@ -47,7 +48,8 @@ pub struct Asset {
 
 /// Liczbowe części wersji, np. `v2.4.0` albo `2.5.0-beta`.
 fn parse_version(text: &str) -> Option<Vec<u64>> {
-    let text = text.trim().trim_start_matches(['v', 'V']);
+    let text = text.trim();
+    let text = text.strip_prefix(RELEASE_PREFIX).unwrap_or(text).trim_start_matches(['v', 'V']);
     let core = text.split(['-', '+']).next()?;
     core.split('.').map(|p| p.parse().ok()).collect()
 }
@@ -80,7 +82,9 @@ fn releases_url() -> String {
 
 /// Najnowsze opublikowane wydanie (bez szkiców i wersji wstępnych).
 fn latest() -> Result<Release> {
-    latest_from(&releases_url())
+    let release = latest_from(&releases_url())?;
+    ensure!(release.tag_name.starts_with(RELEASE_PREFIX), "No compatible World Craft release is published");
+    Ok(release)
 }
 
 fn latest_from(url: &str) -> Result<Release> {
@@ -95,20 +99,9 @@ fn latest_from(url: &str) -> Result<Release> {
 
 /// Plik do pobrania: nazwany jak działający program, program GUI albo jedyny `.exe`.
 /// Wydanie zawiera też `dzwe-cli.exe`, więc samo „jedyny exe” by nie wystarczyło.
-fn asset<'a>(release: &'a Release, exe_name: &str) -> Option<&'a Asset> {
-    let exes: Vec<_> = release
-        .assets
-        .iter()
-        .filter(|a| a.name.to_ascii_lowercase().ends_with(".exe"))
-        .collect();
-    exes.iter()
-        .find(|a| a.name.eq_ignore_ascii_case(exe_name))
-        .or_else(|| {
-            exes.iter()
-                .find(|a| a.name.to_ascii_lowercase().starts_with(GUI_ASSET_PREFIX))
-        })
-        .or(if exes.len() == 1 { exes.first() } else { None })
-        .copied()
+fn asset<'a>(release: &'a Release, _exe_name: &str) -> Option<&'a Asset> {
+    if !release.tag_name.starts_with(RELEASE_PREFIX) { return None; }
+    release.assets.iter().find(|a| a.name.eq_ignore_ascii_case(GUI_ASSET_NAME))
 }
 
 fn sibling(exe: &Path, suffix: &str) -> PathBuf {
@@ -250,7 +243,7 @@ impl Updater {
     }
 
     fn found(&mut self, release: Release) {
-        self.state = if is_newer(&release.tag_name, version()) {
+        self.state = if release.tag_name.starts_with(RELEASE_PREFIX) && is_newer(&release.tag_name, version()) {
             // Nowe wydanie otwiera opis raz; później wraca do niego przycisk na pasku.
             self.window = true;
             State::Available(release)
@@ -531,7 +524,7 @@ mod tests {
         let new_exe = b"MZ new version".to_vec();
         let listener_probe = serve(1, String::new(), new_exe.clone());
         let json = format!(
-            r#"{{"tag_name":"v9.9.9","html_url":"x","body":"notes","assets":[{{"name":"DZWorldEditor.exe","size":{},"browser_download_url":"{listener_probe}/DZWorldEditor.exe"}}]}}"#,
+            r#"{{"tag_name":"world-craft-v9.9.9","html_url":"x","body":"notes","assets":[{{"name":"DayZWorldCraft.exe","size":{},"browser_download_url":"{listener_probe}/DZWorldEditor.exe"}}]}}"#,
             new_exe.len()
         );
         let api = serve(1, json, Vec::new());
@@ -592,13 +585,13 @@ mod tests {
 
     #[test]
     fn picks_the_gui_executable() {
-        let r = release(&["notes.md", "dzworldeditor-x64.exe", "dzwe-cli.exe"]);
-        assert_eq!(asset(&r, "DZWorldEditor.exe").unwrap().name, "dzworldeditor-x64.exe");
-        assert_eq!(asset(&r, "przemianowany.exe").unwrap().name, "dzworldeditor-x64.exe");
-        let r = release(&["notes.md", "studio.exe"]);
-        assert_eq!(asset(&r, "renamed.exe").unwrap().name, "studio.exe");
-        assert!(asset(&release(&["a.exe", "b.exe"]), "renamed.exe").is_none());
-        assert!(asset(&release(&["DayZForestBuilder.zip"]), "DZWorldEditor.exe").is_none());
+        let mut r = release(&["DZWorldEditor.exe", "DayZWorldCraft.exe"]);
+        assert!(asset(&r, "DayZWorldCraft.exe").is_none());
+        r.tag_name = "world-craft-v2.5.0".into();
+        assert_eq!(asset(&r, "renamed.exe").unwrap().name, "DayZWorldCraft.exe");
+        r.assets.retain(|a| a.name != "DayZWorldCraft.exe");
+        assert!(asset(&r, "DZWorldEditor.exe").is_none());
+        assert!(is_newer("world-craft-v2.5.0", "2.4.0"));
     }
 
     #[test]
@@ -701,7 +694,7 @@ mod tests {
         updater.found(r.clone());
         assert!(matches!(updater.state, State::UpToDate));
         assert!(!updater.window);
-        r.tag_name = "v999.0.0".into();
+        r.tag_name = "world-craft-v999.0.0".into();
         updater.found(r);
         assert!(matches!(updater.state, State::Available(_)));
         assert!(updater.window);
