@@ -13,8 +13,8 @@ use serde::Deserialize;
 
 use crate::i18n::{t, tf};
 
-const REPOSITORY: &str = "MrKamil404/DZWorldEditor";
-const USER_AGENT: &str = concat!("DZWorldEditor-updater/", env!("CARGO_PKG_VERSION"));
+const REPOSITORY: &str = "GallenteProt/DZWorldEditor";
+const USER_AGENT: &str = concat!("DayZWorldCraft-updater/", env!("CARGO_PKG_VERSION"));
 /// Ustawienie tej zmiennej wyłącza automatyczne sprawdzanie przy starcie.
 const SKIP_CHECK_ENV: &str = "DZWORLDEDITOR_NO_UPDATE_CHECK";
 const API_ENV: &str = "DZWORLDEDITOR_UPDATE_API";
@@ -235,7 +235,7 @@ impl Updater {
         if let Some(exe) = current_exe() {
             cleanup(&exe);
         }
-        if std::env::var_os(SKIP_CHECK_ENV).is_none() {
+        if std::env::var_os("DAYZ_WORLD_CRAFT_ENABLE_UPDATES").is_some() && std::env::var_os(SKIP_CHECK_ENV).is_none() {
             self.check(false);
         }
     }
@@ -288,6 +288,10 @@ impl Updater {
     }
 
     fn install(&mut self) {
+        if !cfg!(target_os = "windows") || std::env::var_os("DAYZ_WORLD_CRAFT_ENABLE_UPDATES").is_none() {
+            self.error = Some("In-place updates are disabled in development builds.".into());
+            return;
+        }
         let State::Available(release) = &self.state else {
             return;
         };

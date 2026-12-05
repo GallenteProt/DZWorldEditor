@@ -1,5 +1,5 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-//! DZ World Editor: terrain, objects and roads for DayZ maps.
+#![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
+//! DayZ World Craft: terrain, objects and roads for DayZ maps.
 mod app;
 mod asset_browser;
 mod brush_ground;
@@ -82,14 +82,14 @@ impl eframe::App for Host {
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         // Without the Windows title bar when the editor draws its own.
-        viewport: egui::ViewportBuilder::default().with_title(format!("DZ World Editor {}", updater::version())).with_inner_size([1600.0, 950.0]).with_min_inner_size([1000.0, 600.0]).with_maximized(std::env::var_os("DZWE_AUTO").is_none()).with_decorations(!settings::Settings::load().own_title_bar).with_icon(icons::window_icon()),
+        viewport: egui::ViewportBuilder::default().with_title(format!("DayZ World Craft {}", updater::version())).with_inner_size([1600.0, 950.0]).with_min_inner_size([1000.0, 600.0]).with_maximized(std::env::var_os("DZWE_AUTO").is_none()).with_decorations(!settings::Settings::load().own_title_bar).with_icon(icons::window_icon()),
         depth_buffer: 24,
         multisampling: 0,
         renderer: eframe::Renderer::Glow,
         vsync: true,
         ..Default::default()
     };
-    eframe::run_native("DZ World Editor", options, Box::new(|cc| {
+    eframe::run_native("DayZ World Craft", options, Box::new(|cc| {
         let mut app = app::App::new(cc.egui_ctx.clone());
         if let Ok(s) = std::env::var("DZWE_AUTO") {
             app.autoscript = Some(viewport::AutoScript { steps: s.split(';').map(str::to_string).collect(), wait: 3 });

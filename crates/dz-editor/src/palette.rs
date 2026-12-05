@@ -325,7 +325,7 @@ impl Palette {
 }
 
 /// The themes to choose from: the name kept in the settings, and the name shown (in English).
-pub const THEMES: [(&str, &str); 6] = [("dark", "Dark"), ("light", "Light"), ("midnight", "Midnight"), ("olive", "Olive"), ("windows", "Like Windows"), ("custom", "Own colours")];
+pub const THEMES: [(&str, &str); 7] = [("world_craft", "World Craft"), ("dark", "Dark"), ("light", "Light"), ("midnight", "Midnight"), ("olive", "Olive"), ("windows", "Like Windows"), ("custom", "Own colours")];
 
 /// The look of the interface, as kept in the settings. Names are text, not enums, so that
 /// settings saved by a newer version still load: an unknown name is the dark theme.
@@ -345,7 +345,7 @@ pub struct ThemeSettings {
 
 impl Default for ThemeSettings {
     fn default() -> Self {
-        Self { name: "dark".into(), accent_from: "theme".into(), accent: [10, 116, 224], background: [36, 36, 36], text: [200, 200, 200] }
+        Self { name: "world_craft".into(), accent_from: "theme".into(), accent: [10, 116, 224], background: [36, 36, 36], text: [200, 200, 200] }
     }
 }
 
@@ -367,6 +367,11 @@ impl ThemeSettings {
     pub fn palette(&self, windows: WindowsLook) -> Palette {
         let of = |s: Seed| Palette::derived(s.background, s.text, s.accent);
         let mut p = match self.name.as_str() {
+            "world_craft" => {
+                let mut p = Palette::derived([34, 36, 40], [220, 222, 226], [98, 151, 221]);
+                p.focus = p.accent;
+                p
+            }
             "light" => of(LIGHT),
             "midnight" => of(MIDNIGHT),
             "olive" => of(OLIVE),
