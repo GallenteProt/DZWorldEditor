@@ -3984,6 +3984,15 @@ impl App {
         let session = data_dir().join("session").join(&id);
         self.bottom = BottomTab::Build;
         self.spawn(t("Starting navmesh tools"), move |job| {
+            if let Some(source) = dz_core::build::native_navmesh_source()? {
+                let output = dz_core::build::generate_native_navmesh(&paths, &id, &source, job)?;
+                return Ok(Box::new(move |app: &mut App| {
+                    app.info(format!("Navmesh saved: {}. Build the map again.", output.display()));
+                }) as Finish);
+            }
+            if !cfg!(windows) {
+                anyhow::bail!("Set DAYZ_NAVMESH_CAPTURE or DAYZ_NAVMESH_SERVER to use native dayzmake generation");
+            }
             dz_core::build::prepare_mission(&paths, &id, spawn, job)?;
             let server = dz_core::build::launch_navmesh(&paths, &id, &session, job)?;
             Ok(Box::new(move |app: &mut App| {

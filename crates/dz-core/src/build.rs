@@ -523,6 +523,73 @@ pub fn launch(paths: &ToolPaths, id: &str, session_dir: &Path, with_client: bool
     Ok(Session { server, client })
 }
 
+/// Explicit geometry source for the native generator. No game installation is required
+/// for a capture, and an external server remains owned by its operator.
+#[derive(Clone, Debug)]
+pub enum NavmeshSource {
+    Capture(PathBuf),
+    Server(String),
+}
+
+pub fn native_navmesh_source() -> Result<Option<NavmeshSource>> {
+    let capture = std::env::var_os("DAYZ_NAVMESH_CAPTURE").filter(|p| !p.is_empty());
+    let server = std::env::var("DAYZ_NAVMESH_SERVER").ok().filter(|s| !s.trim().is_empty());
+    ensure!(capture.is_none() || server.is_none(), "Choose DAYZ_NAVMESH_CAPTURE or DAYZ_NAVMESH_SERVER, not both");
+    Ok(capture.map(|p| NavmeshSource::Capture(p.into())).or_else(|| server.map(NavmeshSource::Server)))
+}
+
+fn native_navmesh_command(tool: &Path, source: &NavmeshSource, target: &Path) -> Command {
+    let mut c = Command::new(tool);
+    c.args(["navmesh", "generate"]);
+    match source {
+        NavmeshSource::Capture(file) => { c.arg("--capture").arg(file); }
+        NavmeshSource::Server(host) => { c.arg("--server").arg(host); }
+    }
+    c.arg(target);
+    c
+}
+
+/// Write to an isolated staging directory: dayzmake can produce partial output on failure.
+pub fn generate_native_navmesh(paths: &ToolPaths, id: &str, source: &NavmeshSource, job: &Job) -> Result<PathBuf> {
+    ensure!(!id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'), "Invalid map ID");
+    if let NavmeshSource::Capture(file) = source {
+        ensure!(file.is_file(), "Geometry capture not found: {}", file.display());
+    }
+    let dir = paths.work_drive.join(id).join("navmesh");
+    std::fs::create_dir_all(&dir)?;
+    let target = dir.join("navmesh.nm");
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
+    let staging = dir.join(format!(".world-craft-navmesh-{}-{nonce}", std::process::id()));
+    std::fs::create_dir(&staging)?;
+    let temporary = staging.join("navmesh.nm");
+    let tool = std::env::var_os("DAYZMAKE_PATH").filter(|p| !p.is_empty()).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("dayzmake"));
+    job.stage("Generating navmesh with dayzmake");
+    let result = (|| -> Result<()> {
+        let code = stream(native_navmesh_command(&tool, source, &temporary), job)?;
+        ensure!(!job.cancelled(), "Cancelled");
+        ensure!(code == 0, "dayzmake returned {code}; existing navmesh preserved");
+        ensure!(temporary.metadata()?.len() > 0, "Empty navmesh output");
+        // Preserve the old file if publishing the new one fails, including on Windows.
+        let backup = staging.join("previous.nm");
+        let had_old = target.is_file();
+        if had_old { std::fs::rename(&target, &backup)?; }
+        if let Err(e) = std::fs::rename(&temporary, &target) {
+            if had_old {
+                std::fs::rename(&backup, &target).with_context(|| format!("Restore failed: previous mesh remains at {}", backup.display()))?;
+            }
+            return Err(e.into());
+        }
+        Ok(())
+    })();
+    // Never remove a backup that could not be restored.
+    if result.is_ok() || !staging.join("previous.nm").exists() {
+        let _ = std::fs::remove_dir_all(&staging);
+    }
+    result?;
+    job.log(format!("Navmesh saved: {}", target.display()));
+    Ok(target)
+}
+
 /// Server exporting world data plus the navmesh generator window connected to it.
 pub fn launch_navmesh(paths: &ToolPaths, id: &str, session_dir: &Path, job: &Job) -> Result<std::process::Child> {
     ensure!(paths.diag().is_file(), "DayZDiag_x64.exe not found");
@@ -552,6 +619,15 @@ pub fn launch_navmesh(paths: &ToolPaths, id: &str, session_dir: &Path, job: &Job
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_navmesh_cli_arguments() {
+        let c = native_navmesh_command(Path::new("dayzmake"), &NavmeshSource::Server("127.0.0.1:36533".into()), Path::new("output.nm"));
+        let args: Vec<_> = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(args, ["navmesh", "generate", "--server", "127.0.0.1:36533", "output.nm"]);
+        let c = native_navmesh_command(Path::new("dayzmake"), &NavmeshSource::Capture("world geometry.dzgeo".into()), Path::new("output.nm"));
+        let args: Vec<_> = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(args, ["navmesh", "generate", "--capture", "world geometry.dzgeo", "output.nm"]);
+    }
     #[test]
     fn signing_a_pbo_with_a_real_key() {
         // DZ_SIGN_KEY: a .biprivatekey; DayZ Tools found as the editor finds them.
