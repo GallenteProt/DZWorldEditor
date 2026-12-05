@@ -492,7 +492,7 @@ pub fn launch(paths: &ToolPaths, id: &str, session_dir: &Path, with_client: bool
     let map_mod = mod_folder(paths, id).display().to_string();
     let mods = if extra_mods.trim().is_empty() { map_mod } else { format!("{};{map_mod}", extra_mods.trim().trim_end_matches(';')) };
     job.stage("Starting local server");
-    let server = Command::new(paths.diag())
+    let server = crate::tool_runtime::windows_command(&paths.diag(), &steam_libraries())?
         .current_dir(&paths.dayz)
         .arg("-server")
         .arg(format!("-config={}", cfg.display()))
@@ -506,7 +506,7 @@ pub fn launch(paths: &ToolPaths, id: &str, session_dir: &Path, with_client: bool
         .context("Could not start DayZDiag as server")?;
     let client = if with_client {
         job.stage("Starting game");
-        Some(Command::new(paths.diag())
+        Some(crate::tool_runtime::windows_command(&paths.diag(), &steam_libraries())?
             .current_dir(&paths.dayz)
             .arg("-window")
             .arg(format!("-profiles={}", client_profile.display()))
@@ -600,7 +600,7 @@ pub fn launch_navmesh(paths: &ToolPaths, id: &str, session_dir: &Path, job: &Job
     std::fs::create_dir_all(&profile)?;
     std::fs::create_dir_all(paths.work_drive.join(id).join("navmesh"))?;
     job.stage("Starting navmesh data server");
-    let server = Command::new(paths.diag())
+    let server = crate::tool_runtime::windows_command(&paths.diag(), &steam_libraries())?
         .current_dir(&paths.dayz)
         .arg("-server")
         .arg("-startNavmeshDataServer")
