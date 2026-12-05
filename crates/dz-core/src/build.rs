@@ -97,6 +97,11 @@ impl ToolPaths {
     pub fn addon_builder(&self) -> PathBuf {
         self.dayz_tools.join("Bin/AddonBuilder/AddonBuilder.exe")
     }
+    pub fn binarize(&self) -> PathBuf {
+        let dir = self.dayz_tools.join("Bin/Binarize");
+        let lower = dir.join("binarize.exe");
+        if lower.is_file() { lower } else { dir.join("Binarize.exe") }
+    }
     pub fn navmesh_generator(&self) -> PathBuf {
         self.dayz_tools.join("Bin/NavMeshGenerator/NavMeshGenerator_x64.exe")
     }
@@ -111,6 +116,18 @@ impl ToolPaths {
         }
         if !self.addon_builder().is_file() {
             v.push("AddonBuilder.exe not found; set the DayZ Tools folder".into());
+        }
+        if !self.binarize().is_file() {
+            v.push("Binarize.exe not found; install DayZ Tools".into());
+        }
+        if cfg!(target_os = "linux") && self.work_drive.is_dir() && self.addon_builder().is_file() {
+            if let Err(e) = crate::tool_runtime::windows_command(&self.addon_builder(), &steam_libraries()) {
+                v.push(e.to_string());
+            }
+            if let Err(e) = crate::tool_runtime::ToolPathMap::new(&self.work_drive)
+                .and_then(|m| m.convert(&self.dayz_tools)) {
+                v.push(e.to_string());
+            }
         }
         v
     }
@@ -216,16 +233,16 @@ pub fn mod_folders(work_drive: &Path, id: &str) -> Vec<String> {
 
 /// Runs AddonBuilder on `source`, writing its PBO into `out`.
 fn addon_builder(paths: &ToolPaths, source: &Path, out: &Path, prefix: &str, temp: &Path, include: &Path, job: &Job) -> Result<i32> {
-    let tools_dir = paths.dayz_tools.to_string_lossy();
-    let tools_dir = tools_dir.trim_end_matches(['\\', '/']);
-    let mut c = Command::new(paths.addon_builder());
+    let m = crate::tool_runtime::ToolPathMap::new(&paths.work_drive)?;
+    let tools_dir = m.convert(&paths.dayz_tools)?;
+    let mut c = crate::tool_runtime::windows_command(&paths.addon_builder(), &steam_libraries())?;
     c.current_dir(&paths.work_drive)
-        .arg(source)
-        .arg(out)
+        .arg(m.convert(source)?)
+        .arg(m.convert(out)?)
         .arg(format!("-prefix={prefix}"))
-        .arg(format!("-temp={}", temp.display()))
-        .arg(format!("-project={}", paths.work_drive.display()))
-        .arg(format!("-include={}", include.display()))
+        .arg(format!("-temp={}", m.convert(temp)?))
+        .arg(format!("-project={}", m.convert(&paths.work_drive)?))
+        .arg(format!("-include={}", m.convert(include)?))
         .arg(format!("-toolsDirectory={tools_dir}"))
         .arg("-binarizeFullLogs")
         .arg("-clear");
@@ -241,6 +258,7 @@ fn addon_builder(paths: &ToolPaths, source: &Path, out: &Path, prefix: &str, tem
 /// `P:\<id>` is left alone.
 pub fn build_pbo(paths: &ToolPaths, id: &str, extra: &[BuildFolder], job: &Job) -> Result<PathBuf> {
     ensure!(paths.addon_builder().is_file(), "AddonBuilder.exe not found");
+    ensure!(paths.binarize().is_file(), "Binarize.exe not found");
     let root = paths.work_drive.join(id);
     ensure!(root.join("world").is_dir(), "Export the map first: {} does not exist", root.join("world").display());
     let target = mod_folder(paths, id).join("Addons");
