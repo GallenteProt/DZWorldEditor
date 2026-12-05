@@ -18,6 +18,10 @@ rand = "0.8"
 
 [profile.dev]
 opt-level = 1
+# Line tables only: the full debug info of this editor is more than a gigabyte per
+# build, and incremental data is larger still, which slows linking more than it helps.
+debug = 1
+incremental = false
 
 [profile.dev.package."*"]
 opt-level = 3
