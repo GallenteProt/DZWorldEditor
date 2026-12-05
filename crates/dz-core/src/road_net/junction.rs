@@ -287,7 +287,7 @@ impl Textures {
 
     fn read_source(&self, st: &RoadStyle, name: String, most: u32) -> Option<Source> {
         let colour = self.read(&st.texture, most)?;
-        let text = std::fs::read(self.root.join(st.material.trim().trim_start_matches(['\\', '/']))).ok().and_then(|b| String::from_utf8(b).ok()).filter(|t| t.to_ascii_lowercase().contains("stage1"));
+        let text = std::fs::read(self.root.join(st.material.trim().trim_start_matches(['\\', '/']).replace('\\', "/"))).ok().and_then(|b| String::from_utf8(b).ok()).filter(|t| t.to_ascii_lowercase().contains("stage1"));
         let parsed = text.as_ref().map(|t| forest_core::rvmat::material(&st.material, &forest_core::rvmat::parse_text(t.as_bytes())));
         let stages = parsed.as_ref().map(|m| m.stages.clone()).unwrap_or_default();
         let (diffuse, specular_rgb, specular_power) = match parsed.as_ref() {
@@ -320,7 +320,7 @@ impl Textures {
             }
             None => {
                 let given = Path::new(path.trim());
-                let file = if given.is_absolute() { given.to_path_buf() } else { self.root.join(path.trim().trim_start_matches(['\\', '/'])) };
+                let file = if given.is_absolute() { given.to_path_buf() } else { self.root.join(path.trim().trim_start_matches(['\\', '/']).replace('\\', "/")) };
                 std::fs::read(&file).ok().and_then(|b| crate::pictures::decode(&file.to_string_lossy(), &b))
             }
         };
@@ -443,14 +443,14 @@ impl Textures {
         } else {
             let given = Path::new(trimmed);
             let rel = trimmed.trim_start_matches(['\\', '/']);
-            let paa = if given.is_absolute() { given.with_extension("paa") } else { self.root.join(rel).with_extension("paa") };
+            let paa = if given.is_absolute() { given.with_extension("paa") } else { self.root.join(rel.replace('\\', "/")).with_extension("paa") };
             std::fs::read(&paa)
                 .ok()
                 .and_then(|b| forest_core::paa::decode(&b, most).ok())
                 .filter(|t| t.width > 1 && t.height > 1)
                 .map(|t| Arc::new(Tex { w: t.width as usize, h: t.height as usize, rgba: t.rgba }))
                 .or_else(|| {
-                    let file = if given.is_absolute() { given.to_path_buf() } else { self.root.join(rel) };
+                    let file = if given.is_absolute() { given.to_path_buf() } else { self.root.join(rel.replace('\\', "/")) };
                     std::fs::read(&file)
                         .ok()
                         .and_then(|b| crate::pictures::decode(&file.to_string_lossy(), &b))

@@ -42,7 +42,7 @@ fn restyle(ctx: &egui::Context, colours: Palette) {
     let v = &mut style.visuals;
     *v = theme.default_visuals();
     v.panel_fill = pal().bg;
-    v.window_fill = pal().bg;
+    v.window_fill = pal().card;
     v.extreme_bg_color = pal().field;
     v.faint_bg_color = pal().row_alt;
     v.code_bg_color = pal().card;
@@ -69,20 +69,24 @@ fn restyle(ctx: &egui::Context, colours: Palette) {
     w.inactive.weak_bg_fill = pal().section;
     w.inactive.bg_stroke = Stroke::new(1.0_f32, pal().border);
     w.inactive.corner_radius = r;
+    w.inactive.fg_stroke = Stroke::new(1.0, pal().text);
     w.hovered.bg_fill = pal().hover;
     w.hovered.weak_bg_fill = pal().hover;
     w.hovered.bg_stroke = Stroke::new(1.0_f32, pal().hover_edge);
     w.hovered.corner_radius = r;
     w.hovered.expansion = 0.0;
+    w.hovered.fg_stroke = Stroke::new(1.0, pal().text_bright);
     w.active.bg_fill = pal().pressed;
     w.active.weak_bg_fill = pal().pressed;
     w.active.bg_stroke = Stroke::new(1.0_f32, pal().accent);
     w.active.corner_radius = r;
     w.active.expansion = 0.0;
+    w.active.fg_stroke = Stroke::new(1.0, pal().text_bright);
     w.open.bg_fill = pal().section;
     w.open.weak_bg_fill = pal().section;
     w.open.bg_stroke = Stroke::new(1.0_f32, pal().border);
     w.open.corner_radius = r;
+    w.open.fg_stroke = Stroke::new(1.0, pal().text_bright);
     let s = &mut style.spacing;
     s.item_spacing = egui::vec2(5.0, 4.0);
     s.button_padding = egui::vec2(7.0, 3.0);
@@ -116,19 +120,19 @@ pub fn dock_style(style: &egui::Style) -> egui_dock::Style {
     d.separator.color_dragged = pal().accent;
     d.tab_bar.bg_fill = pal().strip;
     d.tab_bar.height = 28.0;
-    d.tab_bar.hline_color = pal().strip;
+    d.tab_bar.hline_color = pal().fold_line;
     d.tab_bar.corner_radius = CornerRadius { nw: 3, ne: 3, sw: 0, se: 0 };
     d.tab_bar.fill_tab_bar = false;
     let tab = |bg: Color32, text: Color32| egui_dock::TabInteractionStyle { outline_color: Color32::TRANSPARENT, corner_radius: CornerRadius { nw: 3, ne: 3, sw: 0, se: 0 }, bg_fill: bg, text_color: text };
     d.tab.active = tab(pal().bg, pal().text_bright);
     d.tab.focused = tab(pal().bg, pal().text_bright);
-    d.tab.active_with_kb_focus = tab(pal().bg, pal().text_bright);
-    d.tab.focused_with_kb_focus = tab(pal().bg, pal().text_bright);
+    d.tab.active_with_kb_focus = tab(pal().section, pal().text_bright);
+    d.tab.focused_with_kb_focus = tab(pal().section, pal().text_bright);
     d.tab.inactive = tab(pal().strip, pal().text_dim);
     d.tab.inactive_with_kb_focus = tab(pal().strip, pal().text_dim);
     d.tab.hovered = tab(pal().tab_hover, pal().text);
     d.tab.tab_body = egui_dock::TabBodyStyle { inner_margin: Margin::ZERO, stroke: Stroke::NONE, corner_radius: CornerRadius { nw: 0, ne: 0, sw: 3, se: 3 }, bg_fill: pal().bg };
-    d.tab.hline_below_active_tab_name = false;
+    d.tab.hline_below_active_tab_name = true;
     d.tab.minimum_width = Some(60.0);
     d.buttons.close_tab_color = pal().text_dim;
     d.buttons.close_tab_active_color = pal().text_bright;
@@ -168,8 +172,7 @@ pub fn section(ui: &mut egui::Ui, title: &str, open: bool, add: impl FnOnce(&mut
     let wide = if bar.left() - clip.left() <= 10.0 && clip.right() - bar.right() <= 10.0 { egui::Rect::from_x_y_ranges(clip.x_range(), bar.y_range()) } else { bar };
     let p = ui.painter();
     p.rect_filled(wide, 0.0, if resp.hovered() { pal().hover } else { pal().section });
-    p.hline(wide.x_range(), bar.top(), Stroke::new(1.0_f32, pal().strip));
-    p.hline(wide.x_range(), bar.bottom() - 0.5, Stroke::new(1.0_f32, pal().strip));
+    p.hline(wide.x_range(), bar.bottom() - 0.5, Stroke::new(1.0_f32, pal().fold_line));
     let c = egui::pos2(bar.left() + 11.0, bar.center().y);
     let arrow = if is_open { vec![c + egui::vec2(-4.0, -2.0), c + egui::vec2(4.0, -2.0), c + egui::vec2(0.0, 3.0)] } else { vec![c + egui::vec2(-2.0, -4.0), c + egui::vec2(3.0, 0.0), c + egui::vec2(-2.0, 4.0)] };
     p.add(egui::Shape::convex_polygon(arrow, pal().text_dim, Stroke::NONE));
@@ -196,6 +199,10 @@ pub fn list_row(ui: &mut egui::Ui, selected: bool, icon: &str, tint: Color32, na
     let p = ui.painter();
     let bg = if selected { pal().accent_soft } else if resp.hovered() { pal().row_hover } else if odd { pal().row_alt } else { Color32::TRANSPARENT };
     p.rect_filled(rect, 2.0, bg);
+    if selected {
+        let marker = egui::Rect::from_min_size(rect.min + egui::vec2(0.0, 3.0), egui::vec2(2.0, (rect.height() - 6.0).max(0.0)));
+        p.rect_filled(marker, 1.0, pal().accent);
+    }
     let enabled = ui.is_enabled();
     let mut x = rect.left() + 5.0;
     if !icon.is_empty() {

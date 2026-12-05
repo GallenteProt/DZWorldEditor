@@ -2629,6 +2629,11 @@
   "pl": "DayZ Tools",
   "ru": "DayZ Tools"
  },
+ "DayZ Tools and work drive found": {
+  "de": "DayZ Tools und Arbeitslaufwerk gefunden",
+  "pl": "Znaleziono DayZ Tools i dysk roboczy",
+  "ru": "Найдены DayZ Tools и рабочий диск"
+ },
  "DayZ Tools, game and work drive found": {
   "de": "DayZ Tools, Spiel und Arbeitslaufwerk gefunden",
   "pl": "Znaleziono DayZ Tools, grę i dysk roboczy",
@@ -11069,10 +11074,10 @@
   "pl": "Skrzyżowanie nie zmieści się tak blisko końca drogi",
   "ru": "Перекрёсток не помещается так близко к концу дороги"
  },
- "The download replaces the current file; the previous one stays as .old until the next start.": {
-  "de": "Der Download ersetzt die aktuelle Datei; die vorherige bleibt bis zum nächsten Start als .old erhalten.",
-  "pl": "Pobrany program zastąpi obecny plik; poprzedni zostaje jako .old do następnego uruchomienia.",
-  "ru": "Скачивание заменяет текущий файл; предыдущий остаётся как .old до следующего запуска."
+ "The previous program is kept in a .old file until the next update.": {
+  "de": "Die vorherige Programmversion bleibt bis zum nächsten Update als .old-Datei erhalten.",
+  "pl": "Poprzednia wersja programu pozostaje w pliku .old do następnej aktualizacji.",
+  "ru": "Предыдущая версия программы хранится в файле .old до следующего обновления."
  },
  "The elevation is then measured from sea level": {
   "de": "Die Höhe wird dann ab Meeresspiegel gemessen",
@@ -17078,5 +17083,20 @@
   "de": "Diese Objekte auf den Boden setzen",
   "pl": "Opuść te obiekty na teren",
   "ru": "Опустить эти объекты на землю"
+ },
+ "Mapping files": {
+  "de": "Mapping-Dateien",
+  "pl": "Pliki mapowania",
+  "ru": "Файлы маппинга"
+ },
+ "Choose DZE files": {
+  "de": "DZE-Dateien auswählen",
+  "pl": "Wybierz pliki DZE",
+  "ru": "Выбрать файлы DZE"
+ },
+ "Mapping coordinates are preserved. Missing models or objects outside the map stop import.": {
+  "de": "Koordinaten bleiben erhalten. Fehlende Modelle oder Objekte außerhalb der Karte stoppen den Import.",
+  "pl": "Współrzędne są zachowane. Brak modeli lub obiekty poza mapą zatrzymują import.",
+  "ru": "Координаты сохраняются. Отсутствующие модели или объекты за границами карты останавливают импорт."
  }
 }

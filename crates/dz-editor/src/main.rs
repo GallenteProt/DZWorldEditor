@@ -1,5 +1,5 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-//! DZ World Editor: terrain, objects and roads for DayZ maps.
+#![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
+//! DayZ World Craft: terrain, objects and roads for DayZ maps.
 mod app;
 mod asset_browser;
 mod brush_ground;
@@ -53,19 +53,20 @@ struct Host {
 
 impl eframe::App for Host {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let app = &mut self.app;
         let now = std::time::Instant::now();
-        self.app.frame_ms = self.app.frame_ms * 0.9 + (now - self.last).as_secs_f32() * 100.0;
-        if let Some(v) = &mut self.app.perf {
+        app.frame_ms = app.frame_ms * 0.9 + (now - self.last).as_secs_f32() * 100.0;
+        if let Some(v) = &mut app.perf {
             v.push((now - self.last).as_secs_f32() * 1000.0);
         }
         self.last = now;
         // Road and track pieces are looked for on the work drive of the settings.
-        dayz_road_tool::drive::set(&self.app.settings.tools.work_drive);
-        self.app.tick();
-        panels::ui(&mut self.app, ctx);
-        theme::follow_windows(ctx, &self.app.settings.theme);
-        viewport::run_script(&mut self.app, ctx);
-        self.app.handle_screenshots(ctx);
+        dayz_road_tool::drive::set(&app.settings.tools.work_drive);
+        app.tick();
+        panels::ui(app, ctx);
+        theme::follow_windows(ctx, &app.settings.theme);
+        viewport::run_script(app, ctx);
+        app.handle_screenshots(ctx);
     }
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
         raw.events.append(&mut self.app.synthetic);
@@ -73,6 +74,7 @@ impl eframe::App for Host {
             raw.modifiers = self.app.synthetic_modifiers;
         }
     }
+
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.app.settings.save();
         self.app.updater.on_exit();
@@ -80,19 +82,25 @@ impl eframe::App for Host {
 }
 
 fn main() -> eframe::Result<()> {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--version")) {
+        println!("DayZ World Craft {}", updater::version());
+        return Ok(());
+    }
+
+    let settings = settings::Settings::load();
     let options = eframe::NativeOptions {
         // Without the Windows title bar when the editor draws its own.
-        viewport: egui::ViewportBuilder::default().with_title(format!("DZ World Editor {}", updater::version())).with_inner_size([1600.0, 950.0]).with_min_inner_size([1000.0, 600.0]).with_maximized(std::env::var_os("DZWE_AUTO").is_none()).with_decorations(!settings::Settings::load().own_title_bar).with_icon(icons::window_icon()),
+        viewport: egui::ViewportBuilder::default().with_title(format!("DayZ World Craft {}", updater::version())).with_inner_size([1600.0, 950.0]).with_min_inner_size([1000.0, 600.0]).with_maximized(std::env::var_os("DZWE_AUTO").is_none()).with_decorations(!settings.own_title_bar).with_icon(icons::window_icon()),
         depth_buffer: 24,
         multisampling: 0,
         renderer: eframe::Renderer::Glow,
         vsync: true,
         ..Default::default()
     };
-    eframe::run_native("DZ World Editor", options, Box::new(|cc| {
+    eframe::run_native("DayZ World Craft", options, Box::new(|cc| {
         let mut app = app::App::new(cc.egui_ctx.clone());
-        if let Ok(s) = std::env::var("DZWE_AUTO") {
-            app.autoscript = Some(viewport::AutoScript { steps: s.split(';').map(str::to_string).collect(), wait: 3 });
+        if let Ok(script) = std::env::var("DZWE_AUTO") {
+            app.autoscript = Some(viewport::AutoScript { steps: script.split(';').map(str::to_string).collect(), wait: 3 });
         }
         Ok(Box::new(Host { app, last: std::time::Instant::now() }))
     }))

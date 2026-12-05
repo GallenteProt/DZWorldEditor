@@ -2,6 +2,8 @@
 name = "dz-editor"
 version.workspace = true
 edition.workspace = true
+authors.workspace = true
+repository.workspace = true
 description = "DZ World Editor - DayZ map editor"
 build = "build.rs"
 
@@ -25,6 +27,7 @@ rayon.workspace = true
 image.workspace = true
 ureq = { version = "2.12", default-features = false, features = ["json", "native-tls"] }
 native-tls = "0.2"
+sha2 = "0.10"
 
 [features]
 ui-screenshot = ["eframe/__screenshot"]

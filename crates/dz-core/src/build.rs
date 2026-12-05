@@ -26,6 +26,7 @@ fn hide(c: &mut Command) -> &mut Command {
     c
 }
 
+#[cfg(windows)]
 fn reg_value(key: &str, value: &str) -> Option<String> {
     let out = hide(Command::new("reg").args(["query", key, "/v", value])).output().ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
@@ -34,12 +35,25 @@ fn reg_value(key: &str, value: &str) -> Option<String> {
     Some(v.trim().to_string())
 }
 
+#[cfg(not(windows))]
+fn reg_value(_key: &str, _value: &str) -> Option<String> { None }
+
 fn steam_libraries() -> Vec<PathBuf> {
     let mut out = Vec::new();
-    let Some(steam) = reg_value("HKCU\\Software\\Valve\\Steam", "SteamPath") else { return out };
-    let steam = PathBuf::from(steam);
-    out.push(steam.clone());
-    if let Ok(text) = std::fs::read_to_string(steam.join("steamapps/libraryfolders.vdf")) {
+    let mut roots = Vec::new();
+    if let Some(root) = std::env::var_os("STEAM_ROOT") { roots.push(PathBuf::from(root)); }
+    if let Some(root) = reg_value("HKCU\\Software\\Valve\\Steam", "SteamPath") { roots.push(PathBuf::from(root)); }
+    if !cfg!(windows) {
+        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+            for rel in [".local/share/Steam", ".steam/steam", ".var/app/com.valvesoftware.Steam/.local/share/Steam", "Library/Application Support/Steam"] {
+                roots.push(home.join(rel));
+            }
+        }
+    }
+    for steam in roots {
+        if !steam.is_dir() { continue; }
+        out.push(steam.clone());
+        if let Ok(text) = std::fs::read_to_string(steam.join("steamapps/libraryfolders.vdf")) {
         for l in text.lines() {
             if l.trim_start().starts_with("\"path\"") {
                 if let Some(v) = l.split('"').nth(3) {
@@ -47,13 +61,19 @@ fn steam_libraries() -> Vec<PathBuf> {
                 }
             }
         }
+        }
     }
+    out.dedup();
     out
 }
 
 /// Best guess of where everything is; every field may be corrected in the settings.
 pub fn detect() -> ToolPaths {
-    let mut p = ToolPaths { work_drive: PathBuf::from("P:\\"), ..Default::default() };
+    let work_drive = std::env::var_os("DAYZ_PDRIVE_PATH").map(PathBuf::from)
+        .unwrap_or_else(|| if cfg!(windows) { PathBuf::from("P:\\") } else {
+            std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("P")
+        });
+    let mut p = ToolPaths { work_drive, ..Default::default() };
     if let Some(v) = reg_value("HKCU\\Software\\bohemia interactive\\Dayz Tools", "path") {
         p.dayz_tools = PathBuf::from(v);
     }
@@ -77,6 +97,11 @@ impl ToolPaths {
     pub fn addon_builder(&self) -> PathBuf {
         self.dayz_tools.join("Bin/AddonBuilder/AddonBuilder.exe")
     }
+    pub fn binarize(&self) -> PathBuf {
+        let dir = self.dayz_tools.join("Bin/Binarize");
+        let lower = dir.join("binarize.exe");
+        if lower.is_file() { lower } else { dir.join("Binarize.exe") }
+    }
     pub fn navmesh_generator(&self) -> PathBuf {
         self.dayz_tools.join("Bin/NavMeshGenerator/NavMeshGenerator_x64.exe")
     }
@@ -92,8 +117,17 @@ impl ToolPaths {
         if !self.addon_builder().is_file() {
             v.push("AddonBuilder.exe not found; set the DayZ Tools folder".into());
         }
-        if !self.diag().is_file() {
-            v.push("DayZDiag_x64.exe not found; set the DayZ folder".into());
+        if !self.binarize().is_file() {
+            v.push("Binarize.exe not found; install DayZ Tools".into());
+        }
+        if cfg!(target_os = "linux") && self.work_drive.is_dir() && self.addon_builder().is_file() {
+            if let Err(e) = crate::tool_runtime::windows_command(&self.addon_builder(), &steam_libraries()) {
+                v.push(e.to_string());
+            }
+            if let Err(e) = crate::tool_runtime::ToolPathMap::new(&self.work_drive)
+                .and_then(|m| m.convert(&self.dayz_tools)) {
+                v.push(e.to_string());
+            }
         }
         v
     }
@@ -104,21 +138,25 @@ fn stream(mut cmd: Command, job: &Job) -> Result<i32> {
     let out = child.stdout.take().unwrap();
     let err = child.stderr.take().unwrap();
     let j = job.clone();
-    let t = std::thread::spawn(move || {
-        for l in BufReader::new(err).lines().map_while(Result::ok) {
-            j.log(l);
-        }
+    let a = std::thread::spawn(move || {
+        for l in BufReader::new(out).lines().map_while(Result::ok) { j.log(l); }
     });
-    for l in BufReader::new(out).lines().map_while(Result::ok) {
-        job.log(l);
+    let j = job.clone();
+    let b = std::thread::spawn(move || {
+        for l in BufReader::new(err).lines().map_while(Result::ok) { j.log(l); }
+    });
+    let status = loop {
         if job.cancelled() {
             let _ = child.kill();
-            break;
+            let _ = child.wait();
+            return Err(anyhow::anyhow!("Cancelled"));
         }
-    }
-    let _ = t.join();
-    let code = child.wait()?.code().unwrap_or(-1);
-    Ok(code)
+        if let Some(status) = child.try_wait()? { break status; }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    let _ = a.join();
+    let _ = b.join();
+    Ok(status.code().unwrap_or(-1))
 }
 
 pub fn mod_folder(paths: &ToolPaths, id: &str) -> PathBuf {
@@ -167,6 +205,17 @@ fn normalize(folder: &str) -> String {
     folder.trim().replace('/', "\\").trim_matches('\\').to_string()
 }
 
+// Game prefixes always use backslashes; host filesystem paths use native components.
+fn resolve_work_folder(root: &Path, prefix: &str) -> Result<PathBuf> {
+    let mut path = root.to_path_buf();
+    for component in prefix.split(['\\', '/']) {
+        ensure!(!component.is_empty() && component != "." && component != ".." && !component.contains(':'),
+            "Invalid work-drive folder: {prefix}");
+        path.push(component);
+    }
+    Ok(path)
+}
+
 /// Folders inside `P:\<id>` that the export does not write, which may hold buildings and other
 /// content of the mod, as `<id>\<folder>`.
 pub fn mod_folders(work_drive: &Path, id: &str) -> Vec<String> {
@@ -184,16 +233,16 @@ pub fn mod_folders(work_drive: &Path, id: &str) -> Vec<String> {
 
 /// Runs AddonBuilder on `source`, writing its PBO into `out`.
 fn addon_builder(paths: &ToolPaths, source: &Path, out: &Path, prefix: &str, temp: &Path, include: &Path, job: &Job) -> Result<i32> {
-    let tools_dir = paths.dayz_tools.to_string_lossy();
-    let tools_dir = tools_dir.trim_end_matches(['\\', '/']);
-    let mut c = Command::new(paths.addon_builder());
+    let m = crate::tool_runtime::ToolPathMap::new(&paths.work_drive)?;
+    let tools_dir = m.convert(&paths.dayz_tools)?;
+    let mut c = crate::tool_runtime::windows_command(&paths.addon_builder(), &steam_libraries())?;
     c.current_dir(&paths.work_drive)
-        .arg(source)
-        .arg(out)
+        .arg(m.convert(source)?)
+        .arg(m.convert(out)?)
         .arg(format!("-prefix={prefix}"))
-        .arg(format!("-temp={}", temp.display()))
-        .arg(format!("-project={}", paths.work_drive.display()))
-        .arg(format!("-include={}", include.display()))
+        .arg(format!("-temp={}", m.convert(temp)?))
+        .arg(format!("-project={}", m.convert(&paths.work_drive)?))
+        .arg(format!("-include={}", m.convert(include)?))
         .arg(format!("-toolsDirectory={tools_dir}"))
         .arg("-binarizeFullLogs")
         .arg("-clear");
@@ -209,27 +258,32 @@ fn addon_builder(paths: &ToolPaths, source: &Path, out: &Path, prefix: &str, tem
 /// `P:\<id>` is left alone.
 pub fn build_pbo(paths: &ToolPaths, id: &str, extra: &[BuildFolder], job: &Job) -> Result<PathBuf> {
     ensure!(paths.addon_builder().is_file(), "AddonBuilder.exe not found");
+    ensure!(paths.binarize().is_file(), "Binarize.exe not found");
     let root = paths.work_drive.join(id);
     ensure!(root.join("world").is_dir(), "Export the map first: {} does not exist", root.join("world").display());
-    let target = mod_folder(paths, id).join("Addons");
+    let mod_dir = mod_folder(paths, id);
+    std::fs::create_dir_all(&mod_dir)?;
+    let live = mod_dir.join("Addons");
+    let staging = tempfile::Builder::new().prefix(".world-craft-build-").tempdir_in(&mod_dir)?;
+    let target = staging.path().join("Addons");
     std::fs::create_dir_all(&target)?;
+    let mut obsolete = vec![format!("{id}.pbo")];
     let temp = paths.work_drive.join("temp").join(format!("dzwe_{id}"));
     std::fs::create_dir_all(&temp)?;
     // AddonBuilder only copies listed extensions.
     let include = temp.join("include.lst");
     std::fs::write(&include, "*.paa;*.rvmat;*.wrp;*.nm;*.xml;*.bin;*.cfg;*.hpp;*.csv;*.json;*.txt;*.layout;*.emat;*.edds;*.ptc;*.bisurf;*.ogg;*.wss;*.lip;*.c;*.map")?;
     // Earlier versions packed the whole map into one PBO, which would now load twice.
-    let _ = std::fs::remove_file(target.join(format!("{id}.pbo")));
+
     let mut first = None;
     let mut built: Vec<PathBuf> = Vec::new();
     let roads = packing::folders(&root);
     // Roads taken out of the map, or packed into fewer PBOs, must not stay in the mod.
-    for e in std::fs::read_dir(&target)?.flatten() {
+    for e in std::fs::read_dir(&live).into_iter().flatten().flatten() {
         let pbo = e.path();
         let stem = pbo.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
         if pbo.extension().is_some_and(|x| x.eq_ignore_ascii_case("pbo")) && packing::is_folder(&stem) && !roads.iter().any(|r| r.eq_ignore_ascii_case(&stem)) {
-            let _ = std::fs::remove_file(&pbo);
-            remove_signatures(&pbo);
+            obsolete.push(pbo.file_name().unwrap_or_default().to_string_lossy().into_owned());
         }
     }
     let parts: Vec<&str> = MAP_PARTS.into_iter().chain(roads.iter().map(|r| r.as_str())).collect();
@@ -245,16 +299,14 @@ pub fn build_pbo(paths: &ToolPaths, id: &str, extra: &[BuildFolder], job: &Job) 
         if !has_files(&source) {
             // Surfaces or a mission removed from the project must not stay in the mod.
             if part == "surfaces" || part == "ce" {
-                let _ = std::fs::remove_file(&pbo);
-                remove_signatures(&pbo);
+                obsolete.push(format!("{part}.pbo"));
             }
             continue;
         }
         // A failed build must leave the last good PBO in place.
-        let started = std::time::SystemTime::now() - std::time::Duration::from_secs(2);
         job.stage(format!("Binarising {part} with AddonBuilder"));
         let code = addon_builder(paths, &source, &target, &format!("{id}\\{part}"), &temp, &include, job)?;
-        ensure!(pbo.metadata().and_then(|m| m.modified()).is_ok_and(|t| t >= started), "AddonBuilder finished with code {code} and produced no new {part}.pbo; see the log above");
+        ensure!(code == 0 && pbo.metadata().is_ok_and(|m| m.is_file() && m.len() > 0), "AddonBuilder finished with code {code} and produced no new {part}.pbo; see the log above");
         job.log(format!("{} ({:.1} MB)", pbo.display(), pbo.metadata()?.len() as f64 / 1_048_576.0));
         built.push(pbo.clone());
         first.get_or_insert(pbo);
@@ -262,7 +314,7 @@ pub fn build_pbo(paths: &ToolPaths, id: &str, extra: &[BuildFolder], job: &Job) 
     let mut names: Vec<String> = parts.iter().map(|p| p.to_string()).collect();
     for f in extra.iter().filter(|f| f.enabled && !normalize(&f.folder).is_empty()) {
         let prefix = normalize(&f.folder);
-        let source = paths.work_drive.join(&prefix);
+        let source = resolve_work_folder(&paths.work_drive, &prefix)?;
         if !has_files(&source) {
             job.log(format!("Skipped {}: the folder is empty or missing", source.display()));
             continue;
@@ -280,6 +332,7 @@ pub fn build_pbo(paths: &ToolPaths, id: &str, extra: &[BuildFolder], job: &Job) 
             let code = addon_builder(paths, &source, &out, &prefix, &temp, &include, job)?;
             let made = std::fs::read_dir(&out)?.flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("pbo")));
             let made = made.with_context(|| format!("AddonBuilder finished with code {code} and produced no PBO of {prefix}; see the log above"))?;
+            ensure!(code == 0 && made.metadata()?.len() > 0, "AddonBuilder failed for {prefix}: {code}");
             std::fs::copy(&made, &pbo)?;
             let _ = std::fs::remove_dir_all(&out);
         } else {
@@ -297,7 +350,60 @@ pub fn build_pbo(paths: &ToolPaths, id: &str, extra: &[BuildFolder], job: &Job) 
     if !paths.sign_key.as_os_str().is_empty() {
         sign(paths, id, &built, job)?;
     }
-    first.context("Nothing to pack")
+    let first = first.context("Nothing to pack")?;
+    ensure!(!job.cancelled(), "Cancelled");
+    publish_addons(&target, &live, &obsolete, job)?;
+    Ok(live.join(first.file_name().context("Missing PBO file name")?))
+}
+
+/// Publish only completed outputs, preserving unrelated files and restoring replaced files
+/// if a rename fails. The backup directory is retained if rollback itself fails.
+fn publish_addons(stage: &Path, live: &Path, obsolete: &[String], job: &Job) -> Result<()> {
+    std::fs::create_dir_all(live)?;
+    let incoming: Vec<_> = std::fs::read_dir(stage)?.collect::<std::io::Result<Vec<_>>>()?
+        .into_iter().map(|e| e.file_name()).collect();
+    let mut affected: Vec<String> = obsolete.iter().map(|n| n.to_ascii_lowercase()).collect();
+    affected.extend(incoming.iter().filter_map(|n| {
+        let n = n.to_string_lossy().to_ascii_lowercase();
+        n.ends_with(".pbo").then_some(n)
+    }));
+    let backup = tempfile::Builder::new().prefix(".world-craft-backup-").tempdir_in(live.parent().context("Missing Addons parent")?)?;
+    let mut moved_old = Vec::new();
+    let mut moved_new = Vec::new();
+    let result = (|| -> Result<()> {
+        for entry in std::fs::read_dir(live)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let lower = name.to_string_lossy().to_ascii_lowercase();
+            if affected.iter().any(|p| lower == *p || (lower.starts_with(&format!("{p}.")) && lower.ends_with(".bisign")))
+                || incoming.iter().any(|n| n == &name) {
+                ensure!(entry.file_type()?.is_file(), "Cannot replace non-file {}", entry.path().display());
+                std::fs::rename(entry.path(), backup.path().join(&name))?;
+                moved_old.push(name);
+            }
+        }
+        for name in incoming {
+            std::fs::rename(stage.join(&name), live.join(&name))?;
+            moved_new.push(name);
+        }
+        Ok(())
+    })();
+    if let Err(e) = result {
+        let mut errors = Vec::new();
+        for name in moved_new.iter().rev() {
+            if let Err(err) = std::fs::rename(live.join(name), stage.join(name)) { errors.push(err.to_string()); }
+        }
+        for name in moved_old.iter().rev() {
+            if let Err(err) = std::fs::rename(backup.path().join(name), live.join(name)) { errors.push(err.to_string()); }
+        }
+        if !errors.is_empty() {
+            let saved = backup.keep();
+            bail!("Publish failed: {e}; rollback incomplete: {}; backup: {}", errors.join("; "), saved.display());
+        }
+        return Err(e);
+    }
+    job.log("Published completed PBOs");
+    Ok(())
 }
 
 /// Signatures of a PBO by any key: `<file>.pbo.<key>.bisign`.
@@ -323,20 +429,35 @@ pub fn public_key(private: &Path) -> PathBuf {
 pub fn sign(paths: &ToolPaths, id: &str, pbos: &[PathBuf], job: &Job) -> Result<()> {
     let key = &paths.sign_key;
     ensure!(key.extension().is_some_and(|e| e.eq_ignore_ascii_case("biprivatekey")) && key.is_file(), "The signing key {} is not a .biprivatekey file", key.display());
-    ensure!(paths.sign_tool().is_file(), "DSSignFile.exe not found in DayZ Tools (Bin\\DsUtils)");
+    // An explicit override is authoritative; otherwise use native dayzmake on
+    // non-Windows hosts. Windows retains the original default for compatibility.
+    let native = std::env::var_os("DAYZMAKE_PATH").filter(|p| !p.is_empty())
+        .map(PathBuf::from).or_else(|| (!cfg!(windows)).then(|| PathBuf::from("dayzmake")));
+    if native.is_none() {
+        ensure!(paths.sign_tool().is_file(), "DSSignFile.exe not found in DayZ Tools (Bin\\DsUtils)");
+    }
     job.stage(format!("Signing {} PBOs", pbos.len()));
     for pbo in pbos {
-        remove_signatures(pbo);
-        let mut c = Command::new(paths.sign_tool());
-        c.current_dir(pbo.parent().unwrap_or(Path::new("."))).arg(key).arg(pbo);
-        let code = stream(c, job)?;
+        let code = if let Some(tool) = &native {
+            // Do not delete the previous signature before native signing succeeds.
+            // dayzmake writes its output atomically; -f allows a deliberate rebuild.
+            let mut c = Command::new(tool);
+            c.arg("sign").arg("-f").arg(key).arg(pbo);
+            job.log("Signing with dayzmake (native backend)");
+            stream(c, job)?
+        } else {
+            remove_signatures(pbo);
+            let mut c = Command::new(paths.sign_tool());
+            c.current_dir(pbo.parent().unwrap_or(Path::new("."))).arg(key).arg(pbo);
+            stream(c, job)?
+        };
         // Named after the authority inside the key, which is usually the key's file name.
         let file = pbo.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
         let signed = pbo.parent().and_then(|d| std::fs::read_dir(d).ok()).is_some_and(|rd| rd.flatten().any(|e| {
             let f = e.file_name().to_string_lossy().to_ascii_lowercase();
             f.starts_with(&format!("{file}.")) && f.ends_with(".bisign")
         }));
-        ensure!(code == 0 && signed, "DSSignFile finished with code {code} and wrote no signature for {}", pbo.display());
+        ensure!(code == 0 && signed, "Signing backend finished with code {code} or wrote no signature for {}", pbo.display());
     }
     let public = public_key(key);
     if public.is_file() {
@@ -446,7 +567,7 @@ pub fn launch(paths: &ToolPaths, id: &str, session_dir: &Path, with_client: bool
     let map_mod = mod_folder(paths, id).display().to_string();
     let mods = if extra_mods.trim().is_empty() { map_mod } else { format!("{};{map_mod}", extra_mods.trim().trim_end_matches(';')) };
     job.stage("Starting local server");
-    let server = Command::new(paths.diag())
+    let server = crate::tool_runtime::windows_command(&paths.diag(), &steam_libraries())?
         .current_dir(&paths.dayz)
         .arg("-server")
         .arg(format!("-config={}", cfg.display()))
@@ -460,7 +581,7 @@ pub fn launch(paths: &ToolPaths, id: &str, session_dir: &Path, with_client: bool
         .context("Could not start DayZDiag as server")?;
     let client = if with_client {
         job.stage("Starting game");
-        Some(Command::new(paths.diag())
+        Some(crate::tool_runtime::windows_command(&paths.diag(), &steam_libraries())?
             .current_dir(&paths.dayz)
             .arg("-window")
             .arg(format!("-profiles={}", client_profile.display()))
@@ -477,6 +598,73 @@ pub fn launch(paths: &ToolPaths, id: &str, session_dir: &Path, with_client: bool
     Ok(Session { server, client })
 }
 
+/// Explicit geometry source for the native generator. No game installation is required
+/// for a capture, and an external server remains owned by its operator.
+#[derive(Clone, Debug)]
+pub enum NavmeshSource {
+    Capture(PathBuf),
+    Server(String),
+}
+
+pub fn native_navmesh_source() -> Result<Option<NavmeshSource>> {
+    let capture = std::env::var_os("DAYZ_NAVMESH_CAPTURE").filter(|p| !p.is_empty());
+    let server = std::env::var("DAYZ_NAVMESH_SERVER").ok().filter(|s| !s.trim().is_empty());
+    ensure!(capture.is_none() || server.is_none(), "Choose DAYZ_NAVMESH_CAPTURE or DAYZ_NAVMESH_SERVER, not both");
+    Ok(capture.map(|p| NavmeshSource::Capture(p.into())).or_else(|| server.map(NavmeshSource::Server)))
+}
+
+fn native_navmesh_command(tool: &Path, source: &NavmeshSource, target: &Path) -> Command {
+    let mut c = Command::new(tool);
+    c.args(["navmesh", "generate"]);
+    match source {
+        NavmeshSource::Capture(file) => { c.arg("--capture").arg(file); }
+        NavmeshSource::Server(host) => { c.arg("--server").arg(host); }
+    }
+    c.arg(target);
+    c
+}
+
+/// Write to an isolated staging directory: dayzmake can produce partial output on failure.
+pub fn generate_native_navmesh(paths: &ToolPaths, id: &str, source: &NavmeshSource, job: &Job) -> Result<PathBuf> {
+    ensure!(!id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'), "Invalid map ID");
+    if let NavmeshSource::Capture(file) = source {
+        ensure!(file.is_file(), "Geometry capture not found: {}", file.display());
+    }
+    let dir = paths.work_drive.join(id).join("navmesh");
+    std::fs::create_dir_all(&dir)?;
+    let target = dir.join("navmesh.nm");
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
+    let staging = dir.join(format!(".world-craft-navmesh-{}-{nonce}", std::process::id()));
+    std::fs::create_dir(&staging)?;
+    let temporary = staging.join("navmesh.nm");
+    let tool = std::env::var_os("DAYZMAKE_PATH").filter(|p| !p.is_empty()).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("dayzmake"));
+    job.stage("Generating navmesh with dayzmake");
+    let result = (|| -> Result<()> {
+        let code = stream(native_navmesh_command(&tool, source, &temporary), job)?;
+        ensure!(!job.cancelled(), "Cancelled");
+        ensure!(code == 0, "dayzmake returned {code}; existing navmesh preserved");
+        ensure!(temporary.metadata()?.len() > 0, "Empty navmesh output");
+        // Preserve the old file if publishing the new one fails, including on Windows.
+        let backup = staging.join("previous.nm");
+        let had_old = target.is_file();
+        if had_old { std::fs::rename(&target, &backup)?; }
+        if let Err(e) = std::fs::rename(&temporary, &target) {
+            if had_old {
+                std::fs::rename(&backup, &target).with_context(|| format!("Restore failed: previous mesh remains at {}", backup.display()))?;
+            }
+            return Err(e.into());
+        }
+        Ok(())
+    })();
+    // Never remove a backup that could not be restored.
+    if result.is_ok() || !staging.join("previous.nm").exists() {
+        let _ = std::fs::remove_dir_all(&staging);
+    }
+    result?;
+    job.log(format!("Navmesh saved: {}", target.display()));
+    Ok(target)
+}
+
 /// Server exporting world data plus the navmesh generator window connected to it.
 pub fn launch_navmesh(paths: &ToolPaths, id: &str, session_dir: &Path, job: &Job) -> Result<std::process::Child> {
     ensure!(paths.diag().is_file(), "DayZDiag_x64.exe not found");
@@ -487,7 +675,7 @@ pub fn launch_navmesh(paths: &ToolPaths, id: &str, session_dir: &Path, job: &Job
     std::fs::create_dir_all(&profile)?;
     std::fs::create_dir_all(paths.work_drive.join(id).join("navmesh"))?;
     job.stage("Starting navmesh data server");
-    let server = Command::new(paths.diag())
+    let server = crate::tool_runtime::windows_command(&paths.diag(), &steam_libraries())?
         .current_dir(&paths.dayz)
         .arg("-server")
         .arg("-startNavmeshDataServer")
@@ -506,6 +694,32 @@ pub fn launch_navmesh(paths: &ToolPaths, id: &str, session_dir: &Path, job: &Job
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn publish_preserves_unrelated_files_and_removes_stale_signatures() {
+        let d = tempfile::tempdir().unwrap();
+        let live = d.path().join("Addons");
+        let stage = d.path().join("stage");
+        std::fs::create_dir_all(&live).unwrap();
+        std::fs::create_dir_all(&stage).unwrap();
+        for name in ["world.pbo", "world.pbo.old.bisign", "ce.pbo", "custom.pbo"] {
+            std::fs::write(live.join(name), b"old").unwrap();
+        }
+        std::fs::write(stage.join("world.pbo"), b"new").unwrap();
+        publish_addons(&stage, &live, &["ce.pbo".into()], &Job::default()).unwrap();
+        assert_eq!(std::fs::read(live.join("world.pbo")).unwrap(), b"new");
+        assert_eq!(std::fs::read(live.join("custom.pbo")).unwrap(), b"old");
+        assert!(!live.join("world.pbo.old.bisign").exists());
+        assert!(!live.join("ce.pbo").exists());
+    }
+    #[test]
+    fn native_navmesh_cli_arguments() {
+        let c = native_navmesh_command(Path::new("dayzmake"), &NavmeshSource::Server("127.0.0.1:36533".into()), Path::new("output.nm"));
+        let args: Vec<_> = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(args, ["navmesh", "generate", "--server", "127.0.0.1:36533", "output.nm"]);
+        let c = native_navmesh_command(Path::new("dayzmake"), &NavmeshSource::Capture("world geometry.dzgeo".into()), Path::new("output.nm"));
+        let args: Vec<_> = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(args, ["navmesh", "generate", "--capture", "world geometry.dzgeo", "output.nm"]);
+    }
     #[test]
     fn signing_a_pbo_with_a_real_key() {
         // DZ_SIGN_KEY: a .biprivatekey; DayZ Tools found as the editor finds them.
@@ -539,6 +753,12 @@ mod tests {
             std::fs::create_dir_all(d.path().join(f)).unwrap();
         }
         assert_eq!(mod_folders(d.path(), "MyMap"), vec!["MyMap\\Props".to_string(), "MyMap\\structures".to_string()]);
+    }
+    #[test]
+    fn game_prefix_uses_host_path_components() {
+        let root = Path::new("work");
+        assert_eq!(resolve_work_folder(root, "Map\\houses").unwrap(), root.join("Map").join("houses"));
+        assert!(resolve_work_folder(root, "Map\\..\\outside").is_err());
     }
     #[test]
     fn spawn_points_contain_the_position() {

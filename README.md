@@ -1,11 +1,15 @@
-# DZ World Editor
+# DayZ World Craft
+
+**DayZ World Craft** is a modified version maintained by GallenteProt since 2026.
+Based on DZ World Editor by MrKamil404 ([original project](https://github.com/MrKamil404/DZWorldEditor)).
+See [NOTICE](NOTICE) and [LICENSE](LICENSE).
 
 **A complete DayZ map editor in one program.** Shape the terrain, paint surfaces, place objects, draw roads and railways,
 generate forests and rivers, edit the server mission, then build the map and start it in the game, without leaving the editor.
 
 ![A town in the 3D view](docs/screenshots/town.jpg)
 
-[**Download the latest release**](https://github.com/MrKamil404/DZWorldEditor/releases/latest) · [Support the project](https://buymeacoffee.com/mrkamil404) · Written in Rust · Windows 10/11 · English, Polish, German and Russian
+[**Download DayZ World Craft**](https://github.com/GallenteProt/DZWorldEditor/releases) · [Support the original project](https://buymeacoffee.com/mrkamil404) · Rust and egui · Windows and Linux · English, Polish, German and Russian
 
 ## Features
 
@@ -62,12 +66,11 @@ The [editor guide](docs/guide.md) describes the window, the views and the menus,
 
 ## Getting started
 
-1. Install [DayZ](https://store.steampowered.com/app/221100/DayZ/) and DayZ Tools, and mount the `P:\` work drive.
-2. Download `DZWorldEditor.exe` from the [latest release](https://github.com/MrKamil404/DZWorldEditor/releases/latest) and run it.
-3. Check the DayZ and DayZ Tools folders in `Edit > Settings`.
-4. Create a new map with `File > New project` (flat ground or a real place), or use `File > Import` to bring in a Terrain Builder project.
+1. Download `DayZWorldCraft-Setup.exe` for Windows or `DayZWorldCraft-x86_64.AppImage` for Linux from [World Craft Releases](https://github.com/GallenteProt/DZWorldEditor/releases).
+2. Install [DayZ](https://store.steampowered.com/app/221100/DayZ/) and DayZ Tools if you need vanilla assets and PBO builds. Check the work drive and DayZ Tools folders in `Edit > Settings`. On Linux, configure Wine and its `P:` mapping as described in [Asset runtime](docs/ASSET_RUNTIME.md).
+3. Use `File > New project` to make a flat map. The wizard accepts multiple DayZ Editor DZE or Object Spawner JSON files. Use `File > Import` to add placements to an open map or import a Terrain Builder project.
 
-You need Windows 10 or 11 and a graphics card with OpenGL 3.3. The model library and building a map need DayZ Tools and the `P:\` drive.
+The editor uses OpenGL 3.3. See [installation and updates](docs/INSTALL_RU.md) for the Windows and Linux packages.
 
 ## Working on a map
 
@@ -152,7 +155,7 @@ They work, but may still change.
 cargo build --release -p dz-editor
 ```
 
-The program is `target/release/DZWorldEditor.exe`. Run the tests with:
+The Windows output is `target/release/DZWorldEditor.exe`. The Linux output is `target/release/DZWorldEditor`. Run the tests with:
 
 ```bash
 cargo test --workspace --release
@@ -160,14 +163,13 @@ cargo test --workspace --release
 
 ## Adding a language
 
-The editor starts in the language of Windows when it has it, and in English otherwise. A file `%LOCALAPPDATA%\DZWorldEditor\lang\<code>.json` of the form
+The editor uses a supported system language when available and English otherwise. A file `lang/<code>.json` in the editor's data folder, of the form
 `{"__name__": "Language name", "File": "Translation"}` appears in the Language menu without rebuilding the program.
 `Language > Open language folder` opens that folder.
 
 ## Releases
 
-A `v*` tag runs `.github/workflows/release.yml`, which tests the code and publishes `DZWorldEditor.exe`.
-The program checks for the latest release at start and can install it.
+A `world-craft-v*` tag runs the World Craft packages workflow. It tests and builds the Windows and Linux packages, then publishes them with their SHA-256 checksums. The editor can check for updates and install them in place on Windows and from an AppImage on Linux.
 
 ## Support
 

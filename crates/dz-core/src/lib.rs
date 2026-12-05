@@ -7,6 +7,7 @@ pub mod analysis;
 pub mod apart;
 pub mod assets;
 pub mod build;
+pub mod tool_runtime;
 pub mod bulk;
 pub mod check;
 pub mod clutter;

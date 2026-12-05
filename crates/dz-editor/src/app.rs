@@ -284,13 +284,15 @@ pub struct NewProject {
     pub preset: usize,
     pub base: f32,
     pub folder: String,
+    pub mapping_files: Vec<PathBuf>,
+    pub surface: usize,
     /// Made from a real place instead of flat ground.
     pub real: bool,
     pub place: Box<crate::real_terrain_ui::RealPlace>,
 }
 
 /// (terrain vertices, cell size in metres)
-pub const SIZE_PRESETS: [(u32, f32); 11] = [(1024, 5.0), (1024, 10.0), (2048, 2.5), (2048, 5.0), (2048, 6.25), (2048, 7.5), (4096, 2.5), (4096, 3.75), (8192, 1.875), (4096, 5.0), (8192, 2.5)];
+pub const SIZE_PRESETS: [(u32, f32); 12] = [(1024, 5.0), (1024, 10.0), (2048, 2.5), (2048, 5.0), (2048, 6.25), (2048, 7.5), (4096, 2.5), (4096, 3.75), (8192, 1.875), (4096, 5.0), (8192, 2.5), (2048, 10.0)];
 
 pub type Finish = Box<dyn FnOnce(&mut App) + Send>;
 
@@ -1957,7 +1959,41 @@ impl App {
         let (n, cell) = SIZE_PRESETS[p.preset];
         let mut meta = WorldMeta::new(&p.name, n, cell);
         meta.author = String::new();
-        let world = World::new(meta, p.base);
+        let mut world = World::new(meta, p.base);
+        if !p.mapping_files.is_empty() {
+            let surface = p.surface.min(world.layers.len().saturating_sub(1));
+            world.mask.data.fill(surface as u8);
+            let files = p.mapping_files.clone();
+            let assets = self.assets.clone();
+            let work_drive = self.settings.tools.work_drive.clone();
+            let folder = p.folder.trim().to_owned();
+            self.spawn(t("Import DayZ Editor / Object Spawner"), move |job| {
+                let classes = work_drive.is_dir().then(|| dz_core::mission::classes::ClassIndex::scan_work_drive(&work_drive));
+                let db = dz_core::model_info::ModelDb::new(&work_drive);
+                let mut notes = Vec::new();
+                for file in files {
+                    anyhow::ensure!(!job.cancelled(), "Cancelled");
+                    let bytes = std::fs::read(&file)?;
+                    let imported = dz_core::dayz_editor::parse_flat_mapping(&bytes, &mut world, &assets, classes.as_ref())
+                        .map_err(|error| error.context(file.display().to_string()))?;
+                    anyhow::ensure!(imported.unresolved.is_empty(), "{}: unresolved models: {}", file.display(), imported.unresolved.join(", "));
+                    notes.extend(imported.warnings().map(|message| format!("{}: {message}", file.display())));
+                    notes.extend(imported.missing_files(&world, &db));
+                    let layer_name = file.file_stem().unwrap_or_default().to_string_lossy();
+                    imported.add_layer(&mut world, &layer_name);
+                }
+                let dir = (!folder.is_empty()).then(|| PathBuf::from(&folder).join(&world.meta.map_id));
+                if let Some(d) = &dir {
+                    anyhow::ensure!(!d.exists(), "Project folder already exists: {}", d.display());
+                    project::save(&world, d, SaveParts::ALL)?;
+                }
+                Ok(Box::new(move |app: &mut App| {
+                    app.open_world(world, dir);
+                    for note in notes { app.warn(note); }
+                }) as Finish)
+            });
+            return;
+        }
         let dir = (!p.folder.trim().is_empty()).then(|| PathBuf::from(p.folder.trim()).join(&world.meta.map_id));
         if let Some(d) = &dir {
             if let Err(e) = project::save(&world, d, SaveParts::ALL) {
@@ -3549,12 +3585,12 @@ impl App {
                         if !d.world.template_libraries.contains(&l) { d.world.template_libraries.push(l); }
                     }
                 }
-                app.merge_layers(lite, before)
+                app.merge_layers(lite, before, &t("Import Terrain Builder layers"))
             }) as Finish)
         });
     }
 
-    fn merge_layers(&mut self, lite: World, first: usize) {
+    fn merge_layers(&mut self, lite: World, first: usize, label: &str) {
         let Some(doc) = &mut self.doc else { return };
         let previous = doc.world.object_layers.clone();
         let mut map: HashMap<u16, u16> = HashMap::new();
@@ -3574,9 +3610,9 @@ impl App {
             change.push((id, None, Some(o)));
         }
         let count = change.len();
-        doc.history.push(t("Import Terrain Builder layers"), Change::ObjectLayers(previous));
-        doc.history.push(t("Import Terrain Builder layers"), Change::Objects(change));
-        doc.history.group_last(2, t("Import Terrain Builder layers"));
+        doc.history.push(label, Change::ObjectLayers(previous));
+        doc.history.push(label, Change::Objects(change));
+        doc.history.group_last(2, label.to_owned());
         doc.dirty.objects = true;
         self.info(tf("Imported {0} objects", &[&count.to_string()]));
     }
@@ -3837,27 +3873,32 @@ impl App {
 
     pub fn import_dayz_objects(&mut self) {
         let Some(f) = rfd::FileDialog::new().add_filter("DayZ Editor / Object Spawner", &["dze", "json"]).pick_file() else { return };
+        let Some(doc) = &self.doc else { return };
+        let mut world = doc.world.lite();
+        let first = world.object_layers.len();
+        let assets = self.assets.clone();
         let classes = crate::mission_ui::class_index(self);
         let work_drive = self.settings.tools.work_drive.clone();
         let layer_name = f.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "DayZ Editor".into());
-        self.import_into_project(t("Import DayZ Editor / Object Spawner"), move |w, a, _| {
-            let loaded = if classes.is_none() {
-                let root = PathBuf::from(&work_drive);
-                root.is_dir().then(|| dz_core::mission::classes::ClassIndex::scan_work_drive(&root))
-            } else {
-                None
-            };
-            let cls = classes.as_deref().or(loaded.as_ref());
+        let label = t("Import DayZ Editor / Object Spawner");
+        self.spawn(label.clone(), move |_| {
+            let loaded = (classes.is_none() && work_drive.is_dir())
+                .then(|| dz_core::mission::classes::ClassIndex::scan_work_drive(&work_drive));
+            let classes = classes.as_deref().or(loaded.as_ref());
             let bytes = std::fs::read(&f)?;
-            let (list, missing) = dz_core::dayz_editor::parse_dayz_objects(&bytes, w, a, cls)?;
-            if !list.is_empty() {
-                let layer = w.add_object_layer(&layer_name);
-                for mut o in list {
-                    o.set_layer(layer);
-                    w.objects.insert(o);
+            let imported = dz_core::dayz_editor::parse_dayz_objects(&bytes, &mut world, &assets, classes)?;
+            let db = dz_core::model_info::ModelDb::new(&work_drive);
+            let notes: Vec<_> = imported.warnings().chain(imported.missing_files(&world, &db)).collect();
+            let has_objects = !imported.objects.is_empty();
+            imported.add_layer(&mut world, &layer_name);
+            Ok(Box::new(move |app: &mut App| {
+                if has_objects {
+                    app.merge_layers(world, first, &label);
+                } else {
+                    app.info(tf("Imported {0} objects", &["0"]));
                 }
-            }
-            Ok(missing.into_iter().map(|m| format!("? {m}")).collect())
+                for note in notes { app.warn(note); }
+            }) as Finish)
         });
     }
 
@@ -3926,7 +3967,10 @@ impl App {
     /// Builds the map (and plays it) without checking it first.
     pub fn build_checked(&mut self, run: bool) {
         let Some(doc) = &self.doc else { return };
-        let problems = self.settings.tools.check();
+        let mut problems = self.settings.tools.check();
+        if run && !self.settings.tools.diag().is_file() {
+            problems.push("DayZDiag_x64.exe not found; set the DayZ folder".into());
+        }
         if !problems.is_empty() {
             for p in problems {
                 self.error(p);
@@ -3984,6 +4028,15 @@ impl App {
         let session = data_dir().join("session").join(&id);
         self.bottom = BottomTab::Build;
         self.spawn(t("Starting navmesh tools"), move |job| {
+            if let Some(source) = dz_core::build::native_navmesh_source()? {
+                let output = dz_core::build::generate_native_navmesh(&paths, &id, &source, job)?;
+                return Ok(Box::new(move |app: &mut App| {
+                    app.info(format!("Navmesh saved: {}. Build the map again.", output.display()));
+                }) as Finish);
+            }
+            if !cfg!(windows) {
+                anyhow::bail!("Set DAYZ_NAVMESH_CAPTURE or DAYZ_NAVMESH_SERVER to use native dayzmake generation");
+            }
             dz_core::build::prepare_mission(&paths, &id, spawn, job)?;
             let server = dz_core::build::launch_navmesh(&paths, &id, &session, job)?;
             Ok(Box::new(move |app: &mut App| {

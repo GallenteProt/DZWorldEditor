@@ -10,15 +10,18 @@ use std::time::Duration;
 use anyhow::{bail, ensure, Context, Result};
 use eframe::egui;
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 
 use crate::i18n::{t, tf};
 
-const REPOSITORY: &str = "MrKamil404/DZWorldEditor";
-const USER_AGENT: &str = concat!("DZWorldEditor-updater/", env!("CARGO_PKG_VERSION"));
+const REPOSITORY: &str = "GallenteProt/DZWorldEditor";
+const USER_AGENT: &str = concat!("DayZWorldCraft-updater/", env!("CARGO_PKG_VERSION"));
 /// Ustawienie tej zmiennej wyłącza automatyczne sprawdzanie przy starcie.
 const SKIP_CHECK_ENV: &str = "DZWORLDEDITOR_NO_UPDATE_CHECK";
 const API_ENV: &str = "DZWORLDEDITOR_UPDATE_API";
-const GUI_ASSET_PREFIX: &str = "dzworldeditor";
+const GUI_ASSET_NAME: &str = "DayZWorldCraft.exe";
+const APPIMAGE_ASSET_NAME: &str = "DayZWorldCraft-x86_64.AppImage";
+const RELEASE_PREFIX: &str = "world-craft-v";
 
 pub fn version() -> &'static str {
     // Cargo only knows three numbers, so a fourth one is written as build metadata.
@@ -47,7 +50,8 @@ pub struct Asset {
 
 /// Liczbowe części wersji, np. `v2.4.0` albo `2.5.0-beta`.
 fn parse_version(text: &str) -> Option<Vec<u64>> {
-    let text = text.trim().trim_start_matches(['v', 'V']);
+    let text = text.trim();
+    let text = text.strip_prefix(RELEASE_PREFIX).unwrap_or(text).trim_start_matches(['v', 'V']);
     let core = text.split(['-', '+']).next()?;
     core.split('.').map(|p| p.parse().ok()).collect()
 }
@@ -80,7 +84,16 @@ fn releases_url() -> String {
 
 /// Najnowsze opublikowane wydanie (bez szkiców i wersji wstępnych).
 fn latest() -> Result<Release> {
-    latest_from(&releases_url())
+    if std::env::var_os(API_ENV).is_some() {
+        let release = latest_from(&releases_url())?;
+        ensure!(release.tag_name.starts_with(RELEASE_PREFIX), "No compatible World Craft release is published");
+        return Ok(release);
+    }
+    let releases: Vec<Release> = agent()?.get(&format!("https://api.github.com/repos/{REPOSITORY}/releases?per_page=100"))
+        .set("Accept", "application/vnd.github+json").call()?.into_json()?;
+    releases.into_iter().filter(|r| r.tag_name.starts_with(RELEASE_PREFIX) && parse_version(&r.tag_name).is_some())
+        .reduce(|a, b| if is_newer(&b.tag_name, &a.tag_name) { b } else { a })
+        .context("No compatible World Craft release is published")
 }
 
 fn latest_from(url: &str) -> Result<Release> {
@@ -95,20 +108,10 @@ fn latest_from(url: &str) -> Result<Release> {
 
 /// Plik do pobrania: nazwany jak działający program, program GUI albo jedyny `.exe`.
 /// Wydanie zawiera też `dzwe-cli.exe`, więc samo „jedyny exe” by nie wystarczyło.
-fn asset<'a>(release: &'a Release, exe_name: &str) -> Option<&'a Asset> {
-    let exes: Vec<_> = release
-        .assets
-        .iter()
-        .filter(|a| a.name.to_ascii_lowercase().ends_with(".exe"))
-        .collect();
-    exes.iter()
-        .find(|a| a.name.eq_ignore_ascii_case(exe_name))
-        .or_else(|| {
-            exes.iter()
-                .find(|a| a.name.to_ascii_lowercase().starts_with(GUI_ASSET_PREFIX))
-        })
-        .or(if exes.len() == 1 { exes.first() } else { None })
-        .copied()
+fn asset<'a>(release: &'a Release, _exe_name: &str) -> Option<&'a Asset> {
+    if !release.tag_name.starts_with(RELEASE_PREFIX) { return None; }
+    let name = if _exe_name.to_ascii_lowercase().ends_with(".appimage") { APPIMAGE_ASSET_NAME } else { GUI_ASSET_NAME };
+    release.assets.iter().find(|a| a.name.eq_ignore_ascii_case(name))
 }
 
 fn sibling(exe: &Path, suffix: &str) -> PathBuf {
@@ -121,15 +124,9 @@ fn previous(exe: &Path) -> PathBuf {
     sibling(exe, ".old")
 }
 
-/// Usuwa pliki zostawione przez wcześniejszą aktualizację.
-fn cleanup(exe: &Path) {
-    let _ = std::fs::remove_file(previous(exe));
-    let _ = std::fs::remove_file(sibling(exe, ".new"));
-}
-
 /// Pobiera plik obok `exe` i podmienia program. Działający proces korzysta dalej
 /// ze starego pliku (przemianowanego na `.old`) do czasu ponownego uruchomienia.
-fn install(asset: &Asset, exe: &Path, progress: &AtomicU64) -> Result<()> {
+fn install_inner(asset: &Asset, exe: &Path, progress: &AtomicU64, expected: &str) -> Result<()> {
     let new = sibling(exe, ".new");
     let response = agent()?
         .get(&asset.browser_download_url)
@@ -148,9 +145,10 @@ fn install(asset: &Asset, exe: &Path, progress: &AtomicU64) -> Result<()> {
         if n == 0 {
             break;
         }
-        if head.len() < 2 {
-            head.extend_from_slice(&buf[..n.min(2)]);
+        if head.len() < 12 {
+            head.extend_from_slice(&buf[..n.min(12 - head.len())]);
         }
+        ensure!(total.saturating_add(n as u64) <= asset.size, "Download exceeds expected size");
         file.write_all(&buf[..n])?;
         total += n as u64;
         progress.store(total, Ordering::Relaxed);
@@ -164,24 +162,61 @@ fn install(asset: &Asset, exe: &Path, progress: &AtomicU64) -> Result<()> {
             total,
             asset.size
         );
-        ensure!(head.starts_with(b"MZ"), "The downloaded file is not a Windows program");
+        if asset.name.ends_with(".AppImage") {
+            ensure!(head.starts_with(b"\x7fELF") && head.get(8..11) == Some(&b"AI\x02"[..]), "Invalid AppImage header");
+        } else {
+            ensure!(head.starts_with(b"MZ"), "The downloaded file is not a Windows program");
+        }
+        ensure!(file_sha256(&new)?.eq_ignore_ascii_case(expected), "SHA-256 verification failed");
         Ok(())
     };
     if let Err(e) = check() {
         let _ = std::fs::remove_file(&new);
         return Err(e);
     }
+    #[cfg(unix)]
+    if asset.name.ends_with(".AppImage") {
+        std::fs::set_permissions(&new, std::fs::metadata(exe)?.permissions())?;
+    }
     replace(exe, &new)
+}
+
+fn file_sha256(path: &Path) -> Result<String> {
+    let mut hash = Sha256::new();
+    std::io::copy(&mut std::fs::File::open(path)?, &mut hash)?;
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+fn release_hash(release: &Release, asset: &Asset) -> Result<String> {
+    let checksums = release.assets.iter().find(|a| a.name == "SHA256SUMS.txt").context("Missing release checksum manifest")?;
+    ensure!(checksums.size <= 64 * 1024, "Checksum manifest too large");
+    let mut body = String::new();
+    agent()?.get(&checksums.browser_download_url).call()?.into_reader().take(65537).read_to_string(&mut body)?;
+    ensure!(body.len() as u64 == checksums.size, "Invalid checksum manifest size");
+    for line in body.lines() {
+        if let Some((hash, name)) = line.split_once("  ") {
+            if name == asset.name && hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Ok(hash.to_ascii_lowercase());
+            }
+        }
+    }
+    bail!("No SHA-256 for {}", asset.name)
 }
 
 /// Windows pozwala zmienić nazwę działającego pliku, więc nie trzeba procesu pomocniczego.
 fn replace(exe: &Path, new: &Path) -> Result<()> {
     let old = previous(exe);
-    let _ = std::fs::remove_file(&old);
+    if let Err(error) = std::fs::remove_file(&old) {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            return Err(error).with_context(|| format!("Cannot replace backup {}", old.display()));
+        }
+    }
     std::fs::rename(exe, &old)
         .with_context(|| format!("Cannot replace file {}", exe.display()))?;
     if let Err(e) = std::fs::rename(new, exe) {
-        let _ = std::fs::rename(&old, exe);
+        std::fs::rename(&old, exe).with_context(|| {
+            format!("Cannot install update ({e}) or restore executable from {}", old.display())
+        })?;
         bail!("Cannot replace file {}: {e}", exe.display());
     }
     Ok(())
@@ -220,6 +255,10 @@ impl Default for Updater {
 }
 
 fn current_exe() -> Option<PathBuf> {
+    if cfg!(target_os = "linux") {
+        let path = PathBuf::from(std::env::var_os("APPIMAGE")?);
+        return path.canonicalize().ok().filter(|p| p.is_file());
+    }
     std::env::current_exe().ok()
 }
 
@@ -232,10 +271,7 @@ fn exe_name() -> String {
 impl Updater {
     /// Porządki po poprzedniej aktualizacji i automatyczne sprawdzenie przy starcie.
     pub fn startup(&mut self) {
-        if let Some(exe) = current_exe() {
-            cleanup(&exe);
-        }
-        if std::env::var_os(SKIP_CHECK_ENV).is_none() {
+        if current_exe().is_some() && std::env::var_os(SKIP_CHECK_ENV).is_none() {
             self.check(false);
         }
     }
@@ -250,7 +286,7 @@ impl Updater {
     }
 
     fn found(&mut self, release: Release) {
-        self.state = if is_newer(&release.tag_name, version()) {
+        self.state = if release.tag_name.starts_with(RELEASE_PREFIX) && is_newer(&release.tag_name, version()) {
             // Nowe wydanie otwiera opis raz; później wraca do niego przycisk na pasku.
             self.window = true;
             State::Available(release)
@@ -288,6 +324,10 @@ impl Updater {
     }
 
     fn install(&mut self) {
+        if !cfg!(any(target_os = "windows", target_os = "linux")) {
+            self.error = Some("In-place updates are unsupported on this platform.".into());
+            return;
+        }
         let State::Available(release) = &self.state else {
             return;
         };
@@ -302,8 +342,11 @@ impl Updater {
         let (tx, rx) = channel();
         let shared = progress.clone();
         let size = asset.size;
+        let manifest = release.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(install(&asset, &exe, &shared));
+            let result = release_hash(&manifest, &asset).and_then(|hash| install_inner(&asset, &exe, &shared, &hash));
+            if result.is_err() { let _ = std::fs::remove_file(sibling(&exe, ".new")); }
+            let _ = tx.send(result);
         });
         self.error = None;
         self.state = State::Downloading(release.clone(), size, progress, rx);
@@ -427,11 +470,11 @@ impl Updater {
                 }
                 ui.horizontal(|ui| match &self.state {
                     State::Available(_) => {
-                        if let Some(download) = &download {
+                        if let Some(download) = download.as_ref().filter(|_| current_exe().is_some()) {
                             let size = format!("{:.1}", download.size as f64 / 1_048_576.0);
                             if ui
                                 .button(tf("Download and install ({0} MB)", &[&size]))
-                                .on_hover_text(t("The download replaces the current file; the previous one stays as .old until the next start.",
+                                .on_hover_text(t("The previous program is kept in a .old file until the next update.",
                                 ))
                                 .clicked()
                             {
@@ -486,7 +529,9 @@ impl Updater {
     pub fn on_exit(&self) {
         if self.restart && matches!(self.state, State::Installed(_)) {
             if let Some(exe) = current_exe() {
-                let _ = std::process::Command::new(exe).spawn();
+                let mut cmd = std::process::Command::new(exe);
+                if cfg!(target_os = "linux") { for key in ["APPIMAGE", "APPDIR", "OWD", "ARGV0"] { cmd.env_remove(key); } }
+                let _ = cmd.spawn();
             }
         }
     }
@@ -495,6 +540,18 @@ impl Updater {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn install(asset: &Asset, exe: &Path, progress: &AtomicU64, contents: &[u8]) -> Result<()> {
+        install_inner(asset, exe, progress, &format!("{:x}", Sha256::digest(contents)))
+    }
+
+    #[test]
+    fn file_hash_matches_known_sha256() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("input");
+        std::fs::write(&path, b"abc").unwrap();
+        assert_eq!(file_sha256(&path).unwrap(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
 
     /// Minimal release server: one JSON document and one file.
     fn serve(requests: usize, json: String, file: Vec<u8>) -> String {
@@ -527,7 +584,7 @@ mod tests {
         let new_exe = b"MZ new version".to_vec();
         let listener_probe = serve(1, String::new(), new_exe.clone());
         let json = format!(
-            r#"{{"tag_name":"v9.9.9","html_url":"x","body":"notes","assets":[{{"name":"DZWorldEditor.exe","size":{},"browser_download_url":"{listener_probe}/DZWorldEditor.exe"}}]}}"#,
+            r#"{{"tag_name":"world-craft-v9.9.9","html_url":"x","body":"notes","assets":[{{"name":"DayZWorldCraft.exe","size":{},"browser_download_url":"{listener_probe}/DZWorldEditor.exe"}}]}}"#,
             new_exe.len()
         );
         let api = serve(1, json, Vec::new());
@@ -537,12 +594,10 @@ mod tests {
         let exe = d.path().join("DZWorldEditor.exe");
         std::fs::write(&exe, b"MZ old").unwrap();
         let progress = AtomicU64::new(0);
-        install(asset(&release, "DZWorldEditor.exe").unwrap(), &exe, &progress).unwrap();
+        install(asset(&release, "DZWorldEditor.exe").unwrap(), &exe, &progress, &new_exe).unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), new_exe);
         assert_eq!(std::fs::read(previous(&exe)).unwrap(), b"MZ old");
         assert_eq!(progress.load(Ordering::Relaxed), new_exe.len() as u64);
-        cleanup(&exe);
-        assert!(!previous(&exe).exists());
     }
 
     #[test]
@@ -552,7 +607,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let exe = d.path().join("x.exe");
         std::fs::write(&exe, b"MZ old").unwrap();
-        assert!(install(&a, &exe, &AtomicU64::new(0)).is_err());
+        assert!(install(&a, &exe, &AtomicU64::new(0), b"").is_err());
         assert_eq!(std::fs::read(&exe).unwrap(), b"MZ old");
         assert!(!sibling(&exe, ".new").exists());
     }
@@ -588,17 +643,17 @@ mod tests {
 
     #[test]
     fn picks_the_gui_executable() {
-        let r = release(&["notes.md", "dzworldeditor-x64.exe", "dzwe-cli.exe"]);
-        assert_eq!(asset(&r, "DZWorldEditor.exe").unwrap().name, "dzworldeditor-x64.exe");
-        assert_eq!(asset(&r, "przemianowany.exe").unwrap().name, "dzworldeditor-x64.exe");
-        let r = release(&["notes.md", "studio.exe"]);
-        assert_eq!(asset(&r, "renamed.exe").unwrap().name, "studio.exe");
-        assert!(asset(&release(&["a.exe", "b.exe"]), "renamed.exe").is_none());
-        assert!(asset(&release(&["DayZForestBuilder.zip"]), "DZWorldEditor.exe").is_none());
+        let mut r = release(&["DZWorldEditor.exe", "DayZWorldCraft.exe"]);
+        assert!(asset(&r, "DayZWorldCraft.exe").is_none());
+        r.tag_name = "world-craft-v2.5.0".into();
+        assert_eq!(asset(&r, "renamed.exe").unwrap().name, "DayZWorldCraft.exe");
+        r.assets.retain(|a| a.name != "DayZWorldCraft.exe");
+        assert!(asset(&r, "DZWorldEditor.exe").is_none());
+        assert!(is_newer("world-craft-v2.5.0", "2.4.0"));
     }
 
     #[test]
-    fn replacing_keeps_the_previous_executable_and_cleanup_removes_it() {
+    fn failed_replacement_restores_the_original_executable() {
         let dir = std::env::temp_dir().join(format!("forest-update-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -610,9 +665,8 @@ mod tests {
         assert_eq!(std::fs::read(&exe).unwrap(), b"MZnew");
         assert_eq!(std::fs::read(previous(&exe)).unwrap(), b"MZold");
         assert!(!new.exists());
-        cleanup(&exe);
-        assert!(!previous(&exe).exists());
-        assert!(exe.exists());
+        assert!(replace(&exe, &new).is_err());
+        assert_eq!(std::fs::read(&exe).unwrap(), b"MZnew");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -654,7 +708,7 @@ mod tests {
             browser_download_url: serve_once(body.clone()),
         };
         let progress = AtomicU64::new(0);
-        install(&asset, &exe, &progress).unwrap();
+        install(&asset, &exe, &progress, &body).unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), body);
         assert_eq!(std::fs::read(previous(&exe)).unwrap(), b"MZold");
         assert_eq!(progress.load(Ordering::Relaxed), asset.size);
@@ -666,6 +720,7 @@ mod tests {
         for (name, body, size) in [
             ("not-exe", b"<html>nope</html>".to_vec(), 17u64),
             ("truncated", b"MZshort".to_vec(), 999u64),
+            ("wrong-checksum", b"MZtampered".to_vec(), 10u64),
         ] {
             let (dir, exe) = install_dir(name);
             let asset = Asset {
@@ -673,7 +728,7 @@ mod tests {
                 size,
                 browser_download_url: serve_once(body),
             };
-            assert!(install(&asset, &exe, &AtomicU64::new(0)).is_err(), "{name}");
+            assert!(install(&asset, &exe, &AtomicU64::new(0), b"MZexpected").is_err(), "{name}");
             assert_eq!(std::fs::read(&exe).unwrap(), b"MZold", "{name}");
             assert!(!sibling(&exe, ".new").exists(), "{name}");
             std::fs::remove_dir_all(&dir).unwrap();
@@ -697,7 +752,7 @@ mod tests {
         updater.found(r.clone());
         assert!(matches!(updater.state, State::UpToDate));
         assert!(!updater.window);
-        r.tag_name = "v999.0.0".into();
+        r.tag_name = "world-craft-v999.0.0".into();
         updater.found(r);
         assert!(matches!(updater.state, State::Available(_)));
         assert!(updater.window);

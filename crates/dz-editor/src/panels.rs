@@ -13,7 +13,7 @@ use dz_core::world::{ModMode, ModShape, SurfaceLayer};
 use eframe::egui::{self, pos2, vec2, Color32, Rect, RichText};
 
 pub fn new_project_dialog() -> Dialog {
-    Dialog::NewProject(NewProject { name: "NewMap".into(), preset: 4, base: 60.0, folder: String::new(), real: false, place: Default::default() })
+    Dialog::NewProject(NewProject { name: "NewMap".into(), preset: 5, base: 50.0, folder: String::new(), mapping_files: Vec::new(), surface: 0, real: false, place: Default::default() })
 }
 
 /// The New project window set to make the map of a real place.
@@ -147,7 +147,7 @@ pub(crate) fn detached_placeholder(app: &mut App, ui: &mut egui::Ui) {
 /// The view in a window of its own, sized and placed at will.
 fn detached_view(app: &mut App, ctx: &egui::Context) {
     let id = egui::ViewportId::from_hash_of("dzwe_view");
-    let builder = egui::ViewportBuilder::default().with_title(format!("DZ World Editor – {}", t("View"))).with_inner_size([1280.0, 800.0]).with_min_inner_size([320.0, 240.0]).with_icon(crate::icons::window_icon());
+    let builder = egui::ViewportBuilder::default().with_title(format!("DayZ World Craft – {}", t("View"))).with_inner_size([1280.0, 800.0]).with_min_inner_size([320.0, 240.0]).with_icon(crate::icons::window_icon());
     ctx.show_viewport_immediate(id, builder, |ctx, _class| {
         if ctx.input(|i| i.viewport().close_requested()) {
             app.detached = false;
@@ -3532,7 +3532,7 @@ pub(crate) fn build_tab(app: &mut App, ui: &mut egui::Ui) {
         egui::ScrollArea::vertical().id_salt("build_steps").auto_shrink([false, false]).show(ui, |ui| {
             let problems = app.settings.tools.check();
             if problems.is_empty() {
-                ui.colored_label(theme::pal().ok, icons::with(icons::CHECK_CIRCLE, &t("DayZ Tools, game and work drive found")));
+                ui.colored_label(theme::pal().ok, icons::with(icons::CHECK_CIRCLE, &t("DayZ Tools and work drive found")));
             }
             for p in problems { ui.colored_label(theme::pal().warn, p); }
             ui.add_space(4.0);
@@ -3754,8 +3754,28 @@ fn dialogs(app: &mut App, ctx: &egui::Context) {
                         if let Some(d) = rfd::FileDialog::new().pick_folder() { p.folder = d.display().to_string(); }
                     }
                 });
+                row(ui, &t("Mapping files"), |ui| {
+                    if ui.button(t("Choose DZE files")).clicked() {
+                        if let Some(files) = rfd::FileDialog::new().add_filter("DayZ Editor / Object Spawner", &["dze", "json"]).pick_files() {
+                            p.mapping_files = files;
+                        }
+                    }
+                    ui.label(p.mapping_files.len().to_string());
+                    if !p.mapping_files.is_empty() && ui.button(t("Clear")).clicked() { p.mapping_files.clear(); }
+                });
+                if !p.mapping_files.is_empty() {
+                    let layers = dz_core::world::default_layers();
+                    row(ui, &t("Surface"), |ui| {
+                        egui::ComboBox::from_id_salt("flat_mapping_surface")
+                            .selected_text(&layers[p.surface.min(layers.len()-1)].name)
+                            .show_ui(ui, |ui| {
+                                for (i, layer) in layers.iter().enumerate() { ui.selectable_value(&mut p.surface, i, &layer.name); }
+                            });
+                    });
+                    ui.weak(t("Mapping coordinates are preserved. Missing models or objects outside the map stop import."));
+                }
                 ui.add_space(6.0);
-                if ui.button(t("Create")).clicked() {
+                if ui.add_enabled(app.task.is_none(), egui::Button::new(t("Create"))).clicked() {
                     app.create_project(p);
                     close = true;
                 }
@@ -3784,8 +3804,10 @@ fn dialogs(app: &mut App, ctx: &egui::Context) {
         }
         Dialog::About => {
             egui::Window::new(t("About")).collapsible(false).resizable(false).open(&mut open).show(ctx, |ui| {
-                ui.heading("DZ World Editor");
+                ui.heading("DayZ World Craft");
                 ui.label(format!("{} {}", t("Version"), crate::updater::version()));
+                ui.hyperlink_to("Based on DZ World Editor by MrKamil404", "https://github.com/MrKamil404/DZWorldEditor");
+                ui.label("Modified by GallenteProt, 2026, GNU GPL v3 or later");
                 ui.label(t("Built on the DayZForests and DayZ Road Studio engines."));
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {

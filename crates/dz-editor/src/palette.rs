@@ -324,8 +324,54 @@ impl Palette {
     }
 }
 
+// Adapted from ArtCraft's MIT/Apache-2.0 theme tokens (see docs/ARTCRAFT.md).
+// Preserve the editor's existing widget and docking geometry.
+fn artcraft_palette(dark: bool) -> Palette {
+    let (bg, canvas, panel, raised, field, border, divider, hover, pressed, selected, text, muted, faint) = if dark {
+        (0x42, 0x28, 0x53, 0x5e, 0x45, 0x42, 0x3e, 0x62, 0x70, 0x6b, 0xee, 0xdf, 0xc8)
+    } else {
+        (0xe2, 0xd6, 0xf0, 0xf0, 0xff, 0xba, 0xd6, 0xe2, 0xce, 0xcc, 0x14, 0x40, 0x58)
+    };
+    let mut p = Palette::derived([panel; 3], [text; 3], [0x37, 0x8e, 0xf0]);
+    p.gap = gray(canvas);
+    p.card = gray(panel);
+    p.plate = gray(bg);
+    p.plate_edge = gray(border);
+    p.window_edge = gray(divider);
+    p.hover_edge = gray(hover);
+    p.tab_hover = gray(hover);
+    p.row_hover = gray(hover);
+    p.tile_deep = gray(field);
+    p.tile = gray(panel);
+    p.tile_art = gray(raised);
+    p.well = gray(field);
+    p.control_fill = gray(raised);
+    p.fold_hover = gray(hover);
+    p.strip = gray(bg);
+    p.panel = gray(panel);
+    p.bg = gray(panel);
+    p.section = gray(raised);
+    p.field = gray(field);
+    p.border = gray(border);
+    p.fold_line = gray(divider);
+    p.hover = gray(hover);
+    p.pressed = gray(pressed);
+    p.accent_soft = gray(selected);
+    p.text = gray(text);
+    p.text_dim = gray(faint);
+    p.label = gray(muted);
+    p.focus = p.accent;
+    p.selected_text = gray(text);
+    p.selected_note = gray(text);
+    p.on_accent = Color32::BLACK;
+    if dark { p.warn = rgb(0xe8, 0xb0, 0x46); p.error = rgb(0xff, 0x80, 0x80); }
+    // Keep filled controls legible; exact source tokens are not a substitute for contrast checks.
+    p.value_active = if dark { gray(0x62) } else { gray(0xce) };
+    p
+}
+
 /// The themes to choose from: the name kept in the settings, and the name shown (in English).
-pub const THEMES: [(&str, &str); 6] = [("dark", "Dark"), ("light", "Light"), ("midnight", "Midnight"), ("olive", "Olive"), ("windows", "Like Windows"), ("custom", "Own colours")];
+pub const THEMES: [(&str, &str); 8] = [("world_craft", "World Craft"), ("world_craft_light", "World Craft Light"), ("dark", "Dark"), ("light", "Light"), ("midnight", "Midnight"), ("olive", "Olive"), ("windows", "Like Windows"), ("custom", "Own colours")];
 
 /// The look of the interface, as kept in the settings. Names are text, not enums, so that
 /// settings saved by a newer version still load: an unknown name is the dark theme.
@@ -345,7 +391,7 @@ pub struct ThemeSettings {
 
 impl Default for ThemeSettings {
     fn default() -> Self {
-        Self { name: "dark".into(), accent_from: "theme".into(), accent: [10, 116, 224], background: [36, 36, 36], text: [200, 200, 200] }
+        Self { name: "world_craft".into(), accent_from: "theme".into(), accent: [10, 116, 224], background: [36, 36, 36], text: [200, 200, 200] }
     }
 }
 
@@ -367,6 +413,8 @@ impl ThemeSettings {
     pub fn palette(&self, windows: WindowsLook) -> Palette {
         let of = |s: Seed| Palette::derived(s.background, s.text, s.accent);
         let mut p = match self.name.as_str() {
+            "world_craft" => artcraft_palette(true),
+            "world_craft_light" => artcraft_palette(false),
             "light" => of(LIGHT),
             "midnight" => of(MIDNIGHT),
             "olive" => of(OLIVE),
@@ -413,6 +461,7 @@ pub fn windows_look() -> WindowsLook {
 }
 
 /// A number in the registry of the current user.
+#[cfg(target_os = "windows")]
 fn registry_dword(key: &str, value: &str) -> Option<u32> {
     #[link(name = "advapi32")]
     extern "system" {
@@ -427,6 +476,9 @@ fn registry_dword(key: &str, value: &str) -> Option<u32> {
     let result = unsafe { RegGetValueW(CURRENT_USER, key.as_ptr(), value.as_ptr(), ONLY_DWORD, std::ptr::null_mut(), &mut data, &mut size) };
     (result == 0).then_some(data)
 }
+
+#[cfg(not(target_os = "windows"))]
+fn registry_dword(_key: &str, _value: &str) -> Option<u32> { None }
 
 static CURRENT: RwLock<Palette> = RwLock::new(DARK);
 
@@ -448,8 +500,8 @@ mod tests {
     }
 
     #[test]
-    fn the_default_is_the_dark_theme() {
-        assert_eq!(ThemeSettings::default().palette(WindowsLook::default()), DARK);
+    fn the_default_is_world_craft() {
+        assert_eq!(ThemeSettings::default().palette(WindowsLook::default()), artcraft_palette(true));
         // A theme this version does not know, from a newer one, is the dark one too.
         assert_eq!(settings("neon").palette(WindowsLook::default()), DARK);
     }
@@ -471,6 +523,17 @@ mod tests {
     }
 
     #[test]
+    fn artcraft_modes_use_source_surface_tokens() {
+        let dark = settings("world_craft").palette(WindowsLook::default());
+        let light = settings("world_craft_light").palette(WindowsLook::default());
+        assert_eq!(dark.bg, gray(0x53));
+        assert_eq!(dark.gap, gray(0x28));
+        assert_eq!(light.bg, gray(0xf0));
+        assert_eq!(light.field, gray(0xff));
+        assert!(dark.dark && !light.dark);
+    }
+
+    #[test]
     fn own_colours_stay_readable() {
         // Text as dark as its ground gives way to one that can be read.
         for ground in [[0, 0, 0], [36, 36, 36], [128, 128, 128], [255, 255, 255], [200, 40, 40]] {
@@ -486,8 +549,9 @@ mod tests {
     fn the_accent_can_be_changed_or_taken_from_windows() {
         let own = ThemeSettings { accent_from: "own".into(), accent: [200, 30, 90], ..Default::default() };
         let p = own.palette(WindowsLook::default());
-        assert_eq!(p.accent, rgb(200, 30, 90));
-        assert_eq!(p.bg, DARK.bg);
+        assert_eq!(p.accent, visible_on([200, 30, 90], p.bg, p.dark));
+        assert!(contrast(p.accent, p.bg) >= 2.0);
+        assert_eq!(p.bg, artcraft_palette(true).bg);
         let windows = ThemeSettings { accent_from: "windows".into(), ..settings("light") };
         assert_eq!(windows.palette(WindowsLook { light: false, accent: Some([0, 153, 188]) }).accent, rgb(0, 153, 188));
         // A navy one would vanish into the dark theme, so it is made lighter.

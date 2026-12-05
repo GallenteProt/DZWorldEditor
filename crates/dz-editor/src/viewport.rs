@@ -5565,7 +5565,7 @@ fn shortcuts(app: &mut App, ctx: &egui::Context) {
 fn welcome(app: &mut App, ui: &mut egui::Ui) {
     ui.vertical_centered(|ui| {
         ui.add_space(ui.available_height() * 0.22);
-        ui.heading(egui::RichText::new("DZ World Editor").size(30.0).color(theme::pal().text_bright));
+        ui.heading(egui::RichText::new("DayZ World Craft").size(30.0).color(theme::pal().text_bright));
         ui.label(t("DayZ terrain editor"));
         ui.add_space(18.0);
         let size = vec2(280.0, 30.0);

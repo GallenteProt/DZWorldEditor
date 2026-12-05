@@ -1,7 +1,7 @@
 //! The work drive the game's models are read from. DayZ Tools mounts it as `P:`, but it may be
 //! any letter; the editor tells this module which one the user chose, so road and track pieces
 //! are found wherever the drive is.
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
 static DRIVE: RwLock<Option<PathBuf>> = RwLock::new(None);
@@ -20,22 +20,36 @@ pub fn work_drive() -> PathBuf {
 
 /// The folder of the road pieces of the game.
 pub fn roads_folder() -> PathBuf {
-    work_drive().join(r"dz\structures\roads\parts")
+    work_drive().join("dz/structures/roads/parts")
 }
 
 /// The folder of the track pieces of the game.
 pub fn rails_folder() -> PathBuf {
-    work_drive().join(r"dz\structures\rail\Tracks")
+    work_drive().join("dz/structures/rail/Tracks")
 }
 
 /// The path without its drive: `P:\dz\a\b.p3d` and `dz\a\b.p3d` both give `dz\a\b.p3d`.
 pub fn without_drive(path: &Path) -> PathBuf {
-    path.components().filter(|c| !matches!(c, Component::Prefix(_) | Component::RootDir)).collect()
+    // Game asset references use Windows syntax even on a Unix host.
+    let text = path.to_string_lossy();
+    let bytes = text.as_bytes();
+    let relative = if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        &text[2..]
+    } else {
+        &text
+    };
+    PathBuf::from(relative.trim_start_matches(['\\', '/']).replace('/', "\\"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn game_path_normalization_is_host_independent() {
+        assert_eq!(without_drive(Path::new("/dz/roads/a.p3d")), PathBuf::from(r"dz\roads\a.p3d"));
+        assert_eq!(without_drive(Path::new(r"Q:\dz/roads/a.p3d")), PathBuf::from(r"dz\roads\a.p3d"));
+    }
 
     #[test]
     fn a_path_loses_its_drive_letter() {
