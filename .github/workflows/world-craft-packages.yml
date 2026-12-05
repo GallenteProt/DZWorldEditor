@@ -26,7 +26,6 @@ jobs:
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
           test "$GITHUB_REF_NAME" = "world-craft-v$version"
       - name: Release regression tests
-        if: startsWith(github.ref, 'refs/tags/')
         run: cargo test --workspace --locked
       - run: cargo build --locked --release -p dz-editor
       - name: Package Linux
@@ -54,9 +53,9 @@ jobs:
           chmod +x AppDir/AppRun
           cp packaging/linux/dayz-world-craft.desktop AppDir/
           convert 'assets/app-icon.ico[0]' -resize 256x256 AppDir/dayz-world-craft.png
-          curl --fail --location --retry 3 https://github.com/AppImage/AppImageKit/releases/download/13/appimagetool-x86_64.AppImage -o appimagetool
+          curl --fail --location --retry 3 https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage -o appimagetool
           chmod +x appimagetool
-          ARCH=x86_64 ./appimagetool --appimage-extract-and-run AppDir dist/DayZWorldCraft-x86_64.AppImage
+          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool AppDir dist/DayZWorldCraft-x86_64.AppImage
           test -s dist/DayZWorldCraft-x86_64.AppImage
       - name: Package Windows
         if: runner.os == 'Windows'
@@ -93,8 +92,8 @@ jobs:
             dist/DayZWorldCraft-Setup.exe
             dist/*.AppImage
           if-no-files-found: error
-  draft:
-    if: startsWith(github.ref, 'refs/tags/world-craft-v')
+  release:
+    if: github.ref == 'refs/heads/world-craft/bootstrap' || startsWith(github.ref, 'refs/tags/world-craft-v')
     needs: package
     runs-on: ubuntu-24.04
     permissions:
@@ -116,9 +115,11 @@ jobs:
           sha256sum DayZWorldCraft.exe DayZWorldCraft-Setup.exe DayZWorldCraft-x86_64.AppImage DayZWorldCraft-windows-x86_64.zip DayZWorldCraft-linux-x86_64.tar.gz > SHA256SUMS.txt
       - uses: softprops/action-gh-release@v2
         with:
-          draft: true
+          tag_name: world-craft-v0.7.0
+          target_commitish: ${{ github.sha }}
+          draft: false
           prerelease: true
-          name: DayZ World Craft ${{ github.ref_name }}
+          name: DayZ World Craft 0.7.0 (Preview)
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
