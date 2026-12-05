@@ -25,6 +25,8 @@ jobs:
           mkdir -p dist/DayZWorldCraft
           cp target/release/DZWorldEditor dist/DayZWorldCraft/DayZWorldCraft
           cp LICENSE dist/DayZWorldCraft/
+          cp -r docs/third-party dist/DayZWorldCraft/
+          cp packaging/linux/install.sh dist/DayZWorldCraft/
           cp -r assets dist/DayZWorldCraft/
           tar -czf dist/DayZWorldCraft-linux-x86_64.tar.gz -C dist DayZWorldCraft
       - name: Package Windows
@@ -34,6 +36,8 @@ jobs:
           New-Item -ItemType Directory -Force dist/DayZWorldCraft
           Copy-Item target/release/DZWorldEditor.exe dist/DayZWorldCraft/DayZWorldCraft.exe
           Copy-Item LICENSE dist/DayZWorldCraft/
+          Copy-Item docs/third-party dist/DayZWorldCraft/ -Recurse
+          Copy-Item packaging/windows/install.ps1 dist/DayZWorldCraft/
           Copy-Item assets dist/DayZWorldCraft/ -Recurse
           Compress-Archive -Path dist/DayZWorldCraft -DestinationPath dist/DayZWorldCraft-windows-x86_64.zip
       - uses: actions/upload-artifact@v4
