@@ -516,7 +516,31 @@ impl ModelDb {
         &self.root
     }
     pub fn file(&self, model: &str) -> PathBuf {
-        self.root.join(model.replace('\\', "/"))
+        let relative = model.replace('\\', "/");
+        let path = self.root.join(&relative);
+        #[cfg(not(windows))]
+        if !path.is_file() {
+            // WRP paths are folded to lowercase. A native Linux editor can use the
+            // same unpacked work drive as Wine even if the spelling on disk differs.
+            let mut resolved = self.root.clone();
+            for component in Path::new(&relative).components() {
+                let std::path::Component::Normal(name) = component else { return path };
+                let exact = resolved.join(name);
+                if exact.exists() {
+                    resolved = exact;
+                    continue;
+                }
+                let entry = std::fs::read_dir(&resolved).ok().and_then(|entries| {
+                    entries.filter_map(Result::ok).find(|entry| {
+                        entry.file_name().to_string_lossy().eq_ignore_ascii_case(&name.to_string_lossy())
+                    })
+                });
+                let Some(entry) = entry else { return path };
+                resolved = entry.path();
+            }
+            return resolved;
+        }
+        path
     }
     pub fn get(&self, model: &str) -> ModelInfo {
         if let Some(i) = self.cache.lock().unwrap().get(model) {

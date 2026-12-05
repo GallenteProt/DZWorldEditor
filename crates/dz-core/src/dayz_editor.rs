@@ -93,16 +93,19 @@ struct DzeObject {
 
 /// Parses a 3-float vector from either a JSON array `[x, y, z]` or a space-separated string `"x y z"`.
 fn parse_vec3(v: Option<&Value>) -> Option<[f32; 3]> {
-    match v? {
-        Value::Array(a) if a.len() >= 3 => {
-            Some([a[0].as_f64()? as f32, a[1].as_f64()? as f32, a[2].as_f64()? as f32])
+    let values = match v? {
+        Value::Array(values) if values.len() == 3 => [
+            values[0].as_f64()? as f32, values[1].as_f64()? as f32, values[2].as_f64()? as f32,
+        ],
+        Value::String(text) => {
+            let mut fields = text.split_whitespace();
+            let vector = [fields.next()?.parse().ok()?, fields.next()?.parse().ok()?, fields.next()?.parse().ok()?];
+            if fields.next().is_some() { return None; }
+            vector
         }
-        Value::String(s) => {
-            let nums: Vec<f32> = s.split_whitespace().filter_map(|p| p.parse().ok()).collect();
-            (nums.len() >= 3).then(|| [nums[0], nums[1], nums[2]])
-        }
-        _ => None,
-    }
+        _ => return None,
+    };
+    values.iter().all(|v| v.is_finite()).then_some(values)
 }
 
 /// Resolves a class name or P3D path to a normalised model path in the project.
@@ -111,14 +114,23 @@ fn resolve_model(name: &str, assets: &AssetIndex, classes: Option<&ClassIndex>) 
     if raw.is_empty() {
         return None;
     }
-    if raw.contains('\\') || raw.contains('/') || raw.to_ascii_lowercase().ends_with(".p3d") {
+    if raw.contains('\\') || raw.contains('/') {
+        let norm = ObjectStore::normalize_path(raw);
+        // A full path identifies the model even when the work drive does not contain it.
+        // Resolving by stem could replace a modded model with a vanilla namesake.
+        if norm.is_empty() || norm.split('\\').any(|part| part == ".." || part.contains(':')) {
+            return None;
+        }
+        return Some(if norm.ends_with(".p3d") { norm } else { format!("{norm}.p3d") });
+    }
+    if raw.to_ascii_lowercase().ends_with(".p3d") {
         return assets.resolve(raw).map(str::to_string).or_else(|| {
             let norm = ObjectStore::normalize_path(raw);
             (!norm.is_empty()).then_some(norm)
         });
     }
     if let Some(m) = classes.and_then(|c| c.model_of(raw)) {
-        return Some(assets.resolve(&m).map(str::to_string).unwrap_or(m));
+        return Some(m);
     }
     // Strip BuilderItems (`bldr_`) as well as vanilla `Land_`/`StaticObj_`/`_DE`.
     let stripped = raw.strip_prefix("bldr_").or_else(|| raw.strip_prefix("BLDR_")).unwrap_or(raw);
@@ -155,152 +167,351 @@ pub fn from_dayz_transform(pos: [f32; 3], ypr: [f32; 3], scale: f32, model: u32,
 /// Converts an editor `Obj` into DayZ `[x, y, z]` and `[yaw, pitch, roll]`.
 pub fn to_dayz_transform(o: &Obj, w: &World) -> ([f32; 3], [f32; 3]) {
     let y = ObjectStore::origin_y(o, &w.height) - w.meta.sea_level;
-    let clean = |v: f32| if v.abs() < 1e-6 { 0.0 } else { v };
+    let clean = |v: f32| if v == 0.0 { 0.0 } else { v };
     ([clean(o.x), clean(y), clean(o.z)], [clean(o.yaw), clean(-o.pitch), clean(-o.roll)])
 }
 
-// FileSerializer layout, cross-checked against C13_Mods and public go-dze v8 notes.
+#[derive(Default)]
+struct Mapping {
+    objects: Vec<Placement>,
+    deletions: usize,
+}
+
+struct Placement {
+    name: String,
+    model: Option<String>,
+    pos: [f32; 3],
+    ypr: [f32; 3],
+    scale: f32,
+    editor_only: bool,
+    has_runtime_data: bool,
+}
+
+// FileSerializer layout from Dabs Framework's EditorSaveData, EditorObjectData,
+// EditorDeletedObjectData and EditorCameraTrackData. C13_Mods documents both vector encodings.
 const BIN_MAGIC: &[u8] = b"\x0c\0\0\0EditorBinned";
 
-struct BinCursor<'a> { bytes: &'a [u8], pos: usize, counted: bool }
+struct BinCursor<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+    counted_vectors: bool,
+}
+
 impl<'a> BinCursor<'a> {
     fn take(&mut self, n: usize) -> Result<&'a [u8]> {
         let end = self.pos.checked_add(n).context("DZE offset overflow")?;
-        let data = self.bytes.get(self.pos..end).with_context(|| format!("Truncated DZE at byte {}", self.pos))?;
+        let data = self.bytes.get(self.pos..end)
+            .with_context(|| format!("Truncated DZE at byte {}", self.pos))?;
         self.pos = end;
         Ok(data)
     }
-    fn u32(&mut self) -> Result<u32> { Ok(u32::from_le_bytes(self.take(4)?.try_into()?)) }
+
+    fn u32(&mut self) -> Result<u32> {
+        Ok(u32::from_le_bytes(self.take(4)?.try_into()?))
+    }
+
     fn f32(&mut self) -> Result<f32> {
-        let v = f32::from_bits(self.u32()?);
-        anyhow::ensure!(v.is_finite(), "Non-finite DZE float");
-        Ok(v)
+        let value = f32::from_bits(self.u32()?);
+        anyhow::ensure!(value.is_finite(), "Non-finite DZE float");
+        Ok(value)
     }
-    fn string(&mut self) -> Result<String> {
+
+    fn boolean(&mut self) -> Result<bool> {
+        match self.u32()? {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => bail!("Invalid DZE boolean at byte {}", self.pos - 4),
+        }
+    }
+
+    fn count(&mut self, min_record_size: usize, name: &str) -> Result<usize> {
+        let count = self.u32()? as usize;
+        anyhow::ensure!(count <= (self.bytes.len() - self.pos) / min_record_size, "Invalid DZE {name} count: {count}");
+        Ok(count)
+    }
+
+    fn string(&mut self) -> Result<&'a str> {
         let n = self.u32()? as usize;
-        anyhow::ensure!(n <= 1024 * 1024, "Invalid DZE string length");
-        Ok(std::str::from_utf8(self.take(n)?)?.to_owned())
+        std::str::from_utf8(self.take(n)?).context("Invalid UTF-8 in DZE string")
     }
+
     fn vector(&mut self) -> Result<[f32; 3]> {
-        if self.counted { anyhow::ensure!(self.u32()? == 3, "Invalid DZE vector size"); }
+        if self.counted_vectors {
+            anyhow::ensure!(self.u32()? == 3, "Invalid DZE vector size");
+        }
         Ok([self.f32()?, self.f32()?, self.f32()?])
     }
-}
-fn decode_v8(bytes: &[u8], counted: bool, extra_word: bool) -> Result<Value> {
-    let mut c = BinCursor { bytes, pos: BIN_MAGIC.len(), counted };
-    anyhow::ensure!(c.u32()? == 8, "Unsupported binary DZE version (expected 8)");
-    let map = c.string()?;
-    let camera = c.vector()?;
-    c.string()?;
-    let editors = c.u32()?;
-    anyhow::ensure!(editors <= 64, "Invalid DZE editor count");
-    for _ in 0..editors { c.string()?; }
-    c.take(8)?;
-    let count = c.u32()? as usize;
-    anyhow::ensure!(count <= 500_000 && count <= bytes.len()/60, "Invalid DZE object count");
-    let mut objects = Vec::with_capacity(count);
-    for _ in 0..count {
-        let kind = c.string()?;
-        let display = c.string()?;
-        let pos = c.vector()?;
-        let orient = c.vector()?;
-        let scale = c.f32()?;
-        anyhow::ensure!(scale > 0.0 && scale <= 1000.0, "Invalid DZE scale");
-        let flags = c.u32()?;
-        c.take(20)?;
-        let model = c.string()?;
-        if extra_word { c.u32()?; }
-        anyhow::ensure!(!kind.is_empty() || !model.is_empty(), "DZE object has no class or model");
-        objects.push(serde_json::json!({"Type":kind,"DisplayName":display,"Position":pos,"Orientation":orient,"Scale":scale,"Flags":flags,"Model":model}));
-    }
-    // A flat world has no original objects to delete. Never mistake deletion records for placements.
-    let deleted = c.u32()?;
-    anyhow::ensure!(deleted <= 500_000 && deleted as usize <= bytes.len()/20, "Invalid DZE deletion count");
-    for _ in 0..deleted {
-        c.string()?; c.vector()?; c.u32()?; c.string()?;
-    }
-    anyhow::ensure!(c.pos == bytes.len(), "Unsupported trailing DZE data");
-    Ok(serde_json::json!({"MapName":map,"CameraPosition":camera,"EditorObjects":objects,"EditorDeletedObjects":deleted}))
-}
 
-fn mapping_root(bytes: &[u8]) -> Result<Value> {
-    if bytes.starts_with(BIN_MAGIC) {
-        let mut errors = Vec::new();
-        for counted in [true, false] {
-            for extra in [false, true] {
-                match decode_v8(bytes, counted, extra) {
-                    Ok(root) => return Ok(root),
-                    Err(e) => errors.push(e.to_string()),
-                }
+    fn parameter(&mut self) -> Result<()> {
+        let key = self.string()?;
+        let kind = self.string()?;
+        let (arity, types) = kind.strip_prefix("SerializableParam")
+            .and_then(|kind| kind.strip_suffix('>'))
+            .and_then(|kind| kind.split_once('<'))
+            .context("Unsupported DZE parameter declaration")?;
+        let arity = arity.parse::<usize>()?;
+        anyhow::ensure!((1..=8).contains(&arity) && types.split(',').count() == arity,
+            "Invalid DZE parameter {key}: {kind}");
+        for ty in types.split(',').map(str::trim) {
+            match ty {
+                "string" => { self.string()?; }
+                "int" => { self.u32()?; }
+                "float" => { self.f32()?; }
+                "bool" => { self.boolean()?; }
+                "vector" => { self.vector()?; }
+                _ => bail!("Unsupported DZE parameter {key}: {kind}"),
             }
         }
-        bail!("Unsupported or damaged EditorBinned DZE: {}", errors.join("; "));
+        Ok(())
     }
+
+    fn object(&mut self, version: u32, depth: u8) -> Result<Placement> {
+        anyhow::ensure!(depth <= 32, "DZE attachments nested too deeply");
+        let name = self.string()?.to_owned();
+        self.string()?; // DisplayName
+        let pos = self.vector()?;
+        let ypr = self.vector()?;
+        let scale = self.f32()?;
+        self.u32()?; // Flags control editor overlays, independent of EditorOnly.
+        let mut has_runtime_data = false;
+        if (2..8).contains(&version) {
+            let count = self.count(4, "legacy attachment")?;
+            has_runtime_data |= count > 0;
+            for _ in 0..count {
+                self.string()?;
+            }
+        }
+        if version >= 2 {
+            let count = self.count(8, "parameter")?;
+            has_runtime_data |= count > 0;
+            for _ in 0..count {
+                self.parameter()?;
+            }
+        }
+        let editor_only = if version >= 3 {
+            let editor_only = self.boolean()?;
+            self.boolean()?; // Locked in DayZ Editor
+            self.boolean()?; // AllowDamage
+            has_runtime_data |= self.boolean()?; // Simulate
+            editor_only
+        } else {
+            false
+        };
+        let model = if version >= 5 {
+            Some(self.string()?.to_owned())
+        } else {
+            None
+        };
+        if version >= 8 {
+            let count = self.count(44, "attachment slot")?;
+            has_runtime_data |= count > 0;
+            for _ in 0..count {
+                self.u32()?; // inventory slot ID
+                self.object(version, depth + 1)?;
+            }
+        }
+
+        Ok(Placement { name, model, pos, ypr, scale, editor_only, has_runtime_data })
+    }
+}
+
+fn decode_binary(bytes: &[u8], version: u32, counted_vectors: bool) -> Result<Mapping> {
+    let mut cursor = BinCursor { bytes, pos: BIN_MAGIC.len() + 4, counted_vectors };
+    cursor.string()?; // MapName
+    cursor.vector()?; // CameraPosition
+    if version >= 7 {
+        cursor.string()?; // AuthorId
+        let credits = cursor.count(4, "credit")?;
+        for _ in 0..credits {
+            cursor.string()?;
+        }
+        cursor.take(8)?; // LastModified and CreationDate
+    }
+
+    let count = cursor.count(40, "placement")?;
+    let mut objects = Vec::new();
+    for index in 0..count {
+        objects.push(cursor.object(version, 0).with_context(|| format!("DZE placement {}", index + 1))?);
+    }
+
+    let deletions = cursor.count(16, "deletion")?;
+    for _ in 0..deletions {
+        if version != 6 && version != 7 {
+            cursor.string()?; // Type was absent in saved versions 6 and 7.
+        }
+        cursor.vector()?;
+        cursor.u32()?; // Flags
+        if version >= 6 {
+            cursor.string()?; // ModelName
+        }
+    }
+
+    if version >= 6 {
+        let tracks = cursor.count(44, "camera track")?;
+        for _ in 0..tracks {
+            cursor.object(version, 0)?;
+            cursor.f32()?; // Time
+        }
+    }
+    anyhow::ensure!(cursor.pos == bytes.len(), "Unexpected DZE data at byte {}", cursor.pos);
+    Ok(Mapping { objects, deletions })
+}
+
+fn mapping_root(bytes: &[u8]) -> Result<Mapping> {
+    if let Some(data) = bytes.strip_prefix(BIN_MAGIC) {
+        let version = u32::from_le_bytes(data.get(..4).context("Missing binary DZE version")?.try_into()?);
+        anyhow::ensure!((1..=8).contains(&version), "Unsupported EditorBinned DZE version {version}");
+        return match (decode_binary(bytes, version, true), decode_binary(bytes, version, false)) {
+            (Ok(mapping), Err(_)) | (Err(_), Ok(mapping)) => Ok(mapping),
+            (Ok(_), Ok(_)) => bail!("Ambiguous vector encoding in EditorBinned DZE v{version}"),
+            (Err(counted), Err(raw)) => bail!("Invalid EditorBinned DZE v{version}: {counted:#} (raw vectors: {raw:#})"),
+        };
+    }
+
     let text = std::str::from_utf8(bytes).context("Expected JSON UTF-8 or EditorBinned DZE")?;
-    serde_json::from_str(text.trim_start_matches('\u{feff}')).context("Invalid JSON")
-}
-
-/// Imports objects from either a DayZ Object Spawner JSON (`Objects`) or a DayZ Editor `.dze`
-/// JSON (`EditorObjects`). Returns the parsed objects and a summary of unresolved names.
-pub fn parse_dayz_objects(bytes: &[u8], w: &mut World, assets: &AssetIndex, classes: Option<&ClassIndex>) -> Result<(Vec<Obj>, Vec<String>)> {
-    let root = mapping_root(bytes)?;
-    let mut out = Vec::new();
-    let mut missing: BTreeMap<String, usize> = BTreeMap::new();
-
-    if let Some(arr) = root.get("Objects").and_then(Value::as_array) {
-        for item in arr {
-            let Some(name) = item.get("name").and_then(Value::as_str) else { continue };
-            let Some(pos) = parse_vec3(item.get("pos")) else { continue };
-            let ypr = parse_vec3(item.get("ypr")).unwrap_or([0.0; 3]);
-            let scale = item.get("scale").and_then(Value::as_f64).map(|v| v as f32).unwrap_or(1.0);
-            match resolve_model(name, assets, classes) {
-                Some(path) => {
-                    let model = w.objects.intern(&path);
-                    out.push(from_dayz_transform(pos, ypr, scale, model, w));
-                }
-                None => *missing.entry(name.to_string()).or_default() += 1,
-            }
-        }
+    let root: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).context("Invalid JSON")?;
+    let (arr, editor) = if let Some(arr) = root.get("Objects").and_then(Value::as_array) {
+        (arr, false)
     } else if let Some(arr) = root.get("EditorObjects").and_then(Value::as_array) {
-        for item in arr {
-            let Some(name) = item.get("Type").and_then(Value::as_str) else { continue };
-            let Some(pos) = parse_vec3(item.get("Position")) else { continue };
-            let ypr = parse_vec3(item.get("Orientation")).unwrap_or([0.0; 3]);
-            let scale = item.get("Scale").and_then(Value::as_f64).map(|v| v as f32).unwrap_or(1.0);
-            let explicit = item.get("Model").and_then(Value::as_str).filter(|m| m.to_ascii_lowercase().ends_with(".p3d"));
-            match explicit.and_then(|m| resolve_model(m, assets, classes)).or_else(|| resolve_model(name, assets, classes)) {
-                Some(path) => {
-                    let model = w.objects.intern(&path);
-                    out.push(from_dayz_transform(pos, ypr, scale, model, w));
-                }
-                None => *missing.entry(name.to_string()).or_default() += 1,
-            }
-        }
+        (arr, true)
     } else {
         bail!("File has neither an \"Objects\" (Object Spawner) nor an \"EditorObjects\" (DayZ Editor) list");
-    }
+    };
+    let (name, pos, orient, scale) = if editor {
+        ("Type", "Position", "Orientation", "Scale")
+    } else {
+        ("name", "pos", "ypr", "scale")
+    };
 
-    let missing_list = missing.into_iter().map(|(k, n)| format!("{k} ({n})")).collect();
-    Ok((out, missing_list))
+    let mut mapping = Mapping::default();
+    for (index, item) in arr.iter().enumerate() {
+        let parse = || -> Result<Placement> {
+            let editor_only = editor && item.get("EditorOnly").and_then(Value::as_bool).unwrap_or(false);
+            if editor_only {
+                // Editor helper entries need not contain a placeable model or transform.
+                return Ok(Placement { name: String::new(), model: None, pos: [0.0; 3], ypr: [0.0; 3],
+                    scale: 1.0, editor_only, has_runtime_data: false });
+            }
+            let name = item.get(name).and_then(Value::as_str).context("Missing mapping object name")?.to_owned();
+            let pos = parse_vec3(item.get(pos)).context("Invalid mapping object position")?;
+            let ypr = if item.get(orient).is_some() {
+                parse_vec3(item.get(orient)).context("Invalid mapping object orientation")?
+            } else {
+                [0.0; 3]
+            };
+            let scale = item.get(scale).map(|v| v.as_f64().context("Invalid mapping object scale"))
+                .transpose()?.unwrap_or(1.0) as f32;
+            let model = editor.then(|| item.get("Model").and_then(Value::as_str).map(str::to_owned)).flatten();
+            let enabled = |key| item.get(key).and_then(Value::as_bool).unwrap_or(false);
+            let populated = |key| match item.get(key) {
+                Some(Value::Array(values)) => !values.is_empty(),
+                Some(Value::Object(values)) => !values.is_empty(),
+                _ => false,
+            };
+            let has_runtime_data = if editor {
+                enabled("Simulate") || ["Attachments", "AttachmentMap", "Parameters"].into_iter().any(populated)
+            } else {
+                enabled("enableCEPersistency")
+            };
+            Ok(Placement { name, model, pos, ypr, scale, editor_only, has_runtime_data })
+        };
+        mapping.objects.push(parse().with_context(|| format!("Mapping object {}", index + 1))?);
+    }
+    if editor {
+        // Dabs Framework uses EditorHiddenObjects. Older JSON exporters use EditorDeletedObjects.
+        mapping.deletions = ["EditorHiddenObjects", "EditorDeletedObjects"].into_iter()
+            .filter_map(|key| root.get(key).and_then(Value::as_array).map(Vec::len))
+            .max().unwrap_or(0);
+    }
+    Ok(mapping)
 }
 
-/// Strict flat-map import: check coordinates even for unresolved model names.
-pub fn parse_flat_mapping(bytes: &[u8], w: &mut World, assets: &AssetIndex, classes: Option<&ClassIndex>) -> Result<(Vec<Obj>, Vec<String>)> {
-    let root = mapping_root(bytes)?;
-    let (arr, name_key, pos_key) = if let Some(a) = root.get("EditorObjects").and_then(Value::as_array) {
-        (a, "Type", "Position")
-    } else if let Some(a) = root.get("Objects").and_then(Value::as_array) {
-        (a, "name", "pos")
-    } else { bail!("Missing mapping object list"); };
-    let side = w.meta.size_m();
-    for (i, item) in arr.iter().enumerate() {
-        let name = item.get(name_key).and_then(Value::as_str).context("Missing mapping object name")?;
-        let pos = parse_vec3(item.get(pos_key)).context("Invalid mapping object position")?;
-        anyhow::ensure!(pos.iter().all(|v| v.is_finite()), "Non-finite position for object {i}: {name}");
-        anyhow::ensure!(pos[0] >= 0.0 && pos[0] < side && pos[2] >= 0.0 && pos[2] < side,
-            "Object {i} ({name}) outside {side} m map: X={}, Z={}", pos[0], pos[2]);
+#[derive(Default)]
+pub struct MappingImport {
+    pub objects: Vec<Obj>,
+    pub unresolved: Vec<String>,
+    pub ignored_deletions: usize,
+    pub editor_only: usize,
+    pub static_only: usize,
+}
+
+impl MappingImport {
+    pub fn missing_files(&self, world: &World, db: &crate::model_info::ModelDb) -> Vec<String> {
+        self.objects.iter().map(|object| world.objects.model_path(object))
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter().filter(|path| !db.file(path).is_file())
+            .map(|path| format!("Model file unavailable on the work drive: {path}"))
+            .collect()
     }
-    parse_dayz_objects(bytes, w, assets, classes)
+
+    pub fn add_layer(self, world: &mut World, name: &str) {
+        if self.objects.is_empty() {
+            return;
+        }
+        let layer = world.add_object_layer(name);
+        for mut object in self.objects {
+            object.set_layer(layer);
+            world.objects.insert(object);
+        }
+    }
+
+    pub fn warnings(&self) -> impl Iterator<Item = String> + '_ {
+        let counts = [
+            (self.ignored_deletions, "DZE deletions ignored; original world objects were left alone"),
+            (self.editor_only, "EditorOnly entries skipped"),
+            (self.static_only, "objects imported as static models without attachments, parameters, simulation or persistence"),
+        ];
+        counts.into_iter().filter(|(count, _)| *count > 0)
+            .map(|(count, note)| format!("{count} {note}"))
+            .chain(self.unresolved.iter().map(|name| format!("Unresolved model: {name}")))
+    }
+}
+
+/// Imports placements without applying deletions from the source world.
+pub fn parse_dayz_objects(bytes: &[u8], w: &mut World, assets: &AssetIndex, classes: Option<&ClassIndex>) -> Result<MappingImport> {
+    import_placements(mapping_root(bytes)?, w, assets, classes, None)
+}
+
+/// Also checks flat-map bounds before mutating the model palette, including unresolved objects.
+pub fn parse_flat_mapping(bytes: &[u8], w: &mut World, assets: &AssetIndex, classes: Option<&ClassIndex>) -> Result<MappingImport> {
+    import_placements(mapping_root(bytes)?, w, assets, classes, Some(w.meta.size_m()))
+}
+
+fn import_placements(
+    mapping: Mapping, w: &mut World, assets: &AssetIndex, classes: Option<&ClassIndex>, side: Option<f32>,
+) -> Result<MappingImport> {
+    let mut result = MappingImport { ignored_deletions: mapping.deletions, ..Default::default() };
+    let mut unresolved: BTreeMap<String, usize> = BTreeMap::new();
+    let mut resolved = Vec::new();
+    for (index, item) in mapping.objects.into_iter().enumerate() {
+        if item.editor_only {
+            result.editor_only += 1;
+            continue;
+        }
+        let i = index + 1;
+        let name = item.name.as_str();
+        let model = item.model.as_deref().map(str::trim).filter(|m| m.to_ascii_lowercase().ends_with(".p3d"));
+        anyhow::ensure!(!name.trim().is_empty() || model.is_some(), "Mapping object {i} has no class or model");
+        anyhow::ensure!(item.scale.is_finite() && item.scale > 0.0, "Invalid scale for mapping object {i} ({name})");
+        let [x, _, z] = item.pos;
+        if let Some(side) = side {
+            anyhow::ensure!(x >= 0.0 && x < side && z >= 0.0 && z < side,
+                "Object {i} ({name}) outside {side} m map: X={x}, Z={z}");
+        }
+        match model.and_then(|m| resolve_model(m, assets, classes)).or_else(|| resolve_model(name, assets, classes)) {
+            Some(path) => {
+                result.static_only += usize::from(item.has_runtime_data);
+                resolved.push((item, path));
+            }
+            None => *unresolved.entry(name.to_string()).or_default() += 1,
+        }
+    }
+    result.objects = resolved.into_iter().map(|(item, path)| {
+        let model = w.objects.intern(&path);
+        from_dayz_transform(item.pos, item.ypr, item.scale, model, w)
+    }).collect();
+    result.unresolved = unresolved.into_iter().map(|(name, n)| format!("{name} ({n})")).collect();
+    Ok(result)
 }
 
 /// Serialises objects to DayZ Object Spawner JSON or DayZ Editor `.dze` JSON.
@@ -367,28 +578,74 @@ mod tests {
     use crate::world::WorldMeta;
 
     #[test]
-    fn binary_v8_placements_and_truncation() {
-        fn word(b: &mut Vec<u8>, v: u32) { b.extend(v.to_le_bytes()); }
-        fn string(b: &mut Vec<u8>, v: &str) { word(b, v.len() as u32); b.extend(v.as_bytes()); }
-        fn vec3(b: &mut Vec<u8>, v: [f32; 3]) { word(b,3); for f in v { word(b,f.to_bits()); } }
-        let mut b = BIN_MAGIC.to_vec();
-        word(&mut b,8); string(&mut b,"Metro"); vec3(&mut b,[0.0;3]);
-        string(&mut b,""); word(&mut b,0); word(&mut b,0); word(&mut b,0);
-        word(&mut b,2);
-        for x in [100.0,200.0] {
-            string(&mut b,"UnknownClass"); string(&mut b,"Object");
-            vec3(&mut b,[x,75.0,300.0]); vec3(&mut b,[45.0,10.0,-5.0]);
-            word(&mut b,1.25f32.to_bits());
-            for _ in 0..6 { word(&mut b,0); }
-            string(&mut b,"dz/test.p3d");
+    fn editor_binned_layout_and_truncation() {
+        fn word(bytes: &mut Vec<u8>, value: u32) { bytes.extend(value.to_le_bytes()); }
+        fn string(bytes: &mut Vec<u8>, value: &str) { word(bytes, value.len() as u32); bytes.extend(value.as_bytes()); }
+        fn vector(bytes: &mut Vec<u8>, counted: bool, value: [f32; 3]) {
+            if counted { word(bytes, 3); }
+            for coordinate in value { word(bytes, coordinate.to_bits()); }
         }
-        word(&mut b,0);
-        let mut w = World::new(WorldMeta::new("Flat",64,10.0),50.0);
-        let (o, missing) = parse_flat_mapping(&b,&mut w,&AssetIndex::default(),None).unwrap();
-        assert!(missing.is_empty()); assert_eq!(o.len(),2);
-        assert_eq!(to_dayz_transform(&o[1],&w),([200.0,75.0,300.0],[45.0,10.0,-5.0]));
-        assert_eq!(o[1].scale,1.25);
-        assert!(mapping_root(&b[..b.len()-1]).is_err());
+        fn placement(bytes: &mut Vec<u8>, counted: bool, editor_only: bool, with_attachment: bool) {
+            string(bytes, "ExampleClass");
+            string(bytes, "Example object");
+            vector(bytes, counted, [200.0, 75.0, 300.0]);
+            vector(bytes, counted, [45.0, 10.0, -5.0]);
+            word(bytes, 1.25f32.to_bits());
+            word(bytes, 30); // editor display flags
+            word(bytes, u32::from(with_attachment)); // parameters
+            if with_attachment {
+                string(bytes, "Label");
+                string(bytes, "SerializableParam2<string, int>");
+                string(bytes, "Note");
+                word(bytes, 23);
+            }
+            for value in [editor_only, false, true, false] { word(bytes, u32::from(value)); }
+            string(bytes, "dz/test.p3d");
+            word(bytes, u32::from(with_attachment));
+            if with_attachment {
+                word(bytes, 27);
+                placement(bytes, counted, false, false);
+            }
+        }
+
+        for counted in [false, true] {
+            let mut bytes = BIN_MAGIC.to_vec();
+            word(&mut bytes, 8);
+            string(&mut bytes, "Example");
+            vector(&mut bytes, counted, [0.0; 3]);
+            string(&mut bytes, "");
+            for value in [0, 0, 0, 2] { word(&mut bytes, value); }
+            placement(&mut bytes, counted, true, false);
+            placement(&mut bytes, counted, false, true);
+            word(&mut bytes, 1); // deletion in the original world
+            string(&mut bytes, "Tree");
+            vector(&mut bytes, counted, [40.0, 50.0, 60.0]);
+            word(&mut bytes, 0);
+            string(&mut bytes, "dz/tree.p3d");
+            word(&mut bytes, 1); // camera track
+            placement(&mut bytes, counted, false, false);
+            word(&mut bytes, 2.0f32.to_bits());
+
+            let mut world = World::new(WorldMeta::new("Flat", 64, 10.0), 50.0);
+            let result = parse_flat_mapping(&bytes, &mut world, &AssetIndex::default(), None).unwrap();
+            assert!(result.unresolved.is_empty());
+            assert_eq!((result.objects.len(), result.editor_only, result.ignored_deletions, result.static_only), (1, 1, 1, 1));
+            assert_eq!(to_dayz_transform(&result.objects[0], &world), ([200.0, 75.0, 300.0], [45.0, 10.0, -5.0]));
+            assert_eq!(result.objects[0].scale, 1.25);
+            assert!(mapping_root(&bytes[..bytes.len() - 1]).is_err());
+            bytes[BIN_MAGIC.len()] = 9;
+            assert!(mapping_root(&bytes).err().unwrap().to_string().contains("version 9"));
+        }
+    }
+
+    #[test]
+    fn json_dze_reports_hidden_and_editor_only_objects() {
+        let data = br#"{"EditorObjects":[{"EditorOnly":true},{"Type":"dz/test.p3d","Position":"100 75 200","Orientation":"45 10 -5","Scale":1.25}],"EditorHiddenObjects":[{}]}"#;
+        let mut world = World::new(WorldMeta::new("Flat", 64, 10.0), 50.0);
+        let result = parse_flat_mapping(data, &mut world, &AssetIndex::default(), None).unwrap();
+        assert_eq!((result.objects.len(), result.editor_only, result.ignored_deletions), (1, 1, 1));
+        assert_eq!(to_dayz_transform(&result.objects[0], &world), ([100.0, 75.0, 200.0], [45.0, 10.0, -5.0]));
+        assert!(parse_vec3(Some(&serde_json::json!("0 nope 1 2"))).is_none());
     }
 
     #[test]
@@ -396,8 +653,9 @@ mod tests {
         let mut w = World::new(WorldMeta::new("Flat", 64, 10.0), 50.0);
         let assets = AssetIndex::default();
         let data = br#"{"EditorObjects":[{"Type":"dz/test.p3d","Position":[100,75,200],"Orientation":[45,10,-5],"Scale":1.2}]}"#;
-        let (objects, missing) = parse_flat_mapping(data, &mut w, &assets, None).unwrap();
-        assert!(missing.is_empty());
+        let imported = parse_flat_mapping(data, &mut w, &assets, None).unwrap();
+        assert!(imported.unresolved.is_empty());
+        let objects = imported.objects;
         assert_eq!(to_dayz_transform(&objects[0], &w), ([100.0,75.0,200.0],[45.0,10.0,-5.0]));
         let outside = br#"{"EditorObjects":[{"Type":"dz/test.p3d","Position":[640,75,200]}]}"#;
         assert!(parse_flat_mapping(outside, &mut w, &assets, None).is_err());
@@ -431,8 +689,9 @@ mod tests {
         assert!(json.contains("DZ\\\\plants\\\\tree\\\\t_piceaabies_2s.p3d"), "{json}");
         assert!(json.contains("\"enableCEPersistency\": true"), "{json}");
 
-        let (back, missing) = parse_dayz_objects(json.as_bytes(), &mut w, &assets, Some(&classes)).unwrap();
-        assert!(missing.is_empty(), "{missing:?}");
+        let imported = parse_dayz_objects(json.as_bytes(), &mut w, &assets, Some(&classes)).unwrap();
+        assert!(imported.unresolved.is_empty(), "{:?}", imported.unresolved);
+        let back = imported.objects;
         assert_eq!(back.len(), 2);
         assert!((back[0].x - 100.0).abs() < 1e-4 && (back[0].z - 200.0).abs() < 1e-4);
         assert!((back[0].elevation - 1.5).abs() < 1e-4);
@@ -442,8 +701,9 @@ mod tests {
         // DayZ Editor .dze round-trip.
         let dze = write_dayz_objects(&w, &[&o1], DayzObjectFormat::Dze, false, Some(&classes)).unwrap();
         assert!(dze.contains("\"EditorObjects\"") && dze.contains("\"MapName\": \"TestMap\""), "{dze}");
-        let (back_dze, missing_dze) = parse_dayz_objects(dze.as_bytes(), &mut w, &assets, Some(&classes)).unwrap();
-        assert!(missing_dze.is_empty(), "{missing_dze:?}");
+        let imported = parse_dayz_objects(dze.as_bytes(), &mut w, &assets, Some(&classes)).unwrap();
+        assert!(imported.unresolved.is_empty(), "{:?}", imported.unresolved);
+        let back_dze = imported.objects;
         assert_eq!(back_dze.len(), 1);
         assert!((back_dze[0].elevation - 1.5).abs() < 1e-4);
         assert!((back_dze[0].pitch - 10.0).abs() < 1e-4 && (back_dze[0].roll - (-5.0)).abs() < 1e-4);

@@ -3,9 +3,9 @@ resolver = "2"
 members = ["crates/forest-core", "crates/road-core", "crates/dz-core", "crates/dz-editor"]
 
 [workspace.package]
-version = "0.7.0"
+version = "0.7.1"
 edition = "2021"
-authors = ["MrKamil404"]
+authors = ["MrKamil404", "GallenteProt"]
 repository = "https://github.com/GallenteProt/DZWorldEditor"
 
 [workspace.dependencies]

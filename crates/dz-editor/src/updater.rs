@@ -123,15 +123,9 @@ fn previous(exe: &Path) -> PathBuf {
     sibling(exe, ".old")
 }
 
-/// Usuwa pliki zostawione przez wcześniejszą aktualizację.
-fn cleanup(exe: &Path) {
-    let _ = std::fs::remove_file(previous(exe));
-    let _ = std::fs::remove_file(sibling(exe, ".new"));
-}
-
 /// Pobiera plik obok `exe` i podmienia program. Działający proces korzysta dalej
 /// ze starego pliku (przemianowanego na `.old`) do czasu ponownego uruchomienia.
-fn install_inner(asset: &Asset, exe: &Path, progress: &AtomicU64, expected: Option<&str>) -> Result<()> {
+fn install_inner(asset: &Asset, exe: &Path, progress: &AtomicU64, expected: &str) -> Result<()> {
     let new = sibling(exe, ".new");
     let response = agent()?
         .get(&asset.browser_download_url)
@@ -172,9 +166,7 @@ fn install_inner(asset: &Asset, exe: &Path, progress: &AtomicU64, expected: Opti
         } else {
             ensure!(head.starts_with(b"MZ"), "The downloaded file is not a Windows program");
         }
-        if let Some(expected) = expected {
-            ensure!(file_sha256(&new)?.eq_ignore_ascii_case(expected), "SHA-256 verification failed");
-        }
+        ensure!(file_sha256(&new)?.eq_ignore_ascii_case(expected), "SHA-256 verification failed");
         Ok(())
     };
     if let Err(e) = check() {
@@ -186,11 +178,6 @@ fn install_inner(asset: &Asset, exe: &Path, progress: &AtomicU64, expected: Opti
         std::fs::set_permissions(&new, std::fs::metadata(exe)?.permissions())?;
     }
     replace(exe, &new)
-}
-
-#[cfg(test)]
-fn install(asset: &Asset, exe: &Path, progress: &AtomicU64) -> Result<()> {
-    install_inner(asset, exe, progress, None)
 }
 
 fn file_sha256(path: &Path) -> Result<String> {
@@ -233,11 +220,17 @@ fn release_hash(release: &Release, asset: &Asset) -> Result<String> {
 /// Windows pozwala zmienić nazwę działającego pliku, więc nie trzeba procesu pomocniczego.
 fn replace(exe: &Path, new: &Path) -> Result<()> {
     let old = previous(exe);
-    let _ = std::fs::remove_file(&old);
+    if let Err(error) = std::fs::remove_file(&old) {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            return Err(error).with_context(|| format!("Cannot replace backup {}", old.display()));
+        }
+    }
     std::fs::rename(exe, &old)
         .with_context(|| format!("Cannot replace file {}", exe.display()))?;
     if let Err(e) = std::fs::rename(new, exe) {
-        let _ = std::fs::rename(&old, exe);
+        std::fs::rename(&old, exe).with_context(|| {
+            format!("Cannot install update ({e}) or restore executable from {}", old.display())
+        })?;
         bail!("Cannot replace file {}: {e}", exe.display());
     }
     Ok(())
@@ -365,7 +358,7 @@ impl Updater {
         let size = asset.size;
         let manifest = release.clone();
         std::thread::spawn(move || {
-            let result = release_hash(&manifest, &asset).and_then(|hash| install_inner(&asset, &exe, &shared, Some(&hash)));
+            let result = release_hash(&manifest, &asset).and_then(|hash| install_inner(&asset, &exe, &shared, &hash));
             if result.is_err() { let _ = std::fs::remove_file(sibling(&exe, ".new")); }
             let _ = tx.send(result);
         });
@@ -495,7 +488,7 @@ impl Updater {
                             let size = format!("{:.1}", download.size as f64 / 1_048_576.0);
                             if ui
                                 .button(tf("Download and install ({0} MB)", &[&size]))
-                                .on_hover_text(t("The download replaces the current file; the previous one stays as .old until the next start.",
+                                .on_hover_text(t("The download replaces the current file; the previous one stays as .old until the next update.",
                                 ))
                                 .clicked()
                             {
@@ -562,6 +555,12 @@ impl Updater {
 mod tests {
     use super::*;
 
+    fn install(asset: &Asset, exe: &Path, progress: &AtomicU64, contents: &[u8]) -> Result<()> {
+        let expected = tempfile::NamedTempFile::new()?;
+        std::fs::write(expected.path(), contents)?;
+        install_inner(asset, exe, progress, &file_sha256(expected.path())?)
+    }
+
     /// Minimal release server: one JSON document and one file.
     fn serve(requests: usize, json: String, file: Vec<u8>) -> String {
         use std::io::{BufRead, BufReader};
@@ -603,12 +602,10 @@ mod tests {
         let exe = d.path().join("DZWorldEditor.exe");
         std::fs::write(&exe, b"MZ old").unwrap();
         let progress = AtomicU64::new(0);
-        install(asset(&release, "DZWorldEditor.exe").unwrap(), &exe, &progress).unwrap();
+        install(asset(&release, "DZWorldEditor.exe").unwrap(), &exe, &progress, &new_exe).unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), new_exe);
         assert_eq!(std::fs::read(previous(&exe)).unwrap(), b"MZ old");
         assert_eq!(progress.load(Ordering::Relaxed), new_exe.len() as u64);
-        cleanup(&exe);
-        assert!(!previous(&exe).exists());
     }
 
     #[test]
@@ -618,7 +615,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let exe = d.path().join("x.exe");
         std::fs::write(&exe, b"MZ old").unwrap();
-        assert!(install(&a, &exe, &AtomicU64::new(0)).is_err());
+        assert!(install(&a, &exe, &AtomicU64::new(0), b"").is_err());
         assert_eq!(std::fs::read(&exe).unwrap(), b"MZ old");
         assert!(!sibling(&exe, ".new").exists());
     }
@@ -664,7 +661,7 @@ mod tests {
     }
 
     #[test]
-    fn replacing_keeps_the_previous_executable_and_cleanup_removes_it() {
+    fn failed_replacement_restores_the_original_executable() {
         let dir = std::env::temp_dir().join(format!("forest-update-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -676,9 +673,8 @@ mod tests {
         assert_eq!(std::fs::read(&exe).unwrap(), b"MZnew");
         assert_eq!(std::fs::read(previous(&exe)).unwrap(), b"MZold");
         assert!(!new.exists());
-        cleanup(&exe);
-        assert!(!previous(&exe).exists());
-        assert!(exe.exists());
+        assert!(replace(&exe, &new).is_err());
+        assert_eq!(std::fs::read(&exe).unwrap(), b"MZnew");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -720,7 +716,7 @@ mod tests {
             browser_download_url: serve_once(body.clone()),
         };
         let progress = AtomicU64::new(0);
-        install(&asset, &exe, &progress).unwrap();
+        install(&asset, &exe, &progress, &body).unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), body);
         assert_eq!(std::fs::read(previous(&exe)).unwrap(), b"MZold");
         assert_eq!(progress.load(Ordering::Relaxed), asset.size);
@@ -732,6 +728,7 @@ mod tests {
         for (name, body, size) in [
             ("not-exe", b"<html>nope</html>".to_vec(), 17u64),
             ("truncated", b"MZshort".to_vec(), 999u64),
+            ("wrong-checksum", b"MZtampered".to_vec(), 10u64),
         ] {
             let (dir, exe) = install_dir(name);
             let asset = Asset {
@@ -739,7 +736,7 @@ mod tests {
                 size,
                 browser_download_url: serve_once(body),
             };
-            assert!(install(&asset, &exe, &AtomicU64::new(0)).is_err(), "{name}");
+            assert!(install(&asset, &exe, &AtomicU64::new(0), b"MZexpected").is_err(), "{name}");
             assert_eq!(std::fs::read(&exe).unwrap(), b"MZold", "{name}");
             assert!(!sibling(&exe, ".new").exists(), "{name}");
             std::fs::remove_dir_all(&dir).unwrap();

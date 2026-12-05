@@ -1,5 +1,9 @@
 # DZ World Editor
 
+**DayZ World Craft** is a modified version maintained by GallenteProt since 2026.
+Based on DZ World Editor by MrKamil404 ([original project](https://github.com/MrKamil404/DZWorldEditor)).
+See [NOTICE](NOTICE) and [LICENSE](LICENSE).
+
 **A complete DayZ map editor in one program.** Shape the terrain, paint surfaces, place objects, draw roads and railways,
 generate forests and rivers, edit the server mission, then build the map and start it in the game, without leaving the editor.
 

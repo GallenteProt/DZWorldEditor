@@ -1,7 +1,11 @@
+#ifndef AppVersion
+  #error Pass the Cargo workspace version as /DAppVersion=...
+#endif
+
 [Setup]
 AppId=DayZWorldCraft
 AppName=DayZ World Craft
-AppVersion=0.7.0
+AppVersion={#AppVersion}
 DefaultDirName={localappdata}\Programs\DayZWorldCraft
 DefaultGroupName=DayZ World Craft
 PrivilegesRequired=lowest

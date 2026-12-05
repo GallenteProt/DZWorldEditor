@@ -4,7 +4,6 @@
 pub const WARN_MARK: &str = "\u{1}warn:";
 
 pub mod analysis;
-pub mod access;
 pub mod apart;
 pub mod assets;
 pub mod build;

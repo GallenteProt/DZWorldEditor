@@ -1969,21 +1969,18 @@ impl App {
             let folder = p.folder.trim().to_owned();
             self.spawn(t("Import DayZ Editor / Object Spawner"), move |job| {
                 let classes = work_drive.is_dir().then(|| dz_core::mission::classes::ClassIndex::scan_work_drive(&work_drive));
+                let db = dz_core::model_info::ModelDb::new(&work_drive);
                 let mut notes = Vec::new();
                 for file in files {
                     anyhow::ensure!(!job.cancelled(), "Cancelled");
                     let bytes = std::fs::read(&file)?;
-                    let (objects, missing) = dz_core::dayz_editor::parse_flat_mapping(&bytes, &mut world, &assets, classes.as_ref())?;
-                    anyhow::ensure!(missing.is_empty(), "{}: unresolved models: {}", file.display(), missing.join(", "));
-                    if !objects.is_empty() {
-                        let layer_name = file.file_stem().unwrap_or_default().to_string_lossy();
-                        let layer = world.add_object_layer(&layer_name);
-                        for mut object in objects {
-                            object.set_layer(layer);
-                            world.objects.insert(object);
-                        }
-                    }
-                    notes.push(file.display().to_string());
+                    let imported = dz_core::dayz_editor::parse_flat_mapping(&bytes, &mut world, &assets, classes.as_ref())
+                        .map_err(|error| error.context(file.display().to_string()))?;
+                    anyhow::ensure!(imported.unresolved.is_empty(), "{}: unresolved models: {}", file.display(), imported.unresolved.join(", "));
+                    notes.extend(imported.warnings().map(|message| format!("{}: {message}", file.display())));
+                    notes.extend(imported.missing_files(&world, &db));
+                    let layer_name = file.file_stem().unwrap_or_default().to_string_lossy();
+                    imported.add_layer(&mut world, &layer_name);
                 }
                 let dir = (!folder.is_empty()).then(|| PathBuf::from(&folder).join(&world.meta.map_id));
                 if let Some(d) = &dir {
@@ -1992,7 +1989,7 @@ impl App {
                 }
                 Ok(Box::new(move |app: &mut App| {
                     app.open_world(world, dir);
-                    for note in notes { app.info(note); }
+                    for note in notes { app.warn(note); }
                 }) as Finish)
             });
             return;
@@ -3588,12 +3585,12 @@ impl App {
                         if !d.world.template_libraries.contains(&l) { d.world.template_libraries.push(l); }
                     }
                 }
-                app.merge_layers(lite, before)
+                app.merge_layers(lite, before, &t("Import Terrain Builder layers"))
             }) as Finish)
         });
     }
 
-    fn merge_layers(&mut self, lite: World, first: usize) {
+    fn merge_layers(&mut self, lite: World, first: usize, label: &str) {
         let Some(doc) = &mut self.doc else { return };
         let previous = doc.world.object_layers.clone();
         let mut map: HashMap<u16, u16> = HashMap::new();
@@ -3613,9 +3610,9 @@ impl App {
             change.push((id, None, Some(o)));
         }
         let count = change.len();
-        doc.history.push(t("Import Terrain Builder layers"), Change::ObjectLayers(previous));
-        doc.history.push(t("Import Terrain Builder layers"), Change::Objects(change));
-        doc.history.group_last(2, t("Import Terrain Builder layers"));
+        doc.history.push(label, Change::ObjectLayers(previous));
+        doc.history.push(label, Change::Objects(change));
+        doc.history.group_last(2, label.to_owned());
         doc.dirty.objects = true;
         self.info(tf("Imported {0} objects", &[&count.to_string()]));
     }
@@ -3876,27 +3873,32 @@ impl App {
 
     pub fn import_dayz_objects(&mut self) {
         let Some(f) = rfd::FileDialog::new().add_filter("DayZ Editor / Object Spawner", &["dze", "json"]).pick_file() else { return };
+        let Some(doc) = &self.doc else { return };
+        let mut world = doc.world.lite();
+        let first = world.object_layers.len();
+        let assets = self.assets.clone();
         let classes = crate::mission_ui::class_index(self);
         let work_drive = self.settings.tools.work_drive.clone();
         let layer_name = f.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "DayZ Editor".into());
-        self.import_into_project(t("Import DayZ Editor / Object Spawner"), move |w, a, _| {
-            let loaded = if classes.is_none() {
-                let root = PathBuf::from(&work_drive);
-                root.is_dir().then(|| dz_core::mission::classes::ClassIndex::scan_work_drive(&root))
-            } else {
-                None
-            };
-            let cls = classes.as_deref().or(loaded.as_ref());
+        let label = t("Import DayZ Editor / Object Spawner");
+        self.spawn(label.clone(), move |_| {
+            let loaded = (classes.is_none() && work_drive.is_dir())
+                .then(|| dz_core::mission::classes::ClassIndex::scan_work_drive(&work_drive));
+            let classes = classes.as_deref().or(loaded.as_ref());
             let bytes = std::fs::read(&f)?;
-            let (list, missing) = dz_core::dayz_editor::parse_dayz_objects(&bytes, w, a, cls)?;
-            if !list.is_empty() {
-                let layer = w.add_object_layer(&layer_name);
-                for mut o in list {
-                    o.set_layer(layer);
-                    w.objects.insert(o);
+            let imported = dz_core::dayz_editor::parse_dayz_objects(&bytes, &mut world, &assets, classes)?;
+            let db = dz_core::model_info::ModelDb::new(&work_drive);
+            let notes: Vec<_> = imported.warnings().chain(imported.missing_files(&world, &db)).collect();
+            let has_objects = !imported.objects.is_empty();
+            imported.add_layer(&mut world, &layer_name);
+            Ok(Box::new(move |app: &mut App| {
+                if has_objects {
+                    app.merge_layers(world, first, &label);
+                } else {
+                    app.info(tf("Imported {0} objects", &["0"]));
                 }
-            }
-            Ok(missing.into_iter().map(|m| format!("? {m}")).collect())
+                for note in notes { app.warn(note); }
+            }) as Finish)
         });
     }
 

@@ -1,7 +1,6 @@
 #![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
 //! DayZ World Craft: terrain, objects and roads for DayZ maps.
 mod app;
-mod access;
 mod asset_browser;
 mod brush_ground;
 mod brushes;
@@ -48,39 +47,13 @@ mod viewport;
 use eframe::egui;
 
 struct Host {
-    app: Option<app::App>,
-    access: access::State,
-    locked: bool,
+    app: app::App,
     last: std::time::Instant,
 }
 
 impl eframe::App for Host {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        ctx.request_repaint_after(std::time::Duration::from_secs(1));
-        if !self.access.ready() {
-            if !self.locked {
-                if let Some(app) = &mut self.app {
-                    if let Some(task) = &app.task { task.job.cancel(); }
-                }
-                ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(true));
-                self.locked = true;
-            }
-            self.access.show(ctx);
-            return;
-        }
-        if self.app.is_none() {
-            let mut app = app::App::new(ctx.clone());
-            if let Ok(s) = std::env::var("DZWE_AUTO") {
-                app.autoscript = Some(viewport::AutoScript { steps: s.split(';').map(str::to_string).collect(), wait: 3 });
-            }
-            self.app = Some(app);
-        }
-        let app = self.app.as_mut().unwrap();
-        if self.locked {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(!app.settings.own_title_bar));
-            self.last = std::time::Instant::now();
-            self.locked = false;
-        }
+        let app = &mut self.app;
         let now = std::time::Instant::now();
         app.frame_ms = app.frame_ms * 0.9 + (now - self.last).as_secs_f32() * 100.0;
         if let Some(v) = &mut app.perf {
@@ -96,24 +69,28 @@ impl eframe::App for Host {
         app.handle_screenshots(ctx);
     }
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
-        if !self.access.ready() { return; }
-        if let Some(app) = &mut self.app {
-            raw.events.append(&mut app.synthetic);
-            if app.autoscript.is_some() { raw.modifiers = app.synthetic_modifiers; }
+        raw.events.append(&mut self.app.synthetic);
+        if self.app.autoscript.is_some() {
+            raw.modifiers = self.app.synthetic_modifiers;
         }
     }
+
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        if let Some(app) = &mut self.app {
-            app.settings.save();
-            app.updater.on_exit();
-        }
+        self.app.settings.save();
+        self.app.updater.on_exit();
     }
 }
 
 fn main() -> eframe::Result<()> {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--version")) {
+        println!("DayZ World Craft {}", updater::version());
+        return Ok(());
+    }
+
+    let settings = settings::Settings::load();
     let options = eframe::NativeOptions {
         // Without the Windows title bar when the editor draws its own.
-        viewport: egui::ViewportBuilder::default().with_title(format!("DayZ World Craft {}", updater::version())).with_inner_size([1600.0, 950.0]).with_min_inner_size([1000.0, 600.0]).with_maximized(std::env::var_os("DZWE_AUTO").is_none()).with_decorations(true).with_icon(icons::window_icon()),
+        viewport: egui::ViewportBuilder::default().with_title(format!("DayZ World Craft {}", updater::version())).with_inner_size([1600.0, 950.0]).with_min_inner_size([1000.0, 600.0]).with_maximized(std::env::var_os("DZWE_AUTO").is_none()).with_decorations(!settings.own_title_bar).with_icon(icons::window_icon()),
         depth_buffer: 24,
         multisampling: 0,
         renderer: eframe::Renderer::Glow,
@@ -121,8 +98,10 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
     eframe::run_native("DayZ World Craft", options, Box::new(|cc| {
-        let settings = settings::Settings::load();
-        theme::apply(&cc.egui_ctx, settings.ui_scale, &settings.theme);
-        Ok(Box::new(Host { app: None, access: access::State::load(), locked: true, last: std::time::Instant::now() }))
+        let mut app = app::App::new(cc.egui_ctx.clone());
+        if let Ok(script) = std::env::var("DZWE_AUTO") {
+            app.autoscript = Some(viewport::AutoScript { steps: script.split(';').map(str::to_string).collect(), wait: 3 });
+        }
+        Ok(Box::new(Host { app, last: std::time::Instant::now() }))
     }))
 }

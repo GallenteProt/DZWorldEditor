@@ -3806,6 +3806,8 @@ fn dialogs(app: &mut App, ctx: &egui::Context) {
             egui::Window::new(t("About")).collapsible(false).resizable(false).open(&mut open).show(ctx, |ui| {
                 ui.heading("DayZ World Craft");
                 ui.label(format!("{} {}", t("Version"), crate::updater::version()));
+                ui.hyperlink_to("Based on DZ World Editor by MrKamil404", "https://github.com/MrKamil404/DZWorldEditor");
+                ui.label("Modified by GallenteProt, 2026, GNU GPL v3 or later");
                 ui.label(t("Built on the DayZForests and DayZ Road Studio engines."));
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
