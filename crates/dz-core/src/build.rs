@@ -261,25 +261,29 @@ pub fn build_pbo(paths: &ToolPaths, id: &str, extra: &[BuildFolder], job: &Job) 
     ensure!(paths.binarize().is_file(), "Binarize.exe not found");
     let root = paths.work_drive.join(id);
     ensure!(root.join("world").is_dir(), "Export the map first: {} does not exist", root.join("world").display());
-    let target = mod_folder(paths, id).join("Addons");
+    let mod_dir = mod_folder(paths, id);
+    std::fs::create_dir_all(&mod_dir)?;
+    let live = mod_dir.join("Addons");
+    let staging = tempfile::Builder::new().prefix(".world-craft-build-").tempdir_in(&mod_dir)?;
+    let target = staging.path().join("Addons");
     std::fs::create_dir_all(&target)?;
+    let mut obsolete = vec![format!("{id}.pbo")];
     let temp = paths.work_drive.join("temp").join(format!("dzwe_{id}"));
     std::fs::create_dir_all(&temp)?;
     // AddonBuilder only copies listed extensions.
     let include = temp.join("include.lst");
     std::fs::write(&include, "*.paa;*.rvmat;*.wrp;*.nm;*.xml;*.bin;*.cfg;*.hpp;*.csv;*.json;*.txt;*.layout;*.emat;*.edds;*.ptc;*.bisurf;*.ogg;*.wss;*.lip;*.c;*.map")?;
     // Earlier versions packed the whole map into one PBO, which would now load twice.
-    let _ = std::fs::remove_file(target.join(format!("{id}.pbo")));
+
     let mut first = None;
     let mut built: Vec<PathBuf> = Vec::new();
     let roads = packing::folders(&root);
     // Roads taken out of the map, or packed into fewer PBOs, must not stay in the mod.
-    for e in std::fs::read_dir(&target)?.flatten() {
+    for e in std::fs::read_dir(&live).into_iter().flatten().flatten() {
         let pbo = e.path();
         let stem = pbo.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
         if pbo.extension().is_some_and(|x| x.eq_ignore_ascii_case("pbo")) && packing::is_folder(&stem) && !roads.iter().any(|r| r.eq_ignore_ascii_case(&stem)) {
-            let _ = std::fs::remove_file(&pbo);
-            remove_signatures(&pbo);
+            obsolete.push(pbo.file_name().unwrap_or_default().to_string_lossy().into_owned());
         }
     }
     let parts: Vec<&str> = MAP_PARTS.into_iter().chain(roads.iter().map(|r| r.as_str())).collect();
@@ -295,16 +299,14 @@ pub fn build_pbo(paths: &ToolPaths, id: &str, extra: &[BuildFolder], job: &Job) 
         if !has_files(&source) {
             // Surfaces or a mission removed from the project must not stay in the mod.
             if part == "surfaces" || part == "ce" {
-                let _ = std::fs::remove_file(&pbo);
-                remove_signatures(&pbo);
+                obsolete.push(format!("{part}.pbo"));
             }
             continue;
         }
         // A failed build must leave the last good PBO in place.
-        let started = std::time::SystemTime::now() - std::time::Duration::from_secs(2);
         job.stage(format!("Binarising {part} with AddonBuilder"));
         let code = addon_builder(paths, &source, &target, &format!("{id}\\{part}"), &temp, &include, job)?;
-        ensure!(pbo.metadata().and_then(|m| m.modified()).is_ok_and(|t| t >= started), "AddonBuilder finished with code {code} and produced no new {part}.pbo; see the log above");
+        ensure!(code == 0 && pbo.metadata().is_ok_and(|m| m.is_file() && m.len() > 0), "AddonBuilder finished with code {code} and produced no new {part}.pbo; see the log above");
         job.log(format!("{} ({:.1} MB)", pbo.display(), pbo.metadata()?.len() as f64 / 1_048_576.0));
         built.push(pbo.clone());
         first.get_or_insert(pbo);
@@ -330,6 +332,7 @@ pub fn build_pbo(paths: &ToolPaths, id: &str, extra: &[BuildFolder], job: &Job) 
             let code = addon_builder(paths, &source, &out, &prefix, &temp, &include, job)?;
             let made = std::fs::read_dir(&out)?.flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("pbo")));
             let made = made.with_context(|| format!("AddonBuilder finished with code {code} and produced no PBO of {prefix}; see the log above"))?;
+            ensure!(code == 0 && made.metadata()?.len() > 0, "AddonBuilder failed for {prefix}: {code}");
             std::fs::copy(&made, &pbo)?;
             let _ = std::fs::remove_dir_all(&out);
         } else {
@@ -347,7 +350,60 @@ pub fn build_pbo(paths: &ToolPaths, id: &str, extra: &[BuildFolder], job: &Job) 
     if !paths.sign_key.as_os_str().is_empty() {
         sign(paths, id, &built, job)?;
     }
-    first.context("Nothing to pack")
+    let first = first.context("Nothing to pack")?;
+    ensure!(!job.cancelled(), "Cancelled");
+    publish_addons(&target, &live, &obsolete, job)?;
+    Ok(live.join(first.file_name().context("Missing PBO file name")?))
+}
+
+/// Publish only completed outputs, preserving unrelated files and restoring replaced files
+/// if a rename fails. The backup directory is retained if rollback itself fails.
+fn publish_addons(stage: &Path, live: &Path, obsolete: &[String], job: &Job) -> Result<()> {
+    std::fs::create_dir_all(live)?;
+    let incoming: Vec<_> = std::fs::read_dir(stage)?.collect::<std::io::Result<Vec<_>>>()?
+        .into_iter().map(|e| e.file_name()).collect();
+    let mut affected: Vec<String> = obsolete.iter().map(|n| n.to_ascii_lowercase()).collect();
+    affected.extend(incoming.iter().filter_map(|n| {
+        let n = n.to_string_lossy().to_ascii_lowercase();
+        n.ends_with(".pbo").then_some(n)
+    }));
+    let backup = tempfile::Builder::new().prefix(".world-craft-backup-").tempdir_in(live.parent().context("Missing Addons parent")?)?;
+    let mut moved_old = Vec::new();
+    let mut moved_new = Vec::new();
+    let result = (|| -> Result<()> {
+        for entry in std::fs::read_dir(live)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let lower = name.to_string_lossy().to_ascii_lowercase();
+            if affected.iter().any(|p| lower == *p || (lower.starts_with(&format!("{p}.")) && lower.ends_with(".bisign")))
+                || incoming.iter().any(|n| n == &name) {
+                ensure!(entry.file_type()?.is_file(), "Cannot replace non-file {}", entry.path().display());
+                std::fs::rename(entry.path(), backup.path().join(&name))?;
+                moved_old.push(name);
+            }
+        }
+        for name in incoming {
+            std::fs::rename(stage.join(&name), live.join(&name))?;
+            moved_new.push(name);
+        }
+        Ok(())
+    })();
+    if let Err(e) = result {
+        let mut errors = Vec::new();
+        for name in moved_new.iter().rev() {
+            if let Err(err) = std::fs::rename(live.join(name), stage.join(name)) { errors.push(err.to_string()); }
+        }
+        for name in moved_old.iter().rev() {
+            if let Err(err) = std::fs::rename(backup.path().join(name), live.join(name)) { errors.push(err.to_string()); }
+        }
+        if !errors.is_empty() {
+            let saved = backup.keep();
+            bail!("Publish failed: {e}; rollback incomplete: {}; backup: {}", errors.join("; "), saved.display());
+        }
+        return Err(e);
+    }
+    job.log("Published completed PBOs");
+    Ok(())
 }
 
 /// Signatures of a PBO by any key: `<file>.pbo.<key>.bisign`.
@@ -638,6 +694,23 @@ pub fn launch_navmesh(paths: &ToolPaths, id: &str, session_dir: &Path, job: &Job
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn publish_preserves_unrelated_files_and_removes_stale_signatures() {
+        let d = tempfile::tempdir().unwrap();
+        let live = d.path().join("Addons");
+        let stage = d.path().join("stage");
+        std::fs::create_dir_all(&live).unwrap();
+        std::fs::create_dir_all(&stage).unwrap();
+        for name in ["world.pbo", "world.pbo.old.bisign", "ce.pbo", "custom.pbo"] {
+            std::fs::write(live.join(name), b"old").unwrap();
+        }
+        std::fs::write(stage.join("world.pbo"), b"new").unwrap();
+        publish_addons(&stage, &live, &["ce.pbo".into()], &Job::default()).unwrap();
+        assert_eq!(std::fs::read(live.join("world.pbo")).unwrap(), b"new");
+        assert_eq!(std::fs::read(live.join("custom.pbo")).unwrap(), b"old");
+        assert!(!live.join("world.pbo.old.bisign").exists());
+        assert!(!live.join("ce.pbo").exists());
+    }
     #[test]
     fn native_navmesh_cli_arguments() {
         let c = native_navmesh_command(Path::new("dayzmake"), &NavmeshSource::Server("127.0.0.1:36533".into()), Path::new("output.nm"));
