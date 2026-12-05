@@ -354,20 +354,35 @@ pub fn public_key(private: &Path) -> PathBuf {
 pub fn sign(paths: &ToolPaths, id: &str, pbos: &[PathBuf], job: &Job) -> Result<()> {
     let key = &paths.sign_key;
     ensure!(key.extension().is_some_and(|e| e.eq_ignore_ascii_case("biprivatekey")) && key.is_file(), "The signing key {} is not a .biprivatekey file", key.display());
-    ensure!(paths.sign_tool().is_file(), "DSSignFile.exe not found in DayZ Tools (Bin\\DsUtils)");
+    // An explicit override is authoritative; otherwise use native dayzmake on
+    // non-Windows hosts. Windows retains the original default for compatibility.
+    let native = std::env::var_os("DAYZMAKE_PATH").filter(|p| !p.is_empty())
+        .map(PathBuf::from).or_else(|| (!cfg!(windows)).then(|| PathBuf::from("dayzmake")));
+    if native.is_none() {
+        ensure!(paths.sign_tool().is_file(), "DSSignFile.exe not found in DayZ Tools (Bin\\DsUtils)");
+    }
     job.stage(format!("Signing {} PBOs", pbos.len()));
     for pbo in pbos {
-        remove_signatures(pbo);
-        let mut c = Command::new(paths.sign_tool());
-        c.current_dir(pbo.parent().unwrap_or(Path::new("."))).arg(key).arg(pbo);
-        let code = stream(c, job)?;
+        let code = if let Some(tool) = &native {
+            // Do not delete the previous signature before native signing succeeds.
+            // dayzmake writes its output atomically; -f allows a deliberate rebuild.
+            let mut c = Command::new(tool);
+            c.arg("sign").arg("-f").arg(key).arg(pbo);
+            job.log("Signing with dayzmake (native backend)");
+            stream(c, job)?
+        } else {
+            remove_signatures(pbo);
+            let mut c = Command::new(paths.sign_tool());
+            c.current_dir(pbo.parent().unwrap_or(Path::new("."))).arg(key).arg(pbo);
+            stream(c, job)?
+        };
         // Named after the authority inside the key, which is usually the key's file name.
         let file = pbo.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
         let signed = pbo.parent().and_then(|d| std::fs::read_dir(d).ok()).is_some_and(|rd| rd.flatten().any(|e| {
             let f = e.file_name().to_string_lossy().to_ascii_lowercase();
             f.starts_with(&format!("{file}.")) && f.ends_with(".bisign")
         }));
-        ensure!(code == 0 && signed, "DSSignFile finished with code {code} and wrote no signature for {}", pbo.display());
+        ensure!(code == 0 && signed, "Signing backend finished with code {code} or wrote no signature for {}", pbo.display());
     }
     let public = public_key(key);
     if public.is_file() {
