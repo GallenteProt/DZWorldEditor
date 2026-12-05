@@ -17083,5 +17083,20 @@
   "de": "Diese Objekte auf den Boden setzen",
   "pl": "Opuść te obiekty na teren",
   "ru": "Опустить эти объекты на землю"
+ },
+ "Mapping files": {
+  "de": "Mapping-Dateien",
+  "pl": "Pliki mapowania",
+  "ru": "Файлы маппинга"
+ },
+ "Choose DZE files": {
+  "de": "DZE-Dateien auswählen",
+  "pl": "Wybierz pliki DZE",
+  "ru": "Выбрать файлы DZE"
+ },
+ "Mapping coordinates are preserved. Missing models or objects outside the map stop import.": {
+  "de": "Koordinaten bleiben erhalten. Fehlende Modelle oder Objekte außerhalb der Karte stoppen den Import.",
+  "pl": "Współrzędne są zachowane. Brak modeli lub obiekty poza mapą zatrzymują import.",
+  "ru": "Координаты сохраняются. Отсутствующие модели или объекты за границами карты останавливают импорт."
  }
 }

@@ -13,7 +13,7 @@ use dz_core::world::{ModMode, ModShape, SurfaceLayer};
 use eframe::egui::{self, pos2, vec2, Color32, Rect, RichText};
 
 pub fn new_project_dialog() -> Dialog {
-    Dialog::NewProject(NewProject { name: "NewMap".into(), preset: 4, base: 60.0, folder: String::new(), real: false, place: Default::default() })
+    Dialog::NewProject(NewProject { name: "NewMap".into(), preset: 5, base: 50.0, folder: String::new(), mapping_files: Vec::new(), surface: 0, real: false, place: Default::default() })
 }
 
 /// The New project window set to make the map of a real place.
@@ -3754,8 +3754,28 @@ fn dialogs(app: &mut App, ctx: &egui::Context) {
                         if let Some(d) = rfd::FileDialog::new().pick_folder() { p.folder = d.display().to_string(); }
                     }
                 });
+                row(ui, &t("Mapping files"), |ui| {
+                    if ui.button(t("Choose DZE files")).clicked() {
+                        if let Some(files) = rfd::FileDialog::new().add_filter("DayZ Editor / Object Spawner", &["dze", "json"]).pick_files() {
+                            p.mapping_files = files;
+                        }
+                    }
+                    ui.label(p.mapping_files.len().to_string());
+                    if !p.mapping_files.is_empty() && ui.button(t("Clear")).clicked() { p.mapping_files.clear(); }
+                });
+                if !p.mapping_files.is_empty() {
+                    let layers = dz_core::world::default_layers();
+                    row(ui, &t("Surface"), |ui| {
+                        egui::ComboBox::from_id_salt("flat_mapping_surface")
+                            .selected_text(&layers[p.surface.min(layers.len()-1)].name)
+                            .show_ui(ui, |ui| {
+                                for (i, layer) in layers.iter().enumerate() { ui.selectable_value(&mut p.surface, i, &layer.name); }
+                            });
+                    });
+                    ui.weak(t("Mapping coordinates are preserved. Missing models or objects outside the map stop import."));
+                }
                 ui.add_space(6.0);
-                if ui.button(t("Create")).clicked() {
+                if ui.add_enabled(app.task.is_none(), egui::Button::new(t("Create"))).clicked() {
                     app.create_project(p);
                     close = true;
                 }

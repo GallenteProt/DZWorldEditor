@@ -284,13 +284,15 @@ pub struct NewProject {
     pub preset: usize,
     pub base: f32,
     pub folder: String,
+    pub mapping_files: Vec<PathBuf>,
+    pub surface: usize,
     /// Made from a real place instead of flat ground.
     pub real: bool,
     pub place: Box<crate::real_terrain_ui::RealPlace>,
 }
 
 /// (terrain vertices, cell size in metres)
-pub const SIZE_PRESETS: [(u32, f32); 11] = [(1024, 5.0), (1024, 10.0), (2048, 2.5), (2048, 5.0), (2048, 6.25), (2048, 7.5), (4096, 2.5), (4096, 3.75), (8192, 1.875), (4096, 5.0), (8192, 2.5)];
+pub const SIZE_PRESETS: [(u32, f32); 12] = [(1024, 5.0), (1024, 10.0), (2048, 2.5), (2048, 5.0), (2048, 6.25), (2048, 7.5), (4096, 2.5), (4096, 3.75), (8192, 1.875), (4096, 5.0), (8192, 2.5), (2048, 10.0)];
 
 pub type Finish = Box<dyn FnOnce(&mut App) + Send>;
 
@@ -1957,7 +1959,44 @@ impl App {
         let (n, cell) = SIZE_PRESETS[p.preset];
         let mut meta = WorldMeta::new(&p.name, n, cell);
         meta.author = String::new();
-        let world = World::new(meta, p.base);
+        let mut world = World::new(meta, p.base);
+        if !p.mapping_files.is_empty() {
+            let surface = p.surface.min(world.layers.len().saturating_sub(1));
+            world.mask.data.fill(surface as u8);
+            let files = p.mapping_files.clone();
+            let assets = self.assets.clone();
+            let work_drive = self.settings.tools.work_drive.clone();
+            let folder = p.folder.trim().to_owned();
+            self.spawn(t("Import DayZ Editor / Object Spawner"), move |job| {
+                let classes = work_drive.is_dir().then(|| dz_core::mission::classes::ClassIndex::scan_work_drive(&work_drive));
+                let mut notes = Vec::new();
+                for file in files {
+                    anyhow::ensure!(!job.cancelled(), "Cancelled");
+                    let bytes = std::fs::read(&file)?;
+                    let (objects, missing) = dz_core::dayz_editor::parse_flat_mapping(&bytes, &mut world, &assets, classes.as_ref())?;
+                    anyhow::ensure!(missing.is_empty(), "{}: unresolved models: {}", file.display(), missing.join(", "));
+                    if !objects.is_empty() {
+                        let layer_name = file.file_stem().unwrap_or_default().to_string_lossy();
+                        let layer = world.add_object_layer(&layer_name);
+                        for mut object in objects {
+                            object.set_layer(layer);
+                            world.objects.insert(object);
+                        }
+                    }
+                    notes.push(file.display().to_string());
+                }
+                let dir = (!folder.is_empty()).then(|| PathBuf::from(&folder).join(&world.meta.map_id));
+                if let Some(d) = &dir {
+                    anyhow::ensure!(!d.exists(), "Project folder already exists: {}", d.display());
+                    project::save(&world, d, SaveParts::ALL)?;
+                }
+                Ok(Box::new(move |app: &mut App| {
+                    app.open_world(world, dir);
+                    for note in notes { app.info(note); }
+                }) as Finish)
+            });
+            return;
+        }
         let dir = (!p.folder.trim().is_empty()).then(|| PathBuf::from(p.folder.trim()).join(&world.meta.map_id));
         if let Some(d) = &dir {
             if let Err(e) = project::save(&world, d, SaveParts::ALL) {

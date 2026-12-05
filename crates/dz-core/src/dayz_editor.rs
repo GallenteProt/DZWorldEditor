@@ -204,6 +204,25 @@ pub fn parse_dayz_objects(bytes: &[u8], w: &mut World, assets: &AssetIndex, clas
     Ok((out, missing_list))
 }
 
+/// Strict flat-map import: check coordinates even for unresolved model names.
+pub fn parse_flat_mapping(bytes: &[u8], w: &mut World, assets: &AssetIndex, classes: Option<&ClassIndex>) -> Result<(Vec<Obj>, Vec<String>)> {
+    let root: Value = serde_json::from_str(std::str::from_utf8(bytes)?.trim_start_matches('\u{feff}'))?;
+    let (arr, name_key, pos_key) = if let Some(a) = root.get("EditorObjects").and_then(Value::as_array) {
+        (a, "Type", "Position")
+    } else if let Some(a) = root.get("Objects").and_then(Value::as_array) {
+        (a, "name", "pos")
+    } else { bail!("Missing mapping object list"); };
+    let side = w.meta.size_m();
+    for (i, item) in arr.iter().enumerate() {
+        let name = item.get(name_key).and_then(Value::as_str).context("Missing mapping object name")?;
+        let pos = parse_vec3(item.get(pos_key)).context("Invalid mapping object position")?;
+        anyhow::ensure!(pos.iter().all(|v| v.is_finite()), "Non-finite position for object {i}: {name}");
+        anyhow::ensure!(pos[0] >= 0.0 && pos[0] < side && pos[2] >= 0.0 && pos[2] < side,
+            "Object {i} ({name}) outside {side} m map: X={}, Z={}", pos[0], pos[2]);
+    }
+    parse_dayz_objects(bytes, w, assets, classes)
+}
+
 /// Serialises objects to DayZ Object Spawner JSON or DayZ Editor `.dze` JSON.
 pub fn write_dayz_objects(
     w: &World,
@@ -266,6 +285,18 @@ pub fn write_dayz_objects(
 mod tests {
     use super::*;
     use crate::world::WorldMeta;
+
+    #[test]
+    fn flat_mapping_preserves_coordinates_and_rejects_outside() {
+        let mut w = World::new(WorldMeta::new("Flat", 64, 10.0), 50.0);
+        let assets = AssetIndex::default();
+        let data = br#"{"EditorObjects":[{"Type":"dz/test.p3d","Position":[100,75,200],"Orientation":[45,10,-5],"Scale":1.2}]}"#;
+        let (objects, missing) = parse_flat_mapping(data, &mut w, &assets, None).unwrap();
+        assert!(missing.is_empty());
+        assert_eq!(to_dayz_transform(&objects[0], &w), ([100.0,75.0,200.0],[45.0,10.0,-5.0]));
+        let outside = br#"{"EditorObjects":[{"Type":"dz/test.p3d","Position":[640,75,200]}]}"#;
+        assert!(parse_flat_mapping(outside, &mut w, &assets, None).is_err());
+    }
 
     #[test]
     fn round_trip_object_spawner_and_dze() {
