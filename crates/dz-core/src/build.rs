@@ -26,6 +26,7 @@ fn hide(c: &mut Command) -> &mut Command {
     c
 }
 
+#[cfg(windows)]
 fn reg_value(key: &str, value: &str) -> Option<String> {
     let out = hide(Command::new("reg").args(["query", key, "/v", value])).output().ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
@@ -34,12 +35,25 @@ fn reg_value(key: &str, value: &str) -> Option<String> {
     Some(v.trim().to_string())
 }
 
+#[cfg(not(windows))]
+fn reg_value(_key: &str, _value: &str) -> Option<String> { None }
+
 fn steam_libraries() -> Vec<PathBuf> {
     let mut out = Vec::new();
-    let Some(steam) = reg_value("HKCU\\Software\\Valve\\Steam", "SteamPath") else { return out };
-    let steam = PathBuf::from(steam);
-    out.push(steam.clone());
-    if let Ok(text) = std::fs::read_to_string(steam.join("steamapps/libraryfolders.vdf")) {
+    let mut roots = Vec::new();
+    if let Some(root) = std::env::var_os("STEAM_ROOT") { roots.push(PathBuf::from(root)); }
+    if let Some(root) = reg_value("HKCU\\Software\\Valve\\Steam", "SteamPath") { roots.push(PathBuf::from(root)); }
+    if !cfg!(windows) {
+        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+            for rel in [".local/share/Steam", ".steam/steam", ".var/app/com.valvesoftware.Steam/.local/share/Steam", "Library/Application Support/Steam"] {
+                roots.push(home.join(rel));
+            }
+        }
+    }
+    for steam in roots {
+        if !steam.is_dir() { continue; }
+        out.push(steam.clone());
+        if let Ok(text) = std::fs::read_to_string(steam.join("steamapps/libraryfolders.vdf")) {
         for l in text.lines() {
             if l.trim_start().starts_with("\"path\"") {
                 if let Some(v) = l.split('"').nth(3) {
@@ -47,13 +61,19 @@ fn steam_libraries() -> Vec<PathBuf> {
                 }
             }
         }
+        }
     }
+    out.dedup();
     out
 }
 
 /// Best guess of where everything is; every field may be corrected in the settings.
 pub fn detect() -> ToolPaths {
-    let mut p = ToolPaths { work_drive: PathBuf::from("P:\\"), ..Default::default() };
+    let work_drive = std::env::var_os("DAYZ_PDRIVE_PATH").map(PathBuf::from)
+        .unwrap_or_else(|| if cfg!(windows) { PathBuf::from("P:\\") } else {
+            std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("P")
+        });
+    let mut p = ToolPaths { work_drive, ..Default::default() };
     if let Some(v) = reg_value("HKCU\\Software\\bohemia interactive\\Dayz Tools", "path") {
         p.dayz_tools = PathBuf::from(v);
     }
@@ -167,6 +187,17 @@ fn normalize(folder: &str) -> String {
     folder.trim().replace('/', "\\").trim_matches('\\').to_string()
 }
 
+// Game prefixes always use backslashes; host filesystem paths use native components.
+fn resolve_work_folder(root: &Path, prefix: &str) -> Result<PathBuf> {
+    let mut path = root.to_path_buf();
+    for component in prefix.split(['\\', '/']) {
+        ensure!(!component.is_empty() && component != "." && component != ".." && !component.contains(':'),
+            "Invalid work-drive folder: {prefix}");
+        path.push(component);
+    }
+    Ok(path)
+}
+
 /// Folders inside `P:\<id>` that the export does not write, which may hold buildings and other
 /// content of the mod, as `<id>\<folder>`.
 pub fn mod_folders(work_drive: &Path, id: &str) -> Vec<String> {
@@ -262,7 +293,7 @@ pub fn build_pbo(paths: &ToolPaths, id: &str, extra: &[BuildFolder], job: &Job) 
     let mut names: Vec<String> = parts.iter().map(|p| p.to_string()).collect();
     for f in extra.iter().filter(|f| f.enabled && !normalize(&f.folder).is_empty()) {
         let prefix = normalize(&f.folder);
-        let source = paths.work_drive.join(&prefix);
+        let source = resolve_work_folder(&paths.work_drive, &prefix)?;
         if !has_files(&source) {
             job.log(format!("Skipped {}: the folder is empty or missing", source.display()));
             continue;
@@ -539,6 +570,12 @@ mod tests {
             std::fs::create_dir_all(d.path().join(f)).unwrap();
         }
         assert_eq!(mod_folders(d.path(), "MyMap"), vec!["MyMap\\Props".to_string(), "MyMap\\structures".to_string()]);
+    }
+    #[test]
+    fn game_prefix_uses_host_path_components() {
+        let root = Path::new("work");
+        assert_eq!(resolve_work_folder(root, "Map\\houses").unwrap(), root.join("Map").join("houses"));
+        assert!(resolve_work_folder(root, "Map\\..\\outside").is_err());
     }
     #[test]
     fn spawn_points_contain_the_position() {

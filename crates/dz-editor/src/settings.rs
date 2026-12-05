@@ -347,13 +347,14 @@ impl Default for Settings {
         Self {
             language: String::new(), ui_scale: 1.0, theme: Default::default(), own_title_bar: true, tools: ToolPaths::default(), recent: Vec::new(),
             terrain_quality: 1.0, draw_distance: 2500.0, mission_draw_distance: 800.0, shape_draw_distance: SHAPE_DISTANCE_MAX, near_detail: 180.0, autosave_minutes: 10, backup_enabled: true, backup_minutes: 30, backup_keep: 10, backup_folder: String::new(),
-            check_updates: true, regenerate_thumbnails_on_start: false, experimental: false, team_name: String::new(), extra_mods: String::new(), with_client: true, check_before_build: true, asset_roots: Vec::new(), fov: 75.0, library_tile: 96.0, library_hide_proxy: false, surface_range: 190.0, surface_parallax: 4.0, surface_blend: 0.45, game_surfaces: true, surface_pixels: false, row_gap: 0.0, row_angle: 0.0, row_flip: false, row_turn: 0.0, row_preset: None, sea_waves: 0.25, sea_tide: 0.0, tide_cycle: false, drag_by_body: false, pivot_mode: PivotMode::default(), turn_about_press: false, lasso: false, layout: Default::default(), occlusion: false, show_fps: true, angle_step: 15.0, grid_snap: false, grid_step: 1.0, align_to_ground: false, object_snap: false, snap_faces: false, show_hints: true, split_ratio: 0.5, split_stacked: false, split_swapped: false, top_follow: false, top_models: true, minimap: true, minimap_size: 200.0, camera_speed: 60.0, lighting: Lighting::default(),
+            check_updates: false, regenerate_thumbnails_on_start: false, experimental: false, team_name: String::new(), extra_mods: String::new(), with_client: true, check_before_build: true, asset_roots: Vec::new(), fov: 75.0, library_tile: 96.0, library_hide_proxy: false, surface_range: 190.0, surface_parallax: 4.0, surface_blend: 0.45, game_surfaces: true, surface_pixels: false, row_gap: 0.0, row_angle: 0.0, row_flip: false, row_turn: 0.0, row_preset: None, sea_waves: 0.25, sea_tide: 0.0, tide_cycle: false, drag_by_body: false, pivot_mode: PivotMode::default(), turn_about_press: false, lasso: false, layout: Default::default(), occlusion: false, show_fps: true, angle_step: 15.0, grid_snap: false, grid_step: 1.0, align_to_ground: false, object_snap: false, snap_faces: false, show_hints: true, split_ratio: 0.5, split_stacked: false, split_swapped: false, top_follow: false, top_models: true, minimap: true, minimap_size: 200.0, camera_speed: 60.0, lighting: Lighting::default(),
             texture_size: 2048, model_memory: 0, anisotropy: 8, shadow_map: 4096, edge_smoothing: 2, ambient_occlusion: 12, grass_ground_color: 0.6, grass_range_source: GrassRangeSource::Editor, grass_range: 110.0, terrain_look_source: PreviewSource::Editor, sea_source: PreviewSource::Editor, sky_source: PreviewSource::Editor, show_outside_terrain: true, top_config_grid: false, keys: Default::default(), recent_commands: Vec::new(), export: Default::default(),
         }
     }
 }
 
 /// The local time as a folder name, `2026-11-09_18-30-05`.
+#[cfg(windows)]
 pub fn timestamp() -> String {
     #[repr(C)]
     #[derive(Default)]
@@ -367,16 +368,41 @@ pub fn timestamp() -> String {
     format!("{:04}-{:02}-{:02}_{:02}-{:02}-{:02}", t.year, t.month, t.day, t.hour, t.minute, t.second)
 }
 
+#[cfg(not(windows))]
+pub fn timestamp() -> String {
+    if let Ok(out) = std::process::Command::new("date").arg("+%Y-%m-%d_%H-%M-%S").output() {
+        if out.status.success() {
+            let value = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+            if value.len() == 19 && value.bytes().all(|b| b.is_ascii_digit() || b == b'-' || b == b'_') { return value; }
+        }
+    }
+    let elapsed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    format!("unix-{:020}", elapsed.as_secs())
+}
+
 pub fn data_dir() -> PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join("DZWorldEditor")
+    if cfg!(windows) {
+        return std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir).join("DayZWorldCraft");
+    }
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    if cfg!(target_os = "macos") {
+        return home.map(|p| p.join("Library/Application Support"))
+            .unwrap_or_else(std::env::temp_dir).join("DayZWorldCraft");
+    }
+    std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|p| p.is_absolute())
+        .or_else(|| home.map(|p| p.join(".local/share")))
+        .unwrap_or_else(std::env::temp_dir).join("dayz-world-craft")
 }
 
 impl Settings {
     pub fn load() -> Self {
         let mut s: Settings = std::fs::read(data_dir().join("settings.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        if s.tools.dayz_tools.as_os_str().is_empty() || s.tools.dayz.as_os_str().is_empty() {
-            s.tools = dz_core::build::detect();
+        if s.tools.dayz_tools.as_os_str().is_empty() || s.tools.dayz.as_os_str().is_empty() || s.tools.work_drive.as_os_str().is_empty() {
+            let detected = dz_core::build::detect();
+            if s.tools.dayz_tools.as_os_str().is_empty() { s.tools.dayz_tools = detected.dayz_tools; }
+            if s.tools.dayz.as_os_str().is_empty() { s.tools.dayz = detected.dayz; }
+            if s.tools.work_drive.as_os_str().is_empty() { s.tools.work_drive = detected.work_drive; }
         }
         s
     }

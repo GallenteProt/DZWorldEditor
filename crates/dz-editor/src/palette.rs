@@ -351,6 +351,7 @@ fn artcraft_palette(dark: bool) -> Palette {
     p.selected_text = gray(text);
     p.selected_note = gray(text);
     p.on_accent = Color32::BLACK;
+    if dark { p.warn = rgb(0xe8, 0xb0, 0x46); p.error = rgb(0xff, 0x80, 0x80); }
     // Keep filled controls legible; exact source tokens are not a substitute for contrast checks.
     p.value_active = if dark { gray(0x62) } else { gray(0xce) };
     p
