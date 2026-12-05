@@ -9,3 +9,5 @@ Dark/light World Craft presets map source surface, text, border, hover and selec
 Linux: Windows registry FFI is now target-gated; the non-Windows fallback reports no registry accent and dark appearance. Native OS theme detection is not yet implemented.
 
 Next: validate CI, screenshot comparison with CADCraft/TextureCraft, audit remaining OS-specific APIs, and only then evaluate an egui migration. No runtime or visual parity claim yet.
+
+Shared widgets now use consistent panel and dialog surfaces, toolbar plates, keyboard-focused tabs, selected-row accent markers and palette-based foreground strokes. Existing docking geometry, shortcut handling and viewport rendering are unchanged. Screenshot and interaction checks remain necessary on both platforms.
