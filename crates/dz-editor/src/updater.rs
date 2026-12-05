@@ -10,6 +10,7 @@ use std::time::Duration;
 use anyhow::{bail, ensure, Context, Result};
 use eframe::egui;
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 
 use crate::i18n::{t, tf};
 
@@ -181,24 +182,9 @@ fn install_inner(asset: &Asset, exe: &Path, progress: &AtomicU64, expected: &str
 }
 
 fn file_sha256(path: &Path) -> Result<String> {
-    let output = if cfg!(windows) {
-        let mut cmd = std::process::Command::new("powershell.exe");
-        cmd.args(["-NoProfile", "-NonInteractive", "-Command", "(Get-FileHash -LiteralPath $env:WC_HASH_FILE -Algorithm SHA256).Hash"])
-            .env("WC_HASH_FILE", path);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000);
-        }
-        cmd.output()?
-    } else {
-        std::process::Command::new("sha256sum").arg("--").arg(path).output()?
-    };
-    ensure!(output.status.success(), "SHA-256 tool failed");
-    let value = String::from_utf8(output.stdout)?;
-    let hash = value.split_whitespace().next().context("Missing SHA-256 output")?;
-    ensure!(hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()), "Invalid SHA-256 output");
-    Ok(hash.to_ascii_lowercase())
+    let mut hash = Sha256::new();
+    std::io::copy(&mut std::fs::File::open(path)?, &mut hash)?;
+    Ok(format!("{:x}", hash.finalize()))
 }
 
 fn release_hash(release: &Release, asset: &Asset) -> Result<String> {
@@ -488,7 +474,7 @@ impl Updater {
                             let size = format!("{:.1}", download.size as f64 / 1_048_576.0);
                             if ui
                                 .button(tf("Download and install ({0} MB)", &[&size]))
-                                .on_hover_text(t("The download replaces the current file; the previous one stays as .old until the next update.",
+                                .on_hover_text(t("The previous program is kept in a .old file until the next update.",
                                 ))
                                 .clicked()
                             {
@@ -556,9 +542,15 @@ mod tests {
     use super::*;
 
     fn install(asset: &Asset, exe: &Path, progress: &AtomicU64, contents: &[u8]) -> Result<()> {
-        let expected = tempfile::NamedTempFile::new()?;
-        std::fs::write(expected.path(), contents)?;
-        install_inner(asset, exe, progress, &file_sha256(expected.path())?)
+        install_inner(asset, exe, progress, &format!("{:x}", Sha256::digest(contents)))
+    }
+
+    #[test]
+    fn file_hash_matches_known_sha256() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("input");
+        std::fs::write(&path, b"abc").unwrap();
+        assert_eq!(file_sha256(&path).unwrap(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     }
 
     /// Minimal release server: one JSON document and one file.

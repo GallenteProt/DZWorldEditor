@@ -11074,10 +11074,10 @@
   "pl": "Skrzyżowanie nie zmieści się tak blisko końca drogi",
   "ru": "Перекрёсток не помещается так близко к концу дороги"
  },
- "The download replaces the current file; the previous one stays as .old until the next start.": {
-  "de": "Der Download ersetzt die aktuelle Datei; die vorherige bleibt bis zum nächsten Start als .old erhalten.",
-  "pl": "Pobrany program zastąpi obecny plik; poprzedni zostaje jako .old do następnego uruchomienia.",
-  "ru": "Скачивание заменяет текущий файл; предыдущий остаётся как .old до следующего запуска."
+ "The previous program is kept in a .old file until the next update.": {
+  "de": "Die vorherige Programmversion bleibt bis zum nächsten Update als .old-Datei erhalten.",
+  "pl": "Poprzednia wersja programu pozostaje w pliku .old do następnej aktualizacji.",
+  "ru": "Предыдущая версия программы хранится в файле .old до следующего обновления."
  },
  "The elevation is then measured from sea level": {
   "de": "Die Höhe wird dann ab Meeresspiegel gemessen",
