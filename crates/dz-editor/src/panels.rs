@@ -3532,7 +3532,7 @@ pub(crate) fn build_tab(app: &mut App, ui: &mut egui::Ui) {
         egui::ScrollArea::vertical().id_salt("build_steps").auto_shrink([false, false]).show(ui, |ui| {
             let problems = app.settings.tools.check();
             if problems.is_empty() {
-                ui.colored_label(theme::pal().ok, icons::with(icons::CHECK_CIRCLE, &t("DayZ Tools, game and work drive found")));
+                ui.colored_label(theme::pal().ok, icons::with(icons::CHECK_CIRCLE, &t("DayZ Tools and work drive found")));
             }
             for p in problems { ui.colored_label(theme::pal().warn, p); }
             ui.add_space(4.0);

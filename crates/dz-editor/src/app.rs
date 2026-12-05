@@ -3926,7 +3926,10 @@ impl App {
     /// Builds the map (and plays it) without checking it first.
     pub fn build_checked(&mut self, run: bool) {
         let Some(doc) = &self.doc else { return };
-        let problems = self.settings.tools.check();
+        let mut problems = self.settings.tools.check();
+        if run && !self.settings.tools.diag().is_file() {
+            problems.push("DayZDiag_x64.exe not found; set the DayZ folder".into());
+        }
         if !problems.is_empty() {
             for p in problems {
                 self.error(p);

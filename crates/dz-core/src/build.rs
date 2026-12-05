@@ -112,9 +112,6 @@ impl ToolPaths {
         if !self.addon_builder().is_file() {
             v.push("AddonBuilder.exe not found; set the DayZ Tools folder".into());
         }
-        if !self.diag().is_file() {
-            v.push("DayZDiag_x64.exe not found; set the DayZ folder".into());
-        }
         v
     }
 }
@@ -124,21 +121,25 @@ fn stream(mut cmd: Command, job: &Job) -> Result<i32> {
     let out = child.stdout.take().unwrap();
     let err = child.stderr.take().unwrap();
     let j = job.clone();
-    let t = std::thread::spawn(move || {
-        for l in BufReader::new(err).lines().map_while(Result::ok) {
-            j.log(l);
-        }
+    let a = std::thread::spawn(move || {
+        for l in BufReader::new(out).lines().map_while(Result::ok) { j.log(l); }
     });
-    for l in BufReader::new(out).lines().map_while(Result::ok) {
-        job.log(l);
+    let j = job.clone();
+    let b = std::thread::spawn(move || {
+        for l in BufReader::new(err).lines().map_while(Result::ok) { j.log(l); }
+    });
+    let status = loop {
         if job.cancelled() {
             let _ = child.kill();
-            break;
+            let _ = child.wait();
+            return Err(anyhow::anyhow!("Cancelled"));
         }
-    }
-    let _ = t.join();
-    let code = child.wait()?.code().unwrap_or(-1);
-    Ok(code)
+        if let Some(status) = child.try_wait()? { break status; }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    let _ = a.join();
+    let _ = b.join();
+    Ok(status.code().unwrap_or(-1))
 }
 
 pub fn mod_folder(paths: &ToolPaths, id: &str) -> PathBuf {
