@@ -159,12 +159,91 @@ pub fn to_dayz_transform(o: &Obj, w: &World) -> ([f32; 3], [f32; 3]) {
     ([clean(o.x), clean(y), clean(o.z)], [clean(o.yaw), clean(-o.pitch), clean(-o.roll)])
 }
 
+// FileSerializer layout, cross-checked against C13_Mods and public go-dze v8 notes.
+const BIN_MAGIC: &[u8] = b"\x0c\0\0\0EditorBinned";
+
+struct BinCursor<'a> { bytes: &'a [u8], pos: usize, counted: bool }
+impl<'a> BinCursor<'a> {
+    fn take(&mut self, n: usize) -> Result<&'a [u8]> {
+        let end = self.pos.checked_add(n).context("DZE offset overflow")?;
+        let data = self.bytes.get(self.pos..end).with_context(|| format!("Truncated DZE at byte {}", self.pos))?;
+        self.pos = end;
+        Ok(data)
+    }
+    fn u32(&mut self) -> Result<u32> { Ok(u32::from_le_bytes(self.take(4)?.try_into()?)) }
+    fn f32(&mut self) -> Result<f32> {
+        let v = f32::from_bits(self.u32()?);
+        anyhow::ensure!(v.is_finite(), "Non-finite DZE float");
+        Ok(v)
+    }
+    fn string(&mut self) -> Result<String> {
+        let n = self.u32()? as usize;
+        anyhow::ensure!(n <= 1024 * 1024, "Invalid DZE string length");
+        Ok(std::str::from_utf8(self.take(n)?)?.to_owned())
+    }
+    fn vector(&mut self) -> Result<[f32; 3]> {
+        if self.counted { anyhow::ensure!(self.u32()? == 3, "Invalid DZE vector size"); }
+        Ok([self.f32()?, self.f32()?, self.f32()?])
+    }
+}
+fn decode_v8(bytes: &[u8], counted: bool, extra_word: bool) -> Result<Value> {
+    let mut c = BinCursor { bytes, pos: BIN_MAGIC.len(), counted };
+    anyhow::ensure!(c.u32()? == 8, "Unsupported binary DZE version (expected 8)");
+    let map = c.string()?;
+    let camera = c.vector()?;
+    c.string()?;
+    let editors = c.u32()?;
+    anyhow::ensure!(editors <= 64, "Invalid DZE editor count");
+    for _ in 0..editors { c.string()?; }
+    c.take(8)?;
+    let count = c.u32()? as usize;
+    anyhow::ensure!(count <= 500_000 && count <= bytes.len()/60, "Invalid DZE object count");
+    let mut objects = Vec::with_capacity(count);
+    for _ in 0..count {
+        let kind = c.string()?;
+        let display = c.string()?;
+        let pos = c.vector()?;
+        let orient = c.vector()?;
+        let scale = c.f32()?;
+        anyhow::ensure!(scale > 0.0 && scale <= 1000.0, "Invalid DZE scale");
+        let flags = c.u32()?;
+        c.take(20)?;
+        let model = c.string()?;
+        if extra_word { c.u32()?; }
+        anyhow::ensure!(!kind.is_empty() || !model.is_empty(), "DZE object has no class or model");
+        objects.push(serde_json::json!({"Type":kind,"DisplayName":display,"Position":pos,"Orientation":orient,"Scale":scale,"Flags":flags,"Model":model}));
+    }
+    // A flat world has no original objects to delete. Never mistake deletion records for placements.
+    let deleted = c.u32()?;
+    anyhow::ensure!(deleted <= 500_000 && deleted as usize <= bytes.len()/20, "Invalid DZE deletion count");
+    for _ in 0..deleted {
+        c.string()?; c.vector()?; c.u32()?; c.string()?;
+    }
+    anyhow::ensure!(c.pos == bytes.len(), "Unsupported trailing DZE data");
+    Ok(serde_json::json!({"MapName":map,"CameraPosition":camera,"EditorObjects":objects,"EditorDeletedObjects":deleted}))
+}
+
+fn mapping_root(bytes: &[u8]) -> Result<Value> {
+    if bytes.starts_with(BIN_MAGIC) {
+        let mut errors = Vec::new();
+        for counted in [true, false] {
+            for extra in [false, true] {
+                match decode_v8(bytes, counted, extra) {
+                    Ok(root) => return Ok(root),
+                    Err(e) => errors.push(e.to_string()),
+                }
+            }
+        }
+        bail!("Unsupported or damaged EditorBinned DZE: {}", errors.join("; "));
+    }
+    let text = std::str::from_utf8(bytes).context("Expected JSON UTF-8 or EditorBinned DZE")?;
+    serde_json::from_str(text.trim_start_matches('\u{feff}')).context("Invalid JSON")
+}
+
 /// Imports objects from either a DayZ Object Spawner JSON (`Objects`) or a DayZ Editor `.dze`
 /// JSON (`EditorObjects`). Returns the parsed objects and a summary of unresolved names.
 pub fn parse_dayz_objects(bytes: &[u8], w: &mut World, assets: &AssetIndex, classes: Option<&ClassIndex>) -> Result<(Vec<Obj>, Vec<String>)> {
-    let text = std::str::from_utf8(bytes).context("Not a JSON text file (binary .dze files must be saved as JSON in DayZ Editor)")?;
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let root: Value = serde_json::from_str(text).context("Invalid JSON")?;
+    let root = mapping_root(bytes)?;
     let mut out = Vec::new();
     let mut missing: BTreeMap<String, usize> = BTreeMap::new();
 
@@ -188,7 +267,8 @@ pub fn parse_dayz_objects(bytes: &[u8], w: &mut World, assets: &AssetIndex, clas
             let Some(pos) = parse_vec3(item.get("Position")) else { continue };
             let ypr = parse_vec3(item.get("Orientation")).unwrap_or([0.0; 3]);
             let scale = item.get("Scale").and_then(Value::as_f64).map(|v| v as f32).unwrap_or(1.0);
-            match resolve_model(name, assets, classes) {
+            let explicit = item.get("Model").and_then(Value::as_str).filter(|m| m.to_ascii_lowercase().ends_with(".p3d"));
+            match explicit.and_then(|m| resolve_model(m, assets, classes)).or_else(|| resolve_model(name, assets, classes)) {
                 Some(path) => {
                     let model = w.objects.intern(&path);
                     out.push(from_dayz_transform(pos, ypr, scale, model, w));
@@ -206,7 +286,7 @@ pub fn parse_dayz_objects(bytes: &[u8], w: &mut World, assets: &AssetIndex, clas
 
 /// Strict flat-map import: check coordinates even for unresolved model names.
 pub fn parse_flat_mapping(bytes: &[u8], w: &mut World, assets: &AssetIndex, classes: Option<&ClassIndex>) -> Result<(Vec<Obj>, Vec<String>)> {
-    let root: Value = serde_json::from_str(std::str::from_utf8(bytes)?.trim_start_matches('\u{feff}'))?;
+    let root = mapping_root(bytes)?;
     let (arr, name_key, pos_key) = if let Some(a) = root.get("EditorObjects").and_then(Value::as_array) {
         (a, "Type", "Position")
     } else if let Some(a) = root.get("Objects").and_then(Value::as_array) {
@@ -285,6 +365,31 @@ pub fn write_dayz_objects(
 mod tests {
     use super::*;
     use crate::world::WorldMeta;
+
+    #[test]
+    fn binary_v8_placements_and_truncation() {
+        fn word(b: &mut Vec<u8>, v: u32) { b.extend(v.to_le_bytes()); }
+        fn string(b: &mut Vec<u8>, v: &str) { word(b, v.len() as u32); b.extend(v.as_bytes()); }
+        fn vec3(b: &mut Vec<u8>, v: [f32; 3]) { word(b,3); for f in v { word(b,f.to_bits()); } }
+        let mut b = BIN_MAGIC.to_vec();
+        word(&mut b,8); string(&mut b,"Metro"); vec3(&mut b,[0.0;3]);
+        string(&mut b,""); word(&mut b,0); word(&mut b,0); word(&mut b,0);
+        word(&mut b,2);
+        for x in [100.0,200.0] {
+            string(&mut b,"UnknownClass"); string(&mut b,"Object");
+            vec3(&mut b,[x,75.0,300.0]); vec3(&mut b,[45.0,10.0,-5.0]);
+            word(&mut b,1.25f32.to_bits());
+            for _ in 0..6 { word(&mut b,0); }
+            string(&mut b,"dz/test.p3d");
+        }
+        word(&mut b,0);
+        let mut w = World::new(WorldMeta::new("Flat",64,10.0),50.0);
+        let (o, missing) = parse_flat_mapping(&b,&mut w,&AssetIndex::default(),None).unwrap();
+        assert!(missing.is_empty()); assert_eq!(o.len(),2);
+        assert_eq!(to_dayz_transform(&o[1],&w),([200.0,75.0,300.0],[45.0,10.0,-5.0]));
+        assert_eq!(o[1].scale,1.25);
+        assert!(mapping_root(&b[..b.len()-1]).is_err());
+    }
 
     #[test]
     fn flat_mapping_preserves_coordinates_and_rejects_outside() {
