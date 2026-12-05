@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['world-craft/**']
+    tags: ['world-craft-v*']
 permissions:
   contents: read
 jobs:
@@ -18,6 +19,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev libgl1-mesa-dev libxkbcommon-dev libwayland-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev libdbus-1-dev
+      - name: Verify release tag
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          test "$GITHUB_REF_NAME" = "world-craft-v$version"
+      - name: Release regression tests
+        if: startsWith(github.ref, 'refs/tags/')
+        run: cargo test --workspace --locked
       - run: cargo build --locked --release -p dz-editor
       - name: Package Linux
         if: runner.os == 'Linux'
@@ -28,6 +38,8 @@ jobs:
           cp -r docs/third-party dist/DayZWorldCraft/
           cp packaging/linux/install.sh dist/DayZWorldCraft/
           cp -r assets dist/DayZWorldCraft/
+          cp docs/INSTALL_RU.md docs/ASSET_RUNTIME.md dist/DayZWorldCraft/
+          bash -n dist/DayZWorldCraft/install.sh
           tar -czf dist/DayZWorldCraft-linux-x86_64.tar.gz -C dist DayZWorldCraft
       - name: Package Windows
         if: runner.os == 'Windows'
@@ -39,6 +51,11 @@ jobs:
           Copy-Item docs/third-party dist/DayZWorldCraft/ -Recurse
           Copy-Item packaging/windows/install.ps1 dist/DayZWorldCraft/
           Copy-Item assets dist/DayZWorldCraft/ -Recurse
+          Copy-Item docs/INSTALL_RU.md, docs/ASSET_RUNTIME.md dist/DayZWorldCraft/
+          $tokens = $null; $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path dist/DayZWorldCraft/install.ps1).Path, [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) { throw ($errors | Out-String) }
+          Copy-Item dist/DayZWorldCraft/DayZWorldCraft.exe dist/DayZWorldCraft.exe
           Compress-Archive -Path dist/DayZWorldCraft -DestinationPath dist/DayZWorldCraft-windows-x86_64.zip
       - uses: actions/upload-artifact@v4
         with:
@@ -46,4 +63,36 @@ jobs:
           path: |
             dist/*.tar.gz
             dist/*.zip
+            dist/DayZWorldCraft.exe
           if-no-files-found: error
+  draft:
+    if: startsWith(github.ref, 'refs/tags/world-craft-v')
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: DayZWorldCraft-*
+          merge-multiple: true
+          path: release
+      - name: Check packages and generate checksums
+        run: |
+          cd release
+          test -s DayZWorldCraft.exe
+          test -s DayZWorldCraft-windows-x86_64.zip
+          test -s DayZWorldCraft-linux-x86_64.tar.gz
+          sha256sum DayZWorldCraft.exe DayZWorldCraft-windows-x86_64.zip DayZWorldCraft-linux-x86_64.tar.gz > SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          prerelease: true
+          name: DayZ World Craft ${{ github.ref_name }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            release/DayZWorldCraft.exe
+            release/DayZWorldCraft-windows-x86_64.zip
+            release/DayZWorldCraft-linux-x86_64.tar.gz
+            release/SHA256SUMS.txt
