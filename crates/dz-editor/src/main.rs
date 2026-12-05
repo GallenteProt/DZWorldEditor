@@ -1,6 +1,7 @@
 #![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
 //! DayZ World Craft: terrain, objects and roads for DayZ maps.
 mod app;
+mod access;
 mod asset_browser;
 mod brush_ground;
 mod brushes;
@@ -47,42 +48,72 @@ mod viewport;
 use eframe::egui;
 
 struct Host {
-    app: app::App,
+    app: Option<app::App>,
+    access: access::State,
+    locked: bool,
     last: std::time::Instant,
 }
 
 impl eframe::App for Host {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        if !self.access.ready() {
+            if !self.locked {
+                if let Some(app) = &mut self.app {
+                    if let Some(task) = &app.task { task.job.cancel(); }
+                }
+                ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(true));
+                self.locked = true;
+            }
+            self.access.show(ctx);
+            return;
+        }
+        if self.app.is_none() {
+            let mut app = app::App::new(ctx.clone());
+            if let Ok(s) = std::env::var("DZWE_AUTO") {
+                app.autoscript = Some(viewport::AutoScript { steps: s.split(';').map(str::to_string).collect(), wait: 3 });
+            }
+            self.app = Some(app);
+        }
+        let app = self.app.as_mut().unwrap();
+        if self.locked {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(!app.settings.own_title_bar));
+            self.last = std::time::Instant::now();
+            self.locked = false;
+        }
         let now = std::time::Instant::now();
-        self.app.frame_ms = self.app.frame_ms * 0.9 + (now - self.last).as_secs_f32() * 100.0;
-        if let Some(v) = &mut self.app.perf {
+        app.frame_ms = app.frame_ms * 0.9 + (now - self.last).as_secs_f32() * 100.0;
+        if let Some(v) = &mut app.perf {
             v.push((now - self.last).as_secs_f32() * 1000.0);
         }
         self.last = now;
         // Road and track pieces are looked for on the work drive of the settings.
-        dayz_road_tool::drive::set(&self.app.settings.tools.work_drive);
-        self.app.tick();
-        panels::ui(&mut self.app, ctx);
-        theme::follow_windows(ctx, &self.app.settings.theme);
-        viewport::run_script(&mut self.app, ctx);
-        self.app.handle_screenshots(ctx);
+        dayz_road_tool::drive::set(&app.settings.tools.work_drive);
+        app.tick();
+        panels::ui(app, ctx);
+        theme::follow_windows(ctx, &app.settings.theme);
+        viewport::run_script(app, ctx);
+        app.handle_screenshots(ctx);
     }
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
-        raw.events.append(&mut self.app.synthetic);
-        if self.app.autoscript.is_some() {
-            raw.modifiers = self.app.synthetic_modifiers;
+        if !self.access.ready() { return; }
+        if let Some(app) = &mut self.app {
+            raw.events.append(&mut app.synthetic);
+            if app.autoscript.is_some() { raw.modifiers = app.synthetic_modifiers; }
         }
     }
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        self.app.settings.save();
-        self.app.updater.on_exit();
+        if let Some(app) = &mut self.app {
+            app.settings.save();
+            app.updater.on_exit();
+        }
     }
 }
 
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         // Without the Windows title bar when the editor draws its own.
-        viewport: egui::ViewportBuilder::default().with_title(format!("DayZ World Craft {}", updater::version())).with_inner_size([1600.0, 950.0]).with_min_inner_size([1000.0, 600.0]).with_maximized(std::env::var_os("DZWE_AUTO").is_none()).with_decorations(!settings::Settings::load().own_title_bar).with_icon(icons::window_icon()),
+        viewport: egui::ViewportBuilder::default().with_title(format!("DayZ World Craft {}", updater::version())).with_inner_size([1600.0, 950.0]).with_min_inner_size([1000.0, 600.0]).with_maximized(std::env::var_os("DZWE_AUTO").is_none()).with_decorations(true).with_icon(icons::window_icon()),
         depth_buffer: 24,
         multisampling: 0,
         renderer: eframe::Renderer::Glow,
@@ -90,10 +121,8 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
     eframe::run_native("DayZ World Craft", options, Box::new(|cc| {
-        let mut app = app::App::new(cc.egui_ctx.clone());
-        if let Ok(s) = std::env::var("DZWE_AUTO") {
-            app.autoscript = Some(viewport::AutoScript { steps: s.split(';').map(str::to_string).collect(), wait: 3 });
-        }
-        Ok(Box::new(Host { app, last: std::time::Instant::now() }))
+        let settings = settings::Settings::load();
+        theme::apply(&cc.egui_ctx, settings.ui_scale, &settings.theme);
+        Ok(Box::new(Host { app: None, access: access::State::load(), locked: true, last: std::time::Instant::now() }))
     }))
 }
