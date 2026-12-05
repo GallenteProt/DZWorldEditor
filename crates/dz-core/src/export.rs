@@ -1335,7 +1335,9 @@ mod tests {
         let packed: Vec<String> = std::fs::read_dir(d.path().join("TestMap/generated_roads")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
         assert!(packed.iter().any(|n| n.starts_with("u_") && n.ends_with("_ca.paa")), "{packed:?}");
         // The work drive is not case sensitive: `testmap\...` is the `TestMap` folder.
-        assert!(d.path().join(o.model.replace('\\', "/")).is_file(), "{}", o.model);
+        let (map_prefix, relative) = o.model.split_once('\\').unwrap();
+        assert!(map_prefix.eq_ignore_ascii_case("TestMap"));
+        assert!(d.path().join("TestMap").join(relative.replace('\\', "/")).is_file(), "{}", o.model);
         // Unturned, on the ground halfway between the nodes.
         assert_eq!(&o.matrix[..9], &[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
         assert!((o.matrix[9] - 350.0).abs() < 1.0 && (o.matrix[11] - 315.0).abs() < 1.0, "{:?}", o.matrix);

@@ -536,7 +536,8 @@ mod tests {
     fn the_accent_can_be_changed_or_taken_from_windows() {
         let own = ThemeSettings { accent_from: "own".into(), accent: [200, 30, 90], ..Default::default() };
         let p = own.palette(WindowsLook::default());
-        assert_eq!(p.accent, rgb(200, 30, 90));
+        assert_eq!(p.accent, visible_on([200, 30, 90], p.bg, p.dark));
+        assert!(contrast(p.accent, p.bg) >= 2.0);
         assert_eq!(p.bg, artcraft_palette(true).bg);
         let windows = ThemeSettings { accent_from: "windows".into(), ..settings("light") };
         assert_eq!(windows.palette(WindowsLook { light: false, accent: Some([0, 153, 188]) }).accent, rgb(0, 153, 188));
