@@ -144,14 +144,15 @@ fn from_model3d(mesh: &model3d::ModelMesh, center: [f32; 3], key: (u32, u8), wit
 }
 
 /// MLOD models and everything `model3d` refuses go through the road tool's reader.
-fn from_mesh3d(file: &Path, root: &Path, cache: &dayz_road_tool::mesh3d::Cache, key: (u32, u8), texture_limit: u32) -> Option<MeshData> {
+fn from_mesh3d(file: &Path, db: &ModelDb, cache: &dayz_road_tool::mesh3d::Cache, key: (u32, u8), texture_limit: u32) -> Option<MeshData> {
     let m = cache.mesh(file)?;
-    from_surfaces(&m, file, root, cache, key, texture_limit, &Made::default())
+    from_surfaces(&m, file, db.root(), cache, key, texture_limit, &Made { linked: db.linked_roots(), ..Default::default() })
 }
 
 /// Maps and materials made in memory, which the model names as if they were files.
 #[derive(Default)]
 struct Made<'a> {
+    linked: &'a [PathBuf],
     maps: &'a [(String, Arc<dz_core::road_net::junction::Image>)],
     materials: &'a [(String, String)],
 }
@@ -195,20 +196,25 @@ fn from_surfaces(m: &dayz_road_tool::mesh3d::ModelMesh, file: &Path, root: &Path
                 vertices.extend_from_slice(&[tri[k][0], tri[k][1], tri[k][2], n[0], n[1], n[2], uv[k][0], uv[k][1], uv[k][0], uv[k][1]]);
             }
         }
-        let tex = cache.texture(&s.texture, file).map(|t| {
+        let tex = cache.texture_with_assets(&s.texture, file, made.linked).map(|t| {
             textures.push((s.texture.to_ascii_lowercase(), t.width, t.height, t.rgba.clone()));
             // The cache keeps a small copy; the card takes the file's own mipmaps.
-            let mut full = root.join(s.texture.trim_start_matches(['\\', '/']).replace('\\', "/"));
-            full.set_extension("paa");
-            raw.push(std::fs::read(full).ok().and_then(|b| forest_core::paa::read_raw(&b, texture_limit).ok()).map(Arc::new));
+            let rel = s.texture.trim_start_matches(['\\', '/']).replace('\\', "/");
+            let full = std::iter::once(root).chain(made.linked.iter().map(PathBuf::as_path)).find_map(|r| {
+                let mut p = r.join(&rel);
+                p.set_extension("paa");
+                p.is_file().then_some(p)
+            });
+            raw.push(full.and_then(|p| std::fs::read(p).ok()).and_then(|b| forest_core::paa::read_raw(&b, texture_limit).ok()).map(Arc::new));
             textures.len() - 1
         });
         let shading = *shading_of.entry(s.material.to_ascii_lowercase()).or_insert_with(|| {
             let material = match made.materials.iter().find(|(n, _)| n.eq_ignore_ascii_case(&s.material)) {
                 Some((n, text)) => forest_core::rvmat::material(n, &forest_core::rvmat::parse_text(text.as_bytes())),
-                None => forest_core::rvmat::load(root, &s.material)?,
+                None => std::iter::once(root).chain(made.linked.iter().map(PathBuf::as_path))
+                    .find_map(|root| forest_core::rvmat::load(root, &s.material))?,
             };
-            model3d::material_shading(&material, root, &mut maps, 512, texture_limit)
+            model3d::material_shading_with_assets(&material, root, made.linked, &mut maps, 512, texture_limit)
         });
         batches.push((first, indices.len() as u32 - first, tex, shading));
     }
@@ -247,7 +253,7 @@ impl ModelLoader {
                         for (name, image) in &job.textures {
                             cache.put_texture(name, dayz_road_tool::paa::Texture { width: image.width, height: image.height, rgba: image.rgba.clone() });
                         }
-                        generated_road(m, db.root(), &cache, job.key, limit, &Made { maps: &job.textures, materials: &job.materials }, job.lies)
+                        generated_road(m, db.root(), &cache, job.key, limit, &Made { maps: &job.textures, materials: &job.materials, ..Default::default() }, job.lies)
                     }
                     None => load(&db, &job.path, job.key, &cache, limit),
                 };
@@ -316,12 +322,12 @@ pub fn is_water_model(path: &str) -> bool {
 fn load(db: &ModelDb, path: &str, key: (u32, u8), cache: &dayz_road_tool::mesh3d::Cache, texture_limit: u32) -> Option<MeshData> {
     let file = db.file(path);
     let info = db.get(path);
-    let mut mesh = match model3d::load_model_detail(&file, db.root(), 256, texture_limit, key.1 as usize) {
+    let mut mesh = match model3d::load_model_with_assets(&file, db.root(), db.linked_roots(), 256, texture_limit, key.1 as usize) {
         Ok(m) => {
             let billboard = m.lod == (LOD_BILLBOARD as usize).min(m.lod_count.saturating_sub(1));
             Some(from_model3d(&m, info.center, (key.0, m.lod as u8), billboard))
         }
-        Err(_) => from_mesh3d(&file, db.root(), cache, key, texture_limit),
+        Err(_) => from_mesh3d(&file, db, cache, key, texture_limit),
     }?;
     // Water is drawn by its own shader; the game's flow maps are not colours.
     let water_only = !mesh.batches.is_empty() && mesh.batches.iter().all(|b| b.3.and_then(|i| mesh.shadings.get(i)).is_some_and(|s| s.kind == model3d::ShadingKind::Water));
@@ -541,7 +547,7 @@ impl Thumbnails {
                 let path = thumb_path(&dir, &model);
                 let pixels = image::open(&path).ok().map(|i| i.into_rgba8().into_raw()).or_else(|| {
                     let file = db.file(&model);
-                    let mesh = model3d::load_model_lod(&file, db.root(), 256, 1).ok().or_else(|| thumbnail_mesh(&file, &sources))?;
+                    let mesh = model3d::load_model_with_assets(&file, db.root(), db.linked_roots(), 256, 0, 1).ok().or_else(|| thumbnail_mesh(&file, &sources))?;
                     let px = model3d::render_thumbnail(&mesh, THUMB);
                     if gen == gens.load(std::sync::atomic::Ordering::Relaxed) {
                         let _ = image::save_buffer(&path, &px, THUMB, THUMB, image::ColorType::Rgba8);

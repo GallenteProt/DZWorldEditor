@@ -4809,6 +4809,7 @@ fn project_window(app: &mut App, ctx: &egui::Context, open: &mut bool) {
     let (mut check, mut clear_marks, mut fix) = (false, false, false);
     let mut fly_target: Option<(u32, u32, [f32; 2])> = None;
     let mut open_config = false;
+    let mut sources = None;
     let m = &mut doc.world.meta;
     let page_id = egui::Id::new("project_settings_page");
     let mut page: ProjectPage = ctx.data_mut(|d| d.get_temp(page_id)).unwrap_or_default();
@@ -4851,6 +4852,32 @@ fn project_window(app: &mut App, ctx: &egui::Context, open: &mut bool) {
                                 row(ui, &t("Name"), |ui| { ui.add(egui::TextEdit::singleline(&mut m.name).desired_width(f32::INFINITY)); });
                                 row(ui, &t("Map ID"), |ui| { ui.add(egui::TextEdit::singleline(&mut m.map_id).desired_width(f32::INFINITY)); });
                                 row(ui, &t("Author"), |ui| { ui.add(egui::TextEdit::singleline(&mut m.author).desired_width(f32::INFINITY)); });
+                            });
+                            section(ui, &t("Linked mods"), true, |ui| {
+                                for (i, source) in m.asset_sources.iter().enumerate() {
+                                    ui.horizontal(|ui| {
+                                        if ui.button("×").on_hover_text(t("Remove")).clicked() {
+                                            let list = sources.get_or_insert_with(|| m.asset_sources.clone());
+                                            list.retain(|p| p != &m.asset_sources[i]);
+                                        }
+                                        ui.label(source.display().to_string());
+                                    });
+                                }
+                                ui.horizontal_wrapped(|ui| {
+                                    if ui.button(t("Mod folder")).clicked() {
+                                        if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+                                            sources.get_or_insert_with(|| m.asset_sources.clone()).push(folder);
+                                        }
+                                    }
+                                    if ui.button(t("Add PBO")).clicked() {
+                                        if let Some(files) = rfd::FileDialog::new().add_filter("PBO", &["pbo"]).pick_files() {
+                                            sources.get_or_insert_with(|| m.asset_sources.clone()).extend(files);
+                                        }
+                                    }
+                                    if ui.button(t("Reload")).clicked() {
+                                        sources.get_or_insert_with(|| m.asset_sources.clone());
+                                    }
+                                });
                             });
                             section(ui, &icons::with(icons::GLOBE, &t("World")), true, |ui| {
                                 row(ui, &t("Sea level"), |ui| { ui.add_sized([ui.available_width(), 22.0], egui::DragValue::new(&mut m.sea_level).speed(0.1).suffix(" m")); });
@@ -5250,6 +5277,7 @@ fn project_window(app: &mut App, ctx: &egui::Context, open: &mut bool) {
         tile_limit.issues = dz_core::mask_limit::scan_detailed(&doc.world, &tile_limit.options);
     }
     app.tile_limit = tile_limit;
+    if let Some(paths) = sources { app.set_asset_sources(paths); }
     if limit_changed {
         app.info(t("Surface limit changed. Run Check tiles to find tiles over the limit."));
     }

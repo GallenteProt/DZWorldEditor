@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.2
+
+### New
+
+- **Linked mods.** A map can now link mod folders and single PBO files, so objects of a mod show up in the editor without unpacking anything by hand. Open **Project > General > Linked mods** and use **Mod folder**, **Add PBO** or **Reload**. The list is kept in the project and read again when the map is opened.
+  - PBOs are unpacked with the DayZ Tools `BankRev.exe` into a local cache, once per archive, and only after the prefix and every entry path passed a check against path traversal and Windows device names.
+  - Models, `.paa` textures and `.rvmat` materials of the linked mods are all found. Thumbnails of objects from a linked mod get a cache folder of their own.
+  - A vanilla model is still read from the work drive first, so a linked mod cannot silently replace it.
+  - A missing DayZ Tools folder or a damaged archive is shown as a warning and does not stop the project from opening.
+
+### Fixed
+
+- Object thumbnails took the full-size texture of a model only from the work drive, so a model from a linked mod drew with its small cached texture. The full-size texture is now looked up in the linked roots as well.
+
 ## 0.7.0
 
 ### New

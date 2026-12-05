@@ -17098,5 +17098,30 @@
   "de": "Koordinaten bleiben erhalten. Fehlende Modelle oder Objekte außerhalb der Karte stoppen den Import.",
   "pl": "Współrzędne są zachowane. Brak modeli lub obiekty poza mapą zatrzymują import.",
   "ru": "Координаты сохраняются. Отсутствующие модели или объекты за границами карты останавливают импорт."
+ },
+ "Linked mods": {
+  "de": "Verbundene Mods",
+  "pl": "Podłączone mody",
+  "ru": "Подключённые моды"
+ },
+ "Mod folder": {
+  "de": "Mod-Ordner",
+  "pl": "Folder moda",
+  "ru": "Папка мода"
+ },
+ "Add PBO": {
+  "de": "PBO hinzufügen",
+  "pl": "Dodaj PBO",
+  "ru": "Добавить PBO"
+ },
+ "Reload": {
+  "de": "Neu laden",
+  "pl": "Wczytaj ponownie",
+  "ru": "Перечитать"
+ },
+ "Loading linked mod assets": {
+  "de": "Verbundene Mod-Dateien werden geladen",
+  "pl": "Wczytywanie plików podłączonych modów",
+  "ru": "Загрузка подключённых файлов модов"
  }
 }

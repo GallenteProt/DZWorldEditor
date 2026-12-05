@@ -311,6 +311,7 @@ pub fn skew(o: &crate::objects::Obj, info: &ModelInfo, height: &crate::terrain::
 #[derive(Clone)]
 pub struct ModelDb {
     root: PathBuf,
+    linked: Arc<Vec<PathBuf>>,
     cache: Arc<Mutex<HashMap<String, ModelInfo>>>,
     caps: Arc<Mutex<HashMap<String, CapLayout>>>,
     ends: Arc<Mutex<HashMap<(String, bool), Option<[f32; 2]>>>>,
@@ -464,7 +465,7 @@ fn read_cap_layout(file: &Path, root: &Path, start: f64, length: f64) -> CapLayo
 
 impl ModelDb {
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into(), cache: Default::default(), caps: Default::default(), ends: Default::default(), visual: Default::default() }
+        Self { root: root.into(), linked: Default::default(), cache: Default::default(), caps: Default::default(), ends: Default::default(), visual: Default::default() }
     }
     /// The box round what can be seen of a model (its first LOD), measured like
     /// [`ModelInfo::min`] and `max`; read once per model. The box of the file can be much
@@ -515,14 +516,31 @@ impl ModelDb {
     pub fn root(&self) -> &Path {
         &self.root
     }
+    pub fn with_linked(mut self, linked: Vec<PathBuf>) -> Self {
+        self.linked = Arc::new(linked);
+        self
+    }
+
+    pub fn linked_roots(&self) -> &[PathBuf] {
+        &self.linked
+    }
+
     pub fn file(&self, model: &str) -> PathBuf {
+        for root in std::iter::once(self.root()).chain(self.linked.iter().map(PathBuf::as_path)) {
+            let path = Self::file_in(root, model);
+            if path.is_file() { return path; }
+        }
+        Self::file_in(self.root(), model)
+    }
+
+    fn file_in(root: &Path, model: &str) -> PathBuf {
         let relative = model.replace('\\', "/");
-        let path = self.root.join(&relative);
+        let path = root.join(&relative);
         #[cfg(not(windows))]
         if !path.is_file() {
             // WRP paths are folded to lowercase. A native Linux editor can use the
             // same unpacked work drive as Wine even if the spelling on disk differs.
-            let mut resolved = self.root.clone();
+            let mut resolved = root.to_owned();
             for component in Path::new(&relative).components() {
                 let std::path::Component::Normal(name) = component else { return path };
                 let exact = resolved.join(name);
@@ -723,5 +741,30 @@ mod tests {
     fn rejects_garbage() {
         assert!(parse_odol_header(b"ODOL").is_none());
         assert!(parse_odol_header(b"XXXX0000").is_none());
+    }
+    /// A linked PBO root answers for models the work drive lacks, and a model that exists in
+    /// both places is still read from the work drive.
+    #[test]
+    fn linked_roots_only_answer_for_models_the_work_drive_lacks() {
+        let base = std::env::temp_dir().join(format!("dzwe_linked_{}", std::process::id()));
+        let (drive, cache) = (base.join("drive"), base.join("cache"));
+        let vanilla = drive.join("dz/buildings");
+        let linked = cache.join("mymod/exclusive");
+        std::fs::create_dir_all(&vanilla).unwrap();
+        std::fs::create_dir_all(&linked).unwrap();
+        for f in ["wall_a.p3d", "shared.p3d"] {
+            std::fs::write(vanilla.join(f), b"drive").unwrap();
+            std::fs::write(cache.join("mymod/exclusive").join(f), b"cache").unwrap();
+        }
+        std::fs::write(linked.join("only_in_mod.p3d"), b"cache").unwrap();
+        let db = ModelDb::new(drive.clone()).with_linked(vec![cache.clone()]);
+        // The work drive wins, so a mod cannot change a vanilla model.
+        assert_eq!(db.file(r"dz\buildings\wall_a.p3d"), vanilla.join("wall_a.p3d"));
+        assert_eq!(db.file(r"dz\buildings\shared.p3d"), vanilla.join("shared.p3d"));
+        // What only the linked root has is found there.
+        assert_eq!(db.file(r"mymod\exclusive\only_in_mod.p3d"), cache.join("mymod/exclusive/only_in_mod.p3d"));
+        // A model in neither place keeps the work drive path, as before linking existed.
+        assert_eq!(db.file(r"missing\none.p3d"), drive.join("missing/none.p3d"));
+        std::fs::remove_dir_all(&base).ok();
     }
 }

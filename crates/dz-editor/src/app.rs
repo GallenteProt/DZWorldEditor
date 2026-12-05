@@ -843,13 +843,69 @@ impl App {
     pub fn work_drive_changed(&mut self) {
         let root = self.settings.tools.work_drive.clone();
         dayz_road_tool::drive::set(&root);
-        self.db = ModelDb::new(root);
-        self.loader = ModelLoader::new(self.db.clone(), self.ctx.clone());
-        self.thumbs = Thumbnails::new(self.db.clone(), data_dir().join("thumbnails"), self.ctx.clone());
-        self.rescan_assets();
+        self.reset_model_assets(self.db.linked_roots().to_vec());
         self.scan_roads();
         self.map_cfg_assets_key = Default::default();
         self.sync_map_config_assets();
+    }
+
+    fn reset_model_assets(&mut self, linked: Vec<PathBuf>) {
+        let mut thumbs_dir = data_dir().join("thumbnails");
+        if !linked.is_empty() {
+            use std::hash::{Hash, Hasher};
+            let mut hash = std::collections::hash_map::DefaultHasher::new();
+            linked.hash(&mut hash);
+            thumbs_dir = thumbs_dir.join(format!("{:016x}", hash.finish()));
+        }
+        self.db = ModelDb::new(self.settings.tools.work_drive.clone()).with_linked(linked);
+        self.loader = ModelLoader::new(self.db.clone(), self.ctx.clone());
+        self.loader.set_texture_limit(self.settings.texture_size);
+        self.thumbs = Thumbnails::new(self.db.clone(), thumbs_dir, self.ctx.clone());
+        self.impostor_fits.clear();
+        self.proxies = Default::default();
+        self.pick_meshes.clear();
+        if let Some(doc) = &mut self.doc { doc.world.objects.revision += 1; }
+        self.renderer.lock().unwrap().clear_models();
+        self.rescan_assets();
+    }
+
+    pub fn set_asset_sources(&mut self, mut sources: Vec<PathBuf>) {
+        let mut unique = std::collections::HashSet::new();
+        sources.retain(|source| unique.insert(source.clone()));
+        let tools = self.settings.tools.dayz_tools.clone();
+        let cache = data_dir().join("linked-pbos");
+        let project_dir = self.doc.as_ref().and_then(|d| d.dir.clone());
+        self.spawn(t("Loading linked mod assets"), move |job| {
+            let mut linked = Vec::new();
+            let mut warnings = Vec::new();
+            for source in &sources {
+                job.check()?;
+                let full = project_dir.as_ref().map_or_else(|| source.clone(), |dir| dir.join(source));
+                match dz_core::linked_assets::archives(&full) {
+                    Ok(archives) => for archive in archives {
+                        job.check()?;
+                        match dz_core::linked_assets::cache_archive(&archive, &cache, &tools, job) {
+                            Ok(root) => {
+                                if !linked.contains(&root) { linked.push(root); }
+                            }
+                            Err(e) => warnings.push(format!("{}: {e:#}", archive.display())),
+                        }
+                    },
+                    Err(e) => warnings.push(format!("{}: {e:#}", source.display())),
+                }
+            }
+            job.check()?;
+            Ok(Box::new(move |app: &mut App| {
+                if let Some(doc) = &mut app.doc {
+                    if doc.world.meta.asset_sources != sources {
+                        doc.world.meta.asset_sources = sources;
+                        doc.history.revision += 1;
+                    }
+                    app.reset_model_assets(linked);
+                    for warning in warnings { app.warn(warning); }
+                }
+            }) as Finish)
+        });
     }
 
     /// Removes all cached object thumbnails from disk and memory so they regenerate fresh.
@@ -931,9 +987,20 @@ impl App {
         let root = self.settings.tools.work_drive.clone();
         let tops = self.settings.asset_roots.clone();
         let ctx = self.ctx.clone();
+        let linked = self.db.linked_roots().to_vec();
         std::thread::spawn(move || {
             let cancel = AtomicBool::new(false);
-            let _ = tx.send(dz_core::assets::scan(&root, &tops, &cancel));
+            let mut index = dz_core::assets::scan(&root, &tops, &cancel);
+            if !linked.is_empty() {
+                let mut paths: Vec<_> = index.assets.into_iter().map(|a| a.path).collect();
+                for root in linked {
+                    paths.extend(dz_core::assets::scan(&root, &[], &cancel).assets.into_iter().map(|a| a.path));
+                }
+                paths.sort();
+                paths.dedup();
+                index = dz_core::assets::from_paths(paths);
+            }
+            let _ = tx.send(index);
             ctx.request_repaint();
         });
         self.assets_rx = Some(rx);
@@ -1933,7 +2000,10 @@ impl App {
         self.sculpt.resize_size = world.meta.terrain_size;
         self.sculpt.resize_confirm = false;
         self.paint.layer = 0;
+        let sources = world.meta.asset_sources.clone();
         self.doc = Some(Doc { world, dir, history: History::default(), lod, dirty: Dirty::default(), height_range: [lo, hi] });
+        if !self.db.linked_roots().is_empty() { self.reset_model_assets(Vec::new()); }
+        if !sources.is_empty() { self.set_asset_sources(sources); }
         self.view3 = Default::default();
         self.view2 = Default::default();
         self.push_palette();

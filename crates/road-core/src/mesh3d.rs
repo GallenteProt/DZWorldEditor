@@ -263,6 +263,10 @@ impl Cache {
         }
     }
     pub fn texture(&self, name: &str, model: &Path) -> Option<Arc<paa::Texture>> {
+        self.texture_with_assets(name, model, &[])
+    }
+
+    pub fn texture_with_assets(&self, name: &str, model: &Path, roots: &[PathBuf]) -> Option<Arc<paa::Texture>> {
         if name.trim().is_empty() {
             return None;
         }
@@ -273,7 +277,12 @@ impl Cache {
         let t = if name.starts_with('#') {
             procedural(name)
         } else {
-            resolve(name, model).and_then(|p| paa::decode(&std::fs::read(p).ok()?, 256).ok())
+            let rel = Path::new(name.trim_start_matches(['\\', '/']));
+            let path = resolve(name, model).or_else(|| {
+                let paa = rel.with_extension("paa");
+                roots.iter().find_map(|r| [r.join(rel), r.join(&paa)].into_iter().find(|p| p.is_file()))
+            })?;
+            paa::decode(&std::fs::read(path).ok()?, 256).ok()
         }
         .map(Arc::new);
         self.textures.lock().ok()?.insert(key, t.clone());

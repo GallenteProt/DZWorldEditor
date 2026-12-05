@@ -27,6 +27,7 @@ pub mod layer_material;
 pub mod layers_cfg;
 pub mod modules;
 pub mod library;
+pub mod linked_assets;
 pub mod keypoints;
 pub mod landscape;
 pub mod map2d;

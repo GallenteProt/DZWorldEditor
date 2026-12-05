@@ -194,6 +194,7 @@ fn procedural_color(name: &str) -> Option<TextureImage> {
 /// Loads a material map once per model.
 struct MapLoader<'a> {
     root: &'a Path,
+    linked: &'a [std::path::PathBuf],
     seen: HashMap<String, Option<usize>>,
     /// Largest side of the compressed mipmaps to keep; 0 decodes everything to RGBA instead.
     gpu: u32,
@@ -208,7 +209,7 @@ impl MapLoader<'_> {
             return *v;
         }
         let image = procedural_color(name).or_else(|| {
-            let bytes = std::fs::read(texture_path(self.root, name)?).ok()?;
+            let bytes = texture_bytes(self.root, self.linked, name)?;
             let raw = (self.gpu > 0).then(|| paa::read_raw(&bytes, self.gpu).ok()).flatten().map(std::sync::Arc::new);
             // Nothing reads the pixels of a map the card takes compressed.
             let t = paa::decode(&bytes, if raw.is_some() { 4 } else { limit }).ok()?;
@@ -411,10 +412,19 @@ fn build_shading(m: &odol::Material, loader: &mut MapLoader, mesh: &mut ModelMes
 
 /// Adds the shading of a material read from an RVMAT file to `mesh`, with the textures it needs.
 pub fn material_shading(m: &odol::Material, root: &Path, mesh: &mut ModelMesh, max_texture: u32, gpu_texture: u32) -> Option<usize> {
-    let mut loader = MapLoader { root, seen: mesh.texture_names.iter().enumerate().map(|(i, n)| (n.clone(), Some(i))).collect(), gpu: gpu_texture };
+    material_shading_with_assets(m, root, &[], mesh, max_texture, gpu_texture)
+}
+
+pub fn material_shading_with_assets(m: &odol::Material, root: &Path, linked: &[std::path::PathBuf], mesh: &mut ModelMesh, max_texture: u32, gpu_texture: u32) -> Option<usize> {
+    let mut loader = MapLoader { root, linked, seen: mesh.texture_names.iter().enumerate().map(|(i, n)| (n.clone(), Some(i))).collect(), gpu: gpu_texture };
     let built = build_shading(m, &mut loader, mesh, max_texture)?;
     mesh.shadings.push(built);
     Some(mesh.shadings.len() - 1)
+}
+
+fn texture_bytes(root: &Path, linked: &[std::path::PathBuf], name: &str) -> Option<Vec<u8>> {
+    std::iter::once(root).chain(linked.iter().map(std::path::PathBuf::as_path))
+        .find_map(|root| std::fs::read(texture_path(root, name)?).ok())
 }
 
 fn texture_path(root: &Path, name: &str) -> Option<std::path::PathBuf> {
@@ -463,6 +473,10 @@ pub fn load_model_lod(
 /// Like `load_model_lod`, and with `gpu_texture` above 0 the textures also keep the file's
 /// compressed mipmaps up to that size, for the graphics card to take as they are.
 pub fn load_model_detail(path: &Path, root: &Path, max_texture: u32, gpu_texture: u32, lod: usize) -> Result<ModelMesh, String> {
+    load_model_with_assets(path, root, &[], max_texture, gpu_texture, lod)
+}
+
+pub fn load_model_with_assets(path: &Path, root: &Path, linked: &[std::path::PathBuf], max_texture: u32, gpu_texture: u32, lod: usize) -> Result<ModelMesh, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     if let Some(msg) = describe_format_error(&bytes) {
         return Err(msg);
@@ -481,13 +495,13 @@ pub fn load_model_detail(path: &Path, root: &Path, max_texture: u32, gpu_texture
     let index = visual[chosen];
     let mut lods = odol::read(&bytes, |i, _| i == index).map_err(|e| format!("{}: {e:#}", path.display()))?;
     let data = lods.pop().ok_or("The model has no LODs")?;
-    let mut mesh = build_mesh(&data, root, max_texture, gpu_texture)?;
+    let mut mesh = build_mesh(&data, root, linked, max_texture, gpu_texture)?;
     mesh.lod = chosen;
     mesh.lod_count = visual.len();
     Ok(mesh)
 }
 
-fn build_mesh(lod: &odol::Lod, root: &Path, max_texture: u32, gpu_texture: u32) -> Result<ModelMesh, String> {
+fn build_mesh(lod: &odol::Lod, root: &Path, linked: &[std::path::PathBuf], max_texture: u32, gpu_texture: u32) -> Result<ModelMesh, String> {
     if lod.vertices.is_empty() || lod.faces.is_empty() {
         return Err("The model LOD is empty".into());
     }
@@ -505,7 +519,7 @@ fn build_mesh(lod: &odol::Lod, root: &Path, max_texture: u32, gpu_texture: u32) 
         .collect();
     for (i, name) in lod.textures.iter().enumerate() {
         let leaves = foliage.contains(&(i as u16));
-        let bytes = texture_path(root, name).and_then(|p| std::fs::read(p).ok());
+        let bytes = texture_bytes(root, linked, name);
         // Leaves are brightened pixel by pixel, so they are decoded; the rest stays compressed.
         let raw = bytes.as_ref().filter(|_| gpu_texture > 0 && !leaves).and_then(|b| paa::read_raw(b, gpu_texture).ok()).map(std::sync::Arc::new);
         let image = bytes.and_then(|b| paa::decode(&b, if leaves && gpu_texture > 0 { max_texture.max(gpu_texture.min(1024)) } else { max_texture }).ok());
@@ -564,7 +578,7 @@ fn build_mesh(lod: &odol::Lod, root: &Path, max_texture: u32, gpu_texture: u32) 
         .collect();
 
     // Grupowanie trójkątów po teksturze, z zachowaniem kolejności pierwszego użycia.
-    let mut loader = MapLoader { root, seen: HashMap::new(), gpu: gpu_texture };
+    let mut loader = MapLoader { root, linked, seen: HashMap::new(), gpu: gpu_texture };
     let mut shading_of: HashMap<i32, Option<usize>> = HashMap::new();
     let mut order: Vec<(u16, i32)> = Vec::new();
     let mut groups: HashMap<(u16, i32), Vec<u32>> = HashMap::new();
