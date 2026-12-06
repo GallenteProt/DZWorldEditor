@@ -10,3 +10,4 @@ site/node_modules/
 site/dist/
 site/.cache/
 .cargo/
+metro-tunnel-map-clean.png
