@@ -5,13 +5,13 @@ import { readFileSync } from 'node:fs'
 const cargoToml = readFileSync(new URL('../../Cargo.toml', import.meta.url), 'utf8')
 const appVersion = (cargoToml.match(/^\s*version\s*=\s*"([^"]+)"/m)?.[1] ?? '0.4.2').replace('+', '.')
 
-const SITE_URL = 'https://mrkamil404.github.io/DZWorldEditor'
+const SITE_URL = 'https://gallenteprot.github.io/DZWorldEditor'
 const OG_IMAGE = `${SITE_URL}/og-preview.jpg`
 const DEFAULT_DESC = 'A complete DayZ map editor in one program. Shape terrain, paint surfaces, place objects, draw roads, generate forests and rivers, edit missions, and build maps.'
 
 const pageDescriptions: Record<string, string> = {
   'index.md': DEFAULT_DESC,
-  'guide.md': 'Complete guide to DZ World Editor: interface layout, 3D and 2D views, tools, map config, map check, and one-click PBO build and play.',
+  'guide.md': 'Complete guide to DayZ World Craft: interface layout, 3D and 2D views, tools, map config, map check, and one-click PBO build and play.',
   'real-places.md': 'Generate a playable DayZ map from any real place on Earth using satellite orthophotos, elevation data, and OpenStreetMap — no API key needed.',
   'objects.md': 'Place, find, snap objects to each other, rotate, scale, and brush DayZ models from your P:\\ drive, paint forests with the Forest brush, build prefabs, and lay rows of walls and fences.',
   'terrain.md': 'Non-destructive DayZ terrain sculpting: brushes, terrain holes, procedural heightmaps, hydraulic and thermal erosion, terraces, and terrain stamps.',
@@ -22,24 +22,24 @@ const pageDescriptions: Record<string, string> = {
   'generators.md': 'Use built-in procedural generators for forests, rivers, ponds, coasts, fields, settlements, fences, and power lines, and share .dzwelib packages.',
   'team-work.md': 'Collaborate on a DayZ map with a team using visual diff previews, object ownership, and ordered patch merges through a shared folder.',
   'mission-editor.md': 'Edit DayZ server mission Central Economy files (types.xml, events.xml, spawns) and 3D loot points for mapgroupproto.xml directly on the map.',
-  'changelog.md': 'Release history and changelog for DZ World Editor — new features, improvements, and bug fixes for DayZ map creators.',
+  'changelog.md': 'Release history and changelog for DayZ World Craft — new features, improvements, and bug fixes for DayZ map creators.',
 }
 
 const softwareJsonLd = JSON.stringify({
   '@context': 'https://schema.org',
   '@type': 'SoftwareApplication',
-  name: 'DZ World Editor',
+  name: 'DayZ World Craft',
   applicationCategory: 'DesignApplication',
-  operatingSystem: 'Windows 10, Windows 11',
+  operatingSystem: 'Windows 10, Windows 11, Linux',
   softwareVersion: appVersion,
   description: DEFAULT_DESC,
   url: `${SITE_URL}/`,
-  downloadUrl: 'https://github.com/MrKamil404/DZWorldEditor/releases/latest',
+  downloadUrl: 'https://github.com/GallenteProt/DZWorldEditor/releases',
   screenshot: OG_IMAGE,
   author: {
     '@type': 'Person',
-    name: 'MrKamil404',
-    url: 'https://github.com/MrKamil404',
+    name: 'GallenteProt',
+    url: 'https://github.com/GallenteProt',
   },
   offers: {
     '@type': 'Offer',
@@ -49,7 +49,7 @@ const softwareJsonLd = JSON.stringify({
 })
 
 export default defineConfig({
-  title: 'DZ World Editor',
+  title: 'DayZ World Craft',
   description: DEFAULT_DESC,
   base: '/DZWorldEditor/',
   srcDir: '../docs',
@@ -76,8 +76,8 @@ export default defineConfig({
       .replace(/\.md$/, '')
     const canonicalUrl = slug ? `${SITE_URL}/${slug}` : `${SITE_URL}/`
     const title = pageData.relativePath === 'index.md'
-      ? 'DZ World Editor — DayZ Map Editor'
-      : `${pageData.title} | DZ World Editor`
+      ? 'DayZ World Craft — DayZ Map Editor'
+      : `${pageData.title} | DayZ World Craft`
     const description = pageData.description || DEFAULT_DESC
 
     const head: Array<[string, Record<string, string>, string?]> = [
@@ -121,7 +121,7 @@ export default defineConfig({
             if (hrefIdx < 0) continue
             const href = child.attrs![hrefIdx][1]
             if (href === '../README.md') {
-              child.attrs![hrefIdx][1] = 'https://github.com/MrKamil404/DZWorldEditor#building-a-map'
+              child.attrs![hrefIdx][1] = 'https://github.com/GallenteProt/DZWorldEditor#building-a-map'
             } else if (href.startsWith('docs/') && href.endsWith('.md')) {
               child.attrs![hrefIdx][1] = './' + href.slice('docs/'.length)
             }
@@ -136,12 +136,12 @@ export default defineConfig({
     ['meta', { name: 'theme-color', content: '#1a1a1a' }],
     ['meta', { name: 'google-site-verification', content: 'o9xwHng4X7ljkIfQuvXpu2GYxG9mPpwU2LKOptXAPJ0' }],
     ['meta', { property: 'og:type', content: 'website' }],
-    ['meta', { property: 'og:site_name', content: 'DZ World Editor' }],
+    ['meta', { property: 'og:site_name', content: 'DayZ World Craft' }],
   ],
 
   themeConfig: {
     logo: '/favicon.ico',
-    siteTitle: 'DZ World Editor',
+    siteTitle: 'DayZ World Craft',
 
     nav: [
       { text: 'Guide', link: '/guide' },
@@ -150,7 +150,7 @@ export default defineConfig({
       { text: 'Changelog', link: '/changelog' },
       {
         text: 'Download',
-        link: 'https://github.com/MrKamil404/DZWorldEditor/releases/latest',
+        link: 'https://github.com/GallenteProt/DZWorldEditor/releases',
       },
     ],
 
@@ -187,7 +187,7 @@ export default defineConfig({
           { text: 'Changelog', link: '/changelog' },
           {
             text: 'Latest Release',
-            link: 'https://github.com/MrKamil404/DZWorldEditor/releases/latest',
+            link: 'https://github.com/GallenteProt/DZWorldEditor/releases',
           },
           {
             text: 'Support the Project',
@@ -198,7 +198,7 @@ export default defineConfig({
     ],
 
     socialLinks: [
-      { icon: 'github', link: 'https://github.com/MrKamil404/DZWorldEditor' },
+      { icon: 'github', link: 'https://github.com/GallenteProt/DZWorldEditor' },
     ],
 
     search: {
@@ -214,7 +214,7 @@ export default defineConfig({
     },
 
     editLink: {
-      pattern: 'https://github.com/MrKamil404/DZWorldEditor/edit/main/docs/:path',
+      pattern: 'https://github.com/GallenteProt/DZWorldEditor/edit/main/docs/:path',
       text: 'Edit this page on GitHub',
     },
 

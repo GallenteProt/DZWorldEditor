@@ -117,6 +117,13 @@ Binarised worlds (`OPRW`) cannot be opened.
 
 `File > Export` writes the same parts back out for Terrain Builder, and the server mission when the project has one.
 
+**Mods of the map.** A map whose objects come from mods can link them once in
+**Project settings > General > Linked mods**: pick the `@Mod` folder (or its `Addons`) or single
+`.pbo` files, and their models, textures and materials are found from then on without unpacking
+anything by hand. The list is saved in the project. A `NaN` transform that DayZ Editor sometimes
+writes into a mapping is skipped and counted, rather than failing the whole file. See
+[Asset runtime](docs/ASSET_RUNTIME.md#linked-mod-assets).
+
 ## Building a map
 
 **Build** (F7) exports the map to `P:\<map id>` and binarises its `world`, `data` and `navmesh` folders with AddonBuilder,
@@ -135,6 +142,9 @@ latitude and longitude, the grid of the in-game map and the scenes behind the ma
 
 The navmesh is prepared separately with `Build > Generate navmesh`: the editor starts the data server and NavMeshGenerator,
 and the mesh is generated and saved as `navmesh.nm` in that tool. Without a navmesh the map runs, but AI does not walk.
+
+A map whose models come from mods needs those mods beside it on the server. Link them in the project so the editor
+and the build find every model, and add them to the launch mods when you test the map in game.
 
 ## Backups
 
@@ -160,6 +170,26 @@ The Windows output is `target/release/DZWorldEditor.exe`. The Linux output is `t
 ```bash
 cargo test --workspace --release
 ```
+
+The real-asset tests read models from `P:\dz` and skip a model they cannot read: a full DayZ
+install keeps those binarised (`ODOL`), and only an unpacked source tree has the MLOD they write
+back. Set `DZWE_WORK_DRIVE` to another folder if `P:` is not the work drive.
+
+### Headless map copy
+
+`crates/dz-core/examples/world_craft_real.rs` does the whole job of a modded map without the
+window: it copies a map, links the PBOs of mod folders, imports a DayZ Editor mapping into a layer
+of its own, drops objects whose model is on no disk, saves the project, exports the WRP and packs
+the PBOs with AddonBuilder. It writes to the same `linked-pbos` cache as the editor and falls back
+to `D:\DayZ` when `P:` is not mounted.
+
+```bash
+cargo run -p dz-core --example world_craft_real -- <source folder> <project folder> <mapping.dze> <mod folder>...
+```
+
+`<source folder>` is an unpacked map (`heightmap.asc`, `layers.cfg`, the built `*.wrp`); the size
+of the map comes from the WRP, so a `source.pbo` that ships a flat placeholder heightmap at another
+scale still gives the right map size.
 
 ## Adding a language
 

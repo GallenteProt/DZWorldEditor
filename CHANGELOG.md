@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.1
+
+### New
+
+- **Binary DayZ Editor mappings.** EditorBinned files (versions 1 to 8) are read with the record layouts of `EditorSaveData`, `EditorObjectData`, `EditorDeletedObjectData` and `EditorCameraTrackData`, and both vector encodings. Text DZE and Object Spawner JSON use the same placement pipeline.
+- **Mapping files import into separate layers.** The flat map wizard keeps absolute height, orientation and scale. The import summary reports EditorOnly entries, source-world deletions, unavailable models and runtime features that cannot be baked into a static WRP.
+- **The editor opens without an activation key.** The updater verifies SHA-256 in Rust and keeps the previous executable as `.old`.
+- Windows and Linux packages include the GPL license and upstream NOTICE.
+
+### Fixed
+
+- A binary EditorBinned file was rejected as soon as it held camera tracks; the trailing count after the deletions is now read.
+- The ordinary import lost the file's own layer when it moved objects into the project.
+
 ## 0.7.2
 
 ### New

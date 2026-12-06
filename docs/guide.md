@@ -163,6 +163,12 @@ Generators for forests, water, fields, settlements, fences and more, and the Con
   **Land cells per tile** sets how much ground one satellite and mask tile covers. **Auto** picks
   tiles about as big as those of the vanilla maps; a map imported with a fine land grid gets
   bigger tiles, as a WRP can name at most 65534 terrain materials.
+* **Linked mods**, in **Project settings > General**: the mod folders and single PBO files whose
+  models the map uses. A mod folder may be the `@Mod` folder or its `Addons`; each PBO in it is
+  unpacked once into a local cache with DayZ Tools `BankRev` and its models, textures and materials
+  are found from then on. The list is saved in the project, so it comes back when the map is
+  opened. The work drive keeps priority, so a linked mod cannot replace a vanilla model. See
+  [Asset runtime](ASSET_RUNTIME.md#linked-mod-assets).
 * **Map config**: the `CfgWorlds` entry written to `config.cpp`: the name the game shows, the world
   the map is built on, the sea and waves, atmosphere and sky, ambient sound map, navmesh settings,
   terrain blending and clutter, the map centre, latitude and longitude, the grid of the in-game map,
