@@ -69,7 +69,7 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Tab; 7] = [Tab::Viewport, Tab::Tools, Tab::Outliner, Tab::Details, Tab::Content, Tab::Output, Tab::Build];
+    pub const ALL: [Tab; 5] = [Tab::Viewport, Tab::Tools, Tab::Outliner, Tab::Content, Tab::Output];
     pub fn name(self) -> &'static str {
         match self {
             Tab::Viewport => "Viewport",
@@ -100,7 +100,6 @@ impl Tab {
         match self {
             Tab::Content => Some(BottomTab::Content),
             Tab::Output => Some(BottomTab::Output),
-            Tab::Build => Some(BottomTab::Build),
             _ => None,
         }
     }
@@ -108,7 +107,6 @@ impl Tab {
         match b {
             BottomTab::Content => Tab::Content,
             BottomTab::Output => Tab::Output,
-            BottomTab::Build => Tab::Build,
         }
     }
 }
@@ -140,7 +138,14 @@ impl Default for Layout {
 
 fn lenient_dock<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<DockState<Tab>>, D::Error> {
     let v = serde_json::Value::deserialize(d)?;
-    Ok(serde_json::from_value::<DockState<Tab>>(v).ok().filter(valid))
+    Ok(serde_json::from_value::<DockState<Tab>>(v).ok().and_then(|mut layout| {
+        for tab in [Tab::Build, Tab::Details] {
+            while let Some(location) = layout.find_tab(&tab) {
+                layout.remove_tab(location);
+            }
+        }
+        valid(&layout).then_some(layout)
+    }))
 }
 
 /// The layout as saved. Panels and splits not drawn yet have endless rectangles, which JSON
@@ -208,8 +213,8 @@ pub fn default_dock(old: &Layout) -> DockState<Tab> {
         if !rest.is_empty() { tree.split_below(node, 0.42, rest); }
     };
     side(old.tools, vec![Tab::Tools], false);
-    side(old.scene, vec![Tab::Outliner, Tab::Details], true);
-    side(old.content, vec![Tab::Content, Tab::Output, Tab::Build], false);
+    side(old.scene, vec![Tab::Outliner], true);
+    side(old.content, vec![Tab::Content, Tab::Output], false);
     if !bottom.is_empty() { tree.split_below(centre, 0.70, bottom); }
     for w in windows { s.add_window(w); }
     s
@@ -222,8 +227,8 @@ fn show_tab(s: &mut DockState<Tab>, tab: Tab) {
         return;
     }
     let neighbours: &[Tab] = match tab {
-        Tab::Content | Tab::Output | Tab::Build => &[Tab::Content, Tab::Output, Tab::Build],
-        Tab::Outliner | Tab::Details => &[Tab::Details, Tab::Outliner],
+        Tab::Content | Tab::Output | Tab::Build => &[Tab::Content, Tab::Output],
+        Tab::Outliner | Tab::Details => &[Tab::Outliner],
         _ => &[],
     };
     let tree = s.main_surface_mut();
@@ -296,8 +301,8 @@ impl egui_dock::TabViewer for Viewer<'_> {
         // tools run their bars from edge to edge.
         let margin = match tab {
             Tab::Viewport | Tab::Tools => return None,
-            Tab::Outliner => egui::Margin::symmetric(4, 2),
-            Tab::Details => egui::Margin::symmetric(6, 4),
+            Tab::Outliner => egui::Margin::symmetric(6, 4),
+            Tab::Details | Tab::Content => egui::Margin::same(6),
             _ => egui::Margin::same(4),
         };
         let mut s = global.clone();
@@ -331,7 +336,7 @@ fn tab_ui(app: &mut App, ui: &mut egui::Ui, tab: Tab) {
             app.log_seen = app.log.len();
             crate::panels::output_log(app, ui);
         }
-        Tab::Build => crate::panels::build_tab(app, ui),
+        Tab::Build => {}
     }
 }
 
@@ -340,7 +345,7 @@ fn tab_ui(app: &mut App, ui: &mut egui::Ui, tab: Tab) {
 pub fn docked(app: &mut App, ctx: &egui::Context) {
     // A copy, so that the settings saved by a panel while it is drawn still hold the layout.
     let mut state = app.settings.layout.dock.clone().unwrap_or_else(|| default_dock(&app.settings.layout));
-    // A tab of the bottom asked for elsewhere (a build shows the Build tab) comes to the front.
+    // A tab of the bottom asked for elsewhere (a build opens the terminal) comes to the front.
     let asked = egui::Id::new("dock_bottom_asked");
     if ctx.data(|d| d.get_temp::<BottomTab>(asked)) != Some(app.bottom) {
         show_tab(&mut state, Tab::of_bottom(app.bottom));
@@ -602,8 +607,8 @@ mod tests {
     fn panels_an_older_version_had_elsewhere_start_there() {
         let old = Layout { tools: Dock::Right, scene: Dock::Window, content: Dock::Hidden, ..Default::default() };
         let s = default_dock(&old);
-        assert_eq!(tabs(&s), vec![Tab::Viewport, Tab::Tools, Tab::Outliner, Tab::Details]);
-        assert_eq!(s.surfaces_count(), 2, "the outliner and details float in a window");
+        assert_eq!(tabs(&s), vec![Tab::Viewport, Tab::Tools, Tab::Outliner]);
+        assert_eq!(s.surfaces_count(), 2, "the outliner floats in a window");
     }
 
     #[test]
@@ -620,11 +625,22 @@ mod tests {
         let back: Layout = serde_json::from_value(saved.clone()).unwrap();
         assert_eq!(back.dock.as_ref().map(tabs), Some(Tab::ALL.to_vec()));
         // A newer version's tab, unknown here.
-        let text = saved["dock"].to_string().replacen("\"Build\"", "\"Profiler\"", 1);
+        let text = saved["dock"].to_string().replacen("\"Output\"", "\"Profiler\"", 1);
         saved["dock"] = serde_json::from_str(&text).unwrap();
         let back: Layout = serde_json::from_value(saved).unwrap();
         assert!(back.dock.is_none());
         assert_eq!(back.generation, 5);
+    }
+
+    #[test]
+    fn a_saved_layout_drops_tabs_that_now_open_as_windows() {
+        let mut layout = default_dock(&Layout::default());
+        let tree = layout.main_surface_mut();
+        tree.push_to_focused_leaf(Tab::Build);
+        tree.push_to_focused_leaf(Tab::Details);
+        let encoded = serde_json::to_string(&Layout { dock: Some(layout), ..Default::default() }).unwrap();
+        let decoded: Layout = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(tabs(decoded.dock.as_ref().unwrap()), Tab::ALL.to_vec());
     }
 
     #[test]

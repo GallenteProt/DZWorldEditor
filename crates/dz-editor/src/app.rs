@@ -118,7 +118,6 @@ pub enum ViewMode {
 pub enum BottomTab {
     Content,
     Output,
-    Build,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -397,6 +396,7 @@ pub enum Dialog {
     RoadCatalog,
     NewProject(NewProject),
     Settings,
+    Build,
     ProjectSettings,
     MapConfig,
     About,
@@ -571,6 +571,7 @@ pub struct App {
     pub hole_before: Option<dz_core::holes::Holes>,
     pub holes_seen: u32,
     pub bottom: BottomTab,
+    pub details_open: bool,
 
     pub sculpt: SculptSettings,
     pub paint: PaintSettings,
@@ -800,8 +801,8 @@ impl App {
             doc: None, renderer: Default::default(), layer_rx: None, layer_averages: Vec::new(), map_cfg_assets_key: Default::default(), map_cfg_assets_rx: None, map_cfg_asset_status: Default::default(), map_cfg_ocean_nice: None, map_cfg_ocean_storm: None, check: Default::default(), shown_game_surfaces: false, goto: Default::default(), find: Default::default(), bulk: Default::default(), palette: Default::default(), asked_action: None, measure: Default::default(), stamps: Default::default(), time_of_day: 10.0, overcast: 0.2, flow_key: 0, flow_at: None, density_rev: u64::MAX, layer_thumbs: Vec::new(),
             road_catalog: Arc::new(Vec::new()), road_families: Vec::new(), road_rx: None,
             mode: Mode::Select, gizmo: Gizmo::Move, gizmo_local: false, view_mode: ViewMode::Perspective,
-            shading3: Shading::Lit, shading2: Shading::Lit, wireframe: false, show_objects: true, show_grass: true, show_proxies: false, proxies: Default::default(), show_shadows: true, surface_catalog, step_sounds, surface_edit: None, material_edit: None, last_click: None, clutter_layers: Vec::new(), clutter_models: Vec::new(), show_water: true, show_lines: true, show_road_markers: true,
-            show_land_grid: false, show_tile_grid: false, show_contours: false, synthetic_modifiers: Default::default(), view_hovered: false, view_hovered_last: false, brushes: crate::brushes::load_all(), contour_interval: 10.0, camera_under: false, select_whole: true, whole: None, road_guard: (u64::MAX, 0), hole_tool: false, hole_radius: 2.0, hole_before: None, holes_seen: 0, bottom: BottomTab::Content,
+            shading3: Shading::Lit, shading2: Shading::Lit, wireframe: false, show_objects: true, show_grass: true, show_proxies: true, proxies: Default::default(), show_shadows: true, surface_catalog, step_sounds, surface_edit: None, material_edit: None, last_click: None, clutter_layers: Vec::new(), clutter_models: Vec::new(), show_water: true, show_lines: true, show_road_markers: true,
+            show_land_grid: false, show_tile_grid: false, show_contours: false, synthetic_modifiers: Default::default(), view_hovered: false, view_hovered_last: false, brushes: crate::brushes::load_all(), contour_interval: 10.0, camera_under: false, select_whole: true, whole: None, road_guard: (u64::MAX, 0), hole_tool: false, hole_radius: 2.0, hole_before: None, holes_seen: 0, bottom: BottomTab::Content, details_open: false,
             sculpt: SculptSettings { tool: SculptTool::Raise, radius: 60.0, falloff: 0.6, strength: 10.0, shape: Default::default(), noise: 0.0, picture: None, spray: false, spray_density: 0.08, height: None, erode: 0.3, deposit: 0.3, talus: 35.0, resize_size: 2048, resize_smooth: true, resize_confirm: false },
             ground: Default::default(),
             paint: PaintSettings { layer: 0, radius: 15.0, scatter: 0.3, shape: Default::default(), picture: None, spray: false, spray_density: 0.08, only_on: None, conditions: Default::default(), picking: false, into_modifier: true, target: None },
@@ -1892,13 +1893,15 @@ impl App {
     /// surfaces, then those of the game.
     pub fn reload_clutter(&mut self) {
         let Some(doc) = &self.doc else { return };
-        let cat = &self.surface_catalog;
-        let own = &doc.world.meta.config.surfaces;
+        let cfg = &doc.world.meta.config;
+        let mut cat = std::borrow::Cow::Borrowed(self.surface_catalog.as_ref());
+        if !cfg.extra_file.is_empty() { cat.to_mut().add_config(&cfg.extra_file); }
+        if !cfg.extra_world.is_empty() { cat.to_mut().add_world_clutter(&cfg.extra_world); }
         // Models keep their index: the loaded meshes are found by it.
         let mut models: Vec<String> = std::mem::take(&mut self.clutter_models);
         self.clutter_layers = doc.world.layers.iter().map(|l| {
             let mut sum = 0.0;
-            dz_core::surfaces::clutter_of(&l.texture, own, cat).into_iter().filter_map(|(name, p)| {
+            dz_core::surfaces::clutter_of(&l.texture, &cfg.surfaces, &cat).into_iter().filter_map(|(name, p)| {
                 sum += p;
                 let kind = cat.clutter_kind(&name)?;
                 let i = models.iter().position(|m| *m == kind.model).unwrap_or_else(|| {
@@ -4017,7 +4020,7 @@ impl App {
     pub fn export_map(&mut self, source: bool) {
         let Some(doc) = &self.doc else { return };
         let (w, db, opts) = (doc.world.clone(), self.db.clone(), self.export_options(source));
-        self.bottom = BottomTab::Build;
+        self.bottom = BottomTab::Output;
         self.spawn(t("Exporting map"), move |job| {
             let r = dz_core::export::run(&w, &db, &opts, job)?;
             Ok(Box::new(move |app: &mut App| app.report(r)) as Finish)
@@ -4048,8 +4051,13 @@ impl App {
             return;
         }
         let (w, db, opts, paths) = (doc.world.clone(), self.db.clone(), self.export_options(false), self.settings.tools.clone());
-        let (client, mods) = (self.settings.with_client, self.settings.extra_mods.clone());
-        self.bottom = BottomTab::Build;
+        let client = self.settings.with_client;
+        let mods = if run {
+            dz_core::build::play_mods(doc.dir.as_deref(), &w.meta.asset_sources, &self.settings.extra_mods)
+        } else {
+            String::new()
+        };
+        self.bottom = BottomTab::Output;
         self.spawn(if run { t("Building and starting map") } else { t("Building map") }, move |job| {
             let report = dz_core::export::run(&w, &db, &opts, job)?;
             let id = w.meta.map_id.clone();
@@ -4096,7 +4104,7 @@ impl App {
         let id = doc.world.meta.map_id.clone();
         let spawn = doc.world.meta.spawn;
         let session = data_dir().join("session").join(&id);
-        self.bottom = BottomTab::Build;
+        self.bottom = BottomTab::Output;
         self.spawn(t("Starting navmesh tools"), move |job| {
             if let Some(source) = dz_core::build::native_navmesh_source()? {
                 let output = dz_core::build::generate_native_navmesh(&paths, &id, &source, job)?;

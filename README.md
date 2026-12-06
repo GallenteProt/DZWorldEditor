@@ -119,23 +119,24 @@ Binarised worlds (`OPRW`) cannot be opened.
 
 **Mods of the map.** A map whose objects come from mods can link them once in
 **Project settings > General > Linked mods**: pick the `@Mod` folder (or its `Addons`) or single
-`.pbo` files, and their models, textures and materials are found from then on without unpacking
-anything by hand. The list is saved in the project. A `NaN` transform that DayZ Editor sometimes
+`.pbo` files, and their models, textures and materials are available in the editor. AddonBuilder
+also needs the referenced PBO contents under their original prefixes on the work drive. The
+list is saved in the project. A `NaN` transform that DayZ Editor sometimes
 writes into a mapping is skipped and counted, rather than failing the whole file. See
 [Asset runtime](docs/ASSET_RUNTIME.md#linked-mod-assets).
 
 ## Building a map
 
-**Build** (F7) exports the map to `P:\<map id>` and binarises its `world`, `data` and `navmesh` folders with AddonBuilder,
+Open the **Build** dialog from the toolbar or with F7. **Build PBO** exports the map to `P:\<map id>` and binarises its `world`, `data` and `navmesh` folders with AddonBuilder,
 one PBO each, into `P:\Mods\@<map id>\Addons`. The map's own surfaces go into `surfaces.pbo` and its own Central Economy
 (the project's mission) into `ce.pbo`. Generated roads, bridges and tunnels get PBOs of their own (`generated_roads`,
 `generated_bridges`, `generated_tunnels`). Anything else in the folder belongs to your mod and is left alone.
 
-On the Build tab, **Also built into the mod** adds other folders of the work drive, such as your own buildings: each
+In the Build dialog, **Also built into the mod** adds other folders of the work drive, such as your own buildings: each
 becomes a PBO of its own, binarised or packed as it is. **Signing** signs the PBOs with a `.biprivatekey` made with
 DSUtils, and copies the public key into `Keys` of the mod.
 
-**Play** (F5) also creates a test mission, or uses the project's own mission, and starts a `DayZDiag` server and client. Additional mod folders can be added on the Build tab.
+**Play** (F5) also creates a test mission, or uses the project's own mission, and starts a `DayZDiag` server and client. It loads additional mod folders from the Build dialog and the project's linked mods that have an `Addons` folder. A loose linked PBO provides editor assets and needs an `Addons` folder to load in DayZ.
 
 `File > Map config` sets the world config written to `config.cpp`: the name the game shows, the world it is built on,
 latitude and longitude, the grid of the in-game map and the scenes behind the main menu, which can be taken from the 3D camera.
@@ -177,25 +178,25 @@ back. Set `DZWE_WORK_DRIVE` to another folder if `P:` is not the work drive.
 
 ### Headless map copy
 
-`crates/dz-core/examples/world_craft_real.rs` does the whole job of a modded map without the
-window: it copies a map, links the PBOs of mod folders, imports a DayZ Editor mapping into a layer
-of its own, drops objects whose model is on no disk, saves the project, exports the WRP and packs
-the PBOs with AddonBuilder. It writes to the same `linked-pbos` cache as the editor and falls back
-to `D:\DayZ` when `P:` is not mounted.
+`crates/dz-core/examples/world_craft_real.rs` imports a DayZ Editor mapping into its own layer,
+saves a project, exports the WRP and packs the PBOs with AddonBuilder. It uses the editor's
+`linked-pbos` cache. Import checks and PBO build failures produce a nonzero exit code.
 
 ```bash
-cargo run -p dz-core --example world_craft_real -- <source folder> <project folder> <mapping.dze> <mod folder>...
+cargo run -p dz-core --example world_craft_real -- <source or project folder> <output folder> <mapping.dze> [mod folder ...] [--map-id ID]
 ```
 
-`<source folder>` is an unpacked map (`heightmap.asc`, `layers.cfg`, the built `*.wrp`); the size
-of the map comes from the WRP, so a `source.pbo` that ships a flat placeholder heightmap at another
-scale still gives the right map size.
+Use a project folder to carry its map settings, surfaces and build folders into the output project.
+For an unpacked terrain source (`heightmap.asc`, `layers.cfg` and a built WRP), the WRP determines
+the terrain's size. Pass `--map-id ID` to build under a separate world class and output folder on
+the work drive. To accept missing models deliberately, repeat `--skip-missing-model <P3D path>`
+for each path. `--skip-broken-placements` accepts records whose transforms cannot be imported.
 
 ## Adding a language
 
 The editor uses a supported system language when available and English otherwise. A file `lang/<code>.json` in the editor's data folder, of the form
-`{"__name__": "Language name", "File": "Translation"}` appears in the Language menu without rebuilding the program.
-`Language > Open language folder` opens that folder.
+`{"__name__": "Language name", "File": "Translation"}` appears under **Settings → Display → Interface language** without rebuilding the program.
+**Open language folder** on the same page opens that folder.
 
 ## Releases
 

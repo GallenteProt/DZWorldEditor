@@ -312,16 +312,27 @@ impl SurfaceCatalog {
             }
         }
         if let Some(clutter) = root.class("CfgWorlds").and_then(|w| w.class("CAWorld")).and_then(|w| w.class("Clutter")) {
-            for c in &clutter.classes {
-                let Some(model) = c.text("model") else { continue };
-                let model = model.replace('/', "\\").to_ascii_lowercase();
-                let model = if model.ends_with(".p3d") { model } else { format!("{model}.p3d") };
-                let n = |k: &str, d: f32| c.text(k).and_then(|t| t.parse().ok()).unwrap_or(d);
-                let kind = ClutterKind { name: c.name.clone(), model, scale: [n("scaleMin", 0.8), n("scaleMax", 1.2)] };
-                match self.clutter.iter_mut().find(|k| k.name.eq_ignore_ascii_case(&c.name)) {
-                    Some(old) => *old = kind,
-                    None => self.clutter.push(kind),
-                }
+            self.add_clutter(clutter);
+        }
+    }
+
+    /// Reads the Clutter class from the extra statements inside a project's world class.
+    pub fn add_world_clutter(&mut self, text: &str) {
+        if let Some(clutter) = parse(text).class("Clutter") {
+            self.add_clutter(clutter);
+        }
+    }
+
+    fn add_clutter(&mut self, clutter: &Node) {
+        for c in &clutter.classes {
+            let Some(model) = c.text("model") else { continue };
+            let model = model.replace('/', "\\").trim_start_matches('\\').to_ascii_lowercase();
+            let model = if model.ends_with(".p3d") { model } else { format!("{model}.p3d") };
+            let n = |k: &str, d: f32| c.text(k).and_then(|t| t.parse().ok()).unwrap_or(d);
+            let kind = ClutterKind { name: c.name.clone(), model, scale: [n("scaleMin", 0.8), n("scaleMax", 1.2)] };
+            match self.clutter.iter_mut().find(|k| k.name.eq_ignore_ascii_case(&c.name)) {
+                Some(old) => *old = kind,
+                None => self.clutter.push(kind),
             }
         }
     }
@@ -870,6 +881,23 @@ pub fn check_layers(root: &Path, map_id: &str, layers: &[crate::world::SurfaceLa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_project_world_class_can_define_its_own_clutter_models() {
+        let mut cat = SurfaceCatalog::default();
+        cat.add_config(r#"
+            class CfgSurfaces { class Snow { files="snow*"; character="Snow"; }; };
+            class CfgSurfaceCharacters { class Snow { names[]={"Drift"}; probability[]={0.75}; }; };
+        "#);
+        cat.add_world_clutter(r#"
+            class DefaultClutter;
+            class Clutter { class Drift: DefaultClutter { model="\Map\data\drift.p3d"; scaleMin=0.9; scaleMax=1.2; }; };
+        "#);
+        assert_eq!(clutter_of("map\\data\\snow_ca.paa", &[], &cat), vec![("Drift".to_owned(), 0.75)]);
+        let kind = cat.clutter_kind("Drift").unwrap();
+        assert_eq!(kind.model, "map\\data\\drift.p3d");
+        assert_eq!(kind.scale, [0.9, 1.2]);
+    }
 
     #[test]
     fn a_maps_own_cfgsurfaces_become_surfaces_of_the_project() {

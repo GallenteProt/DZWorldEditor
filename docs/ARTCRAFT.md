@@ -4,7 +4,7 @@ Source: [craft-libs ArtCraft theme](https://github.com/storytold/craft-libs/blob
 
 DZWorldEditor uses egui 0.31.1 and egui_dock 0.16. Craft UI uses egui 0.37 with patched egui/winit and Rust 1.95. Do not mix widget types or replace the renderer/docking tree in this phase.
 
-Dark/light World Craft presets map source surface, text, border, hover and selection tokens to the existing Palette. Some values are adapted for contrast and existing widget semantics. Existing themes, custom accent selection and docking remain intact.
+The World Craft Light preset maps source surface, text, border, hover and selection tokens to the existing Palette. Some values are adapted for contrast and existing widget semantics. The dark World Craft preset uses a slate-blue palette designed for the map editor.
 
 Linux: Windows registry FFI is now target-gated; the non-Windows fallback reports no registry accent and dark appearance. Native OS theme detection is not yet implemented.
 

@@ -163,6 +163,40 @@ pub fn mod_folder(paths: &ToolPaths, id: &str) -> PathBuf {
     paths.work_drive.join("Mods").join(format!("@{id}"))
 }
 
+/// Resolve project asset sources that belong to a loadable DayZ mod. A loose PBO can
+/// provide editor assets, but DayZ's `-mod` argument needs a folder containing Addons.
+pub fn play_mods(project: Option<&Path>, sources: &[PathBuf], extra: &str) -> String {
+    let mut mods: Vec<PathBuf> = Vec::new();
+    let identity = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
+    let mut seen = Vec::new();
+    let mut add = |path: PathBuf| {
+        let key = identity(&path);
+        if !seen.iter().any(|p: &PathBuf| if cfg!(windows) {
+            p.to_string_lossy().eq_ignore_ascii_case(&key.to_string_lossy())
+        } else {
+            *p == key
+        }) {
+            seen.push(key);
+            mods.push(path);
+        }
+    };
+    for path in extra.split(';').map(str::trim).filter(|path| !path.is_empty()) {
+        add(PathBuf::from(path));
+    }
+    for source in sources {
+        let full = project.map_or_else(|| source.clone(), |dir| dir.join(source));
+        let folder = if full.is_file() { full.parent().unwrap_or(&full) } else { &full };
+        if folder.join("Addons").is_dir() {
+            add(folder.to_owned());
+        } else if let Some(parent) = folder.parent().filter(|p| p.join("Addons").is_dir()) {
+            if folder.file_name().is_some_and(|name| name.eq_ignore_ascii_case("Addons")) {
+                add(parent.to_owned());
+            }
+        }
+    }
+    mods.iter().map(|path| path.to_string_lossy()).collect::<Vec<_>>().join(";")
+}
+
 /// Folders of the export packed each into a PBO of its own; `surfaces` holds the map's own
 /// and changed surfaces (CfgSurfaces) when it has any. The generated roads have folders of
 /// their own beside these (`road_net::packing`).
@@ -261,6 +295,18 @@ pub fn build_pbo(paths: &ToolPaths, id: &str, extra: &[BuildFolder], job: &Job) 
     ensure!(paths.binarize().is_file(), "Binarize.exe not found");
     let root = paths.work_drive.join(id);
     ensure!(root.join("world").is_dir(), "Export the map first: {} does not exist", root.join("world").display());
+    let wrp_path = root.join("world").join(format!("{}.wrp", id.to_ascii_lowercase()));
+    if wrp_path.is_file() {
+        let bytes = std::fs::read(&wrp_path)?;
+        if !bytes.starts_with(b"OPRW") {
+            let wrp = crate::wrp::Wrp::parse(&bytes).with_context(|| format!("Reading {}", wrp_path.display()))?;
+            let db = crate::model_info::ModelDb::new(&paths.work_drive);
+            let models: std::collections::BTreeSet<_> = wrp.objects.iter().map(|object| &object.model).collect();
+            let missing: Vec<_> = models.into_iter().filter(|model| !db.file(model).is_file()).collect();
+            let examples = missing.iter().take(8).map(|model| model.as_str()).collect::<Vec<_>>().join(", ");
+            ensure!(missing.is_empty(), "Binarize needs {} WRP models under their PBO prefixes on {}. Mount the linked assets on the work drive before building: {examples}", missing.len(), paths.work_drive.display());
+        }
+    }
     let mod_dir = mod_folder(paths, id);
     std::fs::create_dir_all(&mod_dir)?;
     let live = mod_dir.join("Addons");
@@ -694,6 +740,20 @@ pub fn launch_navmesh(paths: &ToolPaths, id: &str, session_dir: &Path, job: &Job
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn play_resolves_linked_addons_to_mod_folders_and_keeps_additional_mods() -> Result<()> {
+        let project = tempfile::tempdir()?;
+        let mod_dir = project.path().join("@Assets");
+        let addons = mod_dir.join("Addons");
+        std::fs::create_dir_all(&addons)?;
+        std::fs::write(addons.join("objects.pbo"), [])?;
+        std::fs::write(project.path().join("loose.pbo"), [])?;
+        let sources = ["@Assets/Addons/objects.pbo", "@Assets/Addons", "@Assets", "loose.pbo"].map(PathBuf::from);
+        let extra = format!("{};@Manual", mod_dir.display());
+        assert_eq!(play_mods(Some(project.path()), &sources, &extra), format!("{};@Manual", mod_dir.display()));
+        Ok(())
+    }
     #[test]
     fn publish_preserves_unrelated_files_and_removes_stale_signatures() {
         let d = tempfile::tempdir().unwrap();

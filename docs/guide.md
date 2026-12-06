@@ -167,7 +167,8 @@ Generators for forests, water, fields, settlements, fences and more, and the Con
   models the map uses. A mod folder may be the `@Mod` folder or its `Addons`; each PBO in it is
   unpacked once into a local cache with DayZ Tools `BankRev` and its models, textures and materials
   are found from then on. The list is saved in the project, so it comes back when the map is
-  opened. The work drive keeps priority, so a linked mod cannot replace a vanilla model. See
+  opened. **Play** also loads the enclosing mods for these sources when they have an `Addons`
+  directory. The work drive keeps priority, so a linked mod cannot replace a vanilla model. See
   [Asset runtime](ASSET_RUNTIME.md#linked-mod-assets).
 * **Map config**: the `CfgWorlds` entry written to `config.cpp`: the name the game shows, the world
   the map is built on, the sea and waves, atmosphere and sky, ambient sound map, navmesh settings,
@@ -198,7 +199,7 @@ is drawn on the map (gizmos, outlines, labels) keeps its colours in every theme.
 ### Build
 
 * **Export files for the PBO**, or **with Terrain Builder sources** as well.
-* **Build PBO** (F7) and **Build and play** (F5): see *Building a map* in the [README](../README.md).
+* **Build PBO** in the **Build** dialog (F7) and **Build and play** (F5). See *Building a map* in the [README](../README.md).
 * **Generate navmesh** starts the data server and NavMeshGenerator.
 * **Check the map** lists what would break the build or the game (errors: models or surface
   textures missing from the work drive, no satellite image, a wrong map id) and what is most
@@ -211,9 +212,9 @@ is drawn on the map (gizmos, outlines, labels) keeps its colours in every theme.
   stands in them, and **Remove plants in the way** deletes trees and bushes inside buildings and on
   roads. Ivy, fallen trees and plants in ruins stay. Locked layers are left alone. A generator that
   is run again may put its plants back. Building checks the map first and waits on errors until they are
-  fixed or you choose **Build anyway**; this can be turned off on the Build tab.
+  fixed or you choose **Build anyway**. You can turn off the check in the Build dialog.
 
-The **Build** tab at the bottom shows what the build makes, its latest output and these settings:
+The **Build** dialog shows the build actions and settings. **Open terminal** shows the build output.
 
 * **Also built into the mod**: other folders of the work drive (your own buildings, for example).
   Each becomes a PBO of its own with its path as the prefix, binarised or packed as it is.

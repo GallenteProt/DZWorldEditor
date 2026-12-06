@@ -4236,35 +4236,43 @@ fn fence_openings(app: &App, painter: &egui::Painter, v: &View, ctx: &egui::Cont
     }
 }
 
-fn view_header(app: &mut App, ui: &mut egui::Ui, rect: Rect, top: bool) {
-    let area = Rect::from_min_size(rect.min + vec2(6.0, 5.0), vec2(rect.width() - 12.0, 24.0));
-    // The backing is sized to the controls once they are laid out, so it always takes all of them.
-    let backing = ui.painter().add(egui::Shape::Noop);
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(egui::Layout::left_to_right(egui::Align::Center)));
-    let shading = if top { &mut app.shading2 } else { &mut app.shading3 };
-    egui::ComboBox::from_id_salt(if top { "shade2" } else { "shade3" }).selected_text(t(shading.name())).width(110.0).show_ui(&mut child, |ui| {
-        for s in Shading::ALL {
-            ui.selectable_value(shading, s, t(s.name()));
+/// View options live above the workspace and leave the scene free for selection.
+pub(crate) fn controls(app: &mut App, ctx: &egui::Context) {
+    if app.doc.is_none() { return; }
+    egui::TopBottomPanel::top("view_controls")
+        .frame(egui::Frame::new().fill(theme::pal().panel).inner_margin(egui::Margin::symmetric(8, 2)))
+        .show(ctx, |ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 3.0;
+                if ui.selectable_label(app.details_open, crate::icons::LIST_DASHES).on_hover_text(t("Details")).clicked() {
+                    app.details_open = !app.details_open;
+                }
+                show_menu(app, ui);
+                if app.view_mode != ViewMode::Top {
+                    camera_menu(app, ui);
+                    lighting_menu(app, ui);
+                    if ui.selectable_label(app.wireframe, crate::icons::CUBE_TRANSPARENT).on_hover_text(t("Wireframe")).clicked() {
+                        app.wireframe = !app.wireframe;
+                    }
+                    shading_menu(ui, &mut app.shading3, crate::icons::CUBE, t("3D shading"));
+                }
+                if app.view_mode != ViewMode::Perspective {
+                    top_view_menu(app, ui);
+                    shading_menu(ui, &mut app.shading2, crate::icons::PALETTE, t("2D shading"));
+                }
+            });
+        });
+}
+
+fn shading_menu(ui: &mut egui::Ui, shading: &mut Shading, icon: &str, tooltip: String) {
+    ui.menu_button(icon, |ui| {
+        for mode in Shading::ALL {
+            if ui.selectable_value(shading, mode, t(mode.name())).clicked() { ui.close_menu(); }
         }
-    });
-    // The name of the view lies on the backing of the controls, which is dark or light with the theme.
-    let (name, plate) = if theme::pal().dark { (Color32::WHITE, Color32::from_black_alpha(100)) } else { (theme::pal().text_bright, Color32::TRANSPARENT) };
-    child.label(egui::RichText::new(if top { t("Top") } else { t("Perspective") }).color(name).background_color(plate));
-    if top {
-        top_view_menu(app, &mut child);
-    }
-    if !top {
-        child.checkbox(&mut app.wireframe, crate::icons::with(crate::icons::CUBE_TRANSPARENT, &t("Wireframe")));
-        let mut speed = app.camera.speed;
-        child.add(crate::theme::ValueField::new(&mut speed, 1.0..=4000.0).logarithmic(true).suffix(" m/s").show_value(true).text(""));
-        app.camera.speed = speed;
-        lighting_menu(app, &mut child);
-        show_menu(app, &mut child);
-        camera_menu(app, &mut child);
-    }
-    let used = child.min_rect();
-    let back = Rect::from_min_max(rect.min + vec2(2.0, 2.0), pos2((used.right() + 6.0).min(rect.right() - 2.0), rect.top() + 32.0));
-    ui.painter().set(backing, egui::Shape::rect_filled(back, 3.0, theme::pal().overlay));
+    }).response.on_hover_text(tooltip).on_hover_text(t(shading.name()));
+}
+
+fn view_legend(app: &App, ui: &egui::Ui, rect: Rect, top: bool) {
     let cur_shading = if top { app.shading2 } else { app.shading3 };
     let legend = match cur_shading {
         Shading::Slope => Some(t("Slope: <20° cars · 20–42° foot · >42° steep")),
@@ -4274,7 +4282,7 @@ fn view_header(app: &mut App, ui: &mut egui::Ui, rect: Rect, top: bool) {
     if let Some(text) = legend {
         let p = ui.painter();
         let galley = p.layout_no_wrap(text, egui::FontId::proportional(11.5), Color32::WHITE);
-        let pos = pos2(rect.left() + 8.0, rect.top() + 36.0);
+        let pos = pos2(rect.left() + 8.0, rect.top() + 8.0);
         let bg = Rect::from_min_size(pos - vec2(5.0, 2.0), galley.size() + vec2(10.0, 4.0));
         p.rect_filled(bg, 3.0, Color32::from_black_alpha(150));
         p.galley(pos, galley, Color32::WHITE);
@@ -4375,7 +4383,7 @@ fn edit_in_map_config_button(app: &mut App, ui: &mut egui::Ui) {
 
 /// What the top view shows and how the split view is laid out.
 fn top_view_menu(app: &mut App, ui: &mut egui::Ui) {
-    ui.menu_button(crate::icons::with(crate::icons::MAP_TRIFOLD, &t("Top view")), |ui| {
+    ui.menu_button(crate::icons::MAP_TRIFOLD, |ui| {
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
         let mut changed = ui.checkbox(&mut app.settings.top_models, t("Models from above")).on_hover_text(t("Close up the top view draws the models themselves, as a drone sees them, instead of their outlines.")).changed();
         changed |= ui.checkbox(&mut app.settings.top_follow, t("Follow the 3D camera")).on_hover_text(t("In the split view the top view keeps the 3D camera in its middle.")).changed();
@@ -4412,7 +4420,7 @@ fn top_view_menu(app: &mut App, ui: &mut egui::Ui) {
             changed = true;
         }
         if changed { app.settings.save(); }
-    });
+    }).response.on_hover_text(t("Top view"));
 }
 
 fn source_combo(ui: &mut egui::Ui, id: &str, label: &str, value: &mut crate::settings::PreviewSource) -> bool {
@@ -4436,8 +4444,11 @@ fn source_combo(ui: &mut egui::Ui, id: &str, label: &str, value: &mut crate::set
 
 fn camera_menu(app: &mut App, ui: &mut egui::Ui) {
     use crate::settings::{GrassRangeSource, PreviewSource};
-    ui.menu_button(crate::icons::with(crate::icons::CAMERA, &t("Camera")), |ui| { ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+    ui.menu_button(crate::icons::CAMERA, |ui| { ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
         ui.set_min_width(310.0);
+        theme::row(ui, &t("Camera speed"), |ui| {
+            ui.add(theme::ValueField::new(&mut app.camera.speed, 1.0..=4000.0).logarithmic(true).suffix(" m/s"));
+        });
         let mut save = false;
         let row = |ui: &mut egui::Ui, label: String, v: &mut f32, range: std::ops::RangeInclusive<f32>| {
             ui.add(crate::theme::ValueField::new(v, range).text(label));
@@ -4562,16 +4573,16 @@ fn camera_menu(app: &mut App, ui: &mut egui::Ui) {
         if save {
             app.settings.save();
         }
-    });
+    }).response.on_hover_text(t("Camera"));
 }
 
 fn show_menu(app: &mut App, ui: &mut egui::Ui) {
-    ui.menu_button(crate::icons::with(crate::icons::EYE, &t("Show")), |ui| { ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend); crate::panels::visibility_toggles(app, ui) });
+    ui.menu_button(crate::icons::EYE, |ui| { ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend); crate::panels::visibility_toggles(app, ui) }).response.on_hover_text(t("Show"));
 }
 
 fn lighting_menu(app: &mut App, ui: &mut egui::Ui) {
     use crate::settings::{Lighting, PreviewSource};
-    ui.menu_button(crate::icons::with(crate::icons::SUN, &t("Lighting")), |ui| { ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+    ui.menu_button(crate::icons::SUN, |ui| { ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
         ui.set_min_width(290.0);
         let mut save = false;
         let resolved = resolved_config(app);
@@ -4647,7 +4658,7 @@ fn lighting_menu(app: &mut App, ui: &mut egui::Ui) {
         if save {
             app.settings.save();
         }
-    });
+    }).response.on_hover_text(t("Lighting"));
 }
 
 /// The day of the year of a start date written as "25/8/2015"; the end of August without one.
@@ -5210,7 +5221,7 @@ fn draw_view(app: &mut App, ui: &mut egui::Ui, rect: Rect, top: bool) {
         }
         ctx.request_repaint();
     }
-    view_header(app, ui, rect, top);
+    view_legend(app, ui, rect, top);
     // How far a turn has gone, and its step while it goes by steps.
     if let (Some(d), Some(m)) = (app.drag.as_ref().filter(|d| d.started && d.handle == Handle::Spin), ctx.pointer_latest_pos()) {
         if let Some((id, b)) = d.before.first() {
@@ -5448,7 +5459,7 @@ fn shortcuts(app: &mut App, ctx: &egui::Context) {
     if k(Action::NewProject) { app.dialog = crate::panels::new_project_dialog(); }
     if k(Action::Settings) { app.dialog = crate::app::Dialog::Settings; }
     if k(Action::Shortcuts) { app.dialog = crate::app::Dialog::Shortcuts; }
-    if k(Action::Build) && app.doc.is_some() && app.task.is_none() { app.build(false); }
+    if k(Action::Build) && app.doc.is_some() { app.dialog = crate::app::Dialog::Build; }
     if k(Action::Play) && app.doc.is_some() && app.task.is_none() { app.build(true); }
     if k(Action::GoTo) && app.doc.is_some() { crate::goto::open(app); }
     if k(Action::FindObjects) && app.doc.is_some() { crate::find_ui::open(app, None); }
@@ -6075,7 +6086,11 @@ pub fn run_script(app: &mut App, ctx: &egui::Context) {
             app.settings.theme.accent = [nums[0] as u8, nums[1] as u8, nums[2] as u8];
             theme::apply(ctx, app.settings.ui_scale, &app.settings.theme);
         }
-        "bottom" => app.bottom = if arg == "output" { crate::app::BottomTab::Output } else if arg == "build" { crate::app::BottomTab::Build } else { crate::app::BottomTab::Content },
+        "bottom" => match arg.as_str() {
+            "build" => app.dialog = crate::app::Dialog::Build,
+            "output" => app.bottom = crate::app::BottomTab::Output,
+            _ => app.bottom = crate::app::BottomTab::Content,
+        },
         // erode x z seconds [radius]: a hydraulic erosion stroke held there; thermal with "slide".
         "erode" | "slide" if nums.len() >= 3 => {
             let tool = if cmd == "erode" { SculptTool::HydraulicErosion } else { SculptTool::ThermalErosion };

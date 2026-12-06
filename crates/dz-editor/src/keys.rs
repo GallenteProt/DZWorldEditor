@@ -202,7 +202,7 @@ impl Action {
             Action::Commands => "All commands",
             Action::FindObjects => "Find objects",
             Action::Shortcuts => "Keyboard shortcuts",
-            Action::Build => "Build PBO",
+            Action::Build => "Build settings",
             Action::Play => "Build and play",
             Action::SelectAll => "Select all",
             Action::Deselect => "Clear the selection",

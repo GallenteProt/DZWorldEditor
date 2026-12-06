@@ -47,8 +47,8 @@ fn restyle(ctx: &egui::Context, colours: Palette) {
     v.faint_bg_color = pal().row_alt;
     v.code_bg_color = pal().card;
     v.window_stroke = Stroke::new(1.0_f32, pal().window_edge);
-    v.window_corner_radius = CornerRadius::same(4);
-    v.menu_corner_radius = CornerRadius::same(4);
+    v.window_corner_radius = CornerRadius::same(10);
+    v.menu_corner_radius = CornerRadius::same(7);
     v.window_shadow = egui::epaint::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha((140.0 * shadow) as u8) };
     v.popup_shadow = egui::epaint::Shadow { offset: [0, 4], blur: 10, spread: 0, color: Color32::from_black_alpha((120.0 * shadow) as u8) };
     v.warn_fg_color = pal().warn;
@@ -59,7 +59,7 @@ fn restyle(ctx: &egui::Context, colours: Palette) {
     v.override_text_color = Some(pal().text);
     v.slider_trailing_fill = true;
     let w = &mut v.widgets;
-    let r = CornerRadius::same(3);
+    let r = CornerRadius::same(5);
     w.noninteractive.bg_fill = pal().bg;
     w.noninteractive.weak_bg_fill = pal().bg;
     w.noninteractive.bg_stroke = Stroke::new(1.0_f32, pal().strip);
@@ -69,35 +69,35 @@ fn restyle(ctx: &egui::Context, colours: Palette) {
     w.inactive.weak_bg_fill = pal().section;
     w.inactive.bg_stroke = Stroke::new(1.0_f32, pal().border);
     w.inactive.corner_radius = r;
-    w.inactive.fg_stroke = Stroke::new(1.0, pal().text);
+    w.inactive.fg_stroke = Stroke::new(1.0_f32, pal().text);
     w.hovered.bg_fill = pal().hover;
     w.hovered.weak_bg_fill = pal().hover;
     w.hovered.bg_stroke = Stroke::new(1.0_f32, pal().hover_edge);
     w.hovered.corner_radius = r;
     w.hovered.expansion = 0.0;
-    w.hovered.fg_stroke = Stroke::new(1.0, pal().text_bright);
+    w.hovered.fg_stroke = Stroke::new(1.0_f32, pal().text_bright);
     w.active.bg_fill = pal().pressed;
     w.active.weak_bg_fill = pal().pressed;
     w.active.bg_stroke = Stroke::new(1.0_f32, pal().accent);
     w.active.corner_radius = r;
     w.active.expansion = 0.0;
-    w.active.fg_stroke = Stroke::new(1.0, pal().text_bright);
+    w.active.fg_stroke = Stroke::new(1.0_f32, pal().text_bright);
     w.open.bg_fill = pal().section;
     w.open.weak_bg_fill = pal().section;
     w.open.bg_stroke = Stroke::new(1.0_f32, pal().border);
     w.open.corner_radius = r;
-    w.open.fg_stroke = Stroke::new(1.0, pal().text_bright);
+    w.open.fg_stroke = Stroke::new(1.0_f32, pal().text_bright);
     let s = &mut style.spacing;
-    s.item_spacing = egui::vec2(5.0, 4.0);
-    s.button_padding = egui::vec2(7.0, 3.0);
-    s.window_margin = Margin::same(8);
-    s.menu_margin = Margin::same(4);
-    s.interact_size.y = 22.0;
-    s.scroll.bar_width = 8.0;
+    s.item_spacing = egui::vec2(6.0, 5.0);
+    s.button_padding = egui::vec2(8.0, 4.0);
+    s.window_margin = Margin::same(12);
+    s.menu_margin = Margin::same(6);
+    s.interact_size.y = 24.0;
+    s.scroll.bar_width = 7.0;
     style.text_styles.insert(TextStyle::Body, FontId::proportional(13.0));
     style.text_styles.insert(TextStyle::Button, FontId::proportional(13.0));
-    style.text_styles.insert(TextStyle::Small, FontId::proportional(11.0));
-    style.text_styles.insert(TextStyle::Heading, FontId::proportional(16.0));
+    style.text_styles.insert(TextStyle::Small, FontId::proportional(11.5));
+    style.text_styles.insert(TextStyle::Heading, crate::icons::strong(17.0));
     style.text_styles.insert(TextStyle::Monospace, FontId::monospace(12.0));
     let style = std::sync::Arc::new(style);
     // Both of egui's slots, so that a change of the Windows theme does not bring back its own.
@@ -113,13 +113,13 @@ pub fn dock_style(style: &egui::Style) -> egui_dock::Style {
     d.dock_area_padding = None;
     d.main_surface_border_stroke = Stroke::NONE;
     d.main_surface_border_rounding = CornerRadius::ZERO;
-    d.separator.width = 3.0;
+    d.separator.width = 4.0;
     d.separator.extra_interact_width = 3.0;
     d.separator.color_idle = pal().gap;
     d.separator.color_hovered = pal().splitter_hover;
     d.separator.color_dragged = pal().accent;
     d.tab_bar.bg_fill = pal().strip;
-    d.tab_bar.height = 28.0;
+    d.tab_bar.height = 30.0;
     d.tab_bar.hline_color = pal().fold_line;
     d.tab_bar.corner_radius = CornerRadius { nw: 3, ne: 3, sw: 0, se: 0 };
     d.tab_bar.fill_tab_bar = false;
@@ -146,6 +146,36 @@ pub fn dock_style(style: &egui::Style) -> egui_dock::Style {
 /// The height of the buttons of the toolbar; every plate of it is this high, plus its edge.
 pub const TOOL_H: f32 = 32.0;
 
+/// The frame of a group of related settings inside a dialog or panel.
+pub fn section_frame() -> egui::Frame {
+    egui::Frame::new()
+        .fill(pal().bg)
+        .stroke(Stroke::new(1.0_f32, pal().fold_line))
+        .corner_radius(8)
+        .inner_margin(Margin::same(12))
+}
+
+/// A status line with a semantic icon, kept readable in light and dark themes.
+pub fn status_banner(ui: &mut egui::Ui, icon: &str, text: &str, color: Color32) {
+    let base = pal().card;
+    let fill = crate::palette::mix(base, color, if pal().dark { 0.13 } else { 0.08 });
+    let edge = crate::palette::mix(base, color, 0.48);
+    section_frame().fill(fill).stroke(Stroke::new(1.0_f32, edge))
+        .inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
+            ui.with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), |ui| {
+                ui.label(egui::RichText::new(crate::icons::with(icon, text)).color(color));
+            });
+        });
+}
+
+/// A compact control for secondary actions, with its accessible name and tooltip.
+pub fn icon_button(ui: &mut egui::Ui, icon: &str, label: String) -> egui::Response {
+    let response = ui.add(egui::Button::new(egui::RichText::new(icon).size(15.0))
+        .frame(false).min_size(egui::vec2(28.0, 28.0)));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &label));
+    response.on_hover_text(label)
+}
+
 /// A group of toolbar buttons on a darker plate, so that tools that belong together read as one.
 /// Every plate is as high as the others, with its contents in the middle.
 pub fn tool_group<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
@@ -164,7 +194,7 @@ pub fn section(ui: &mut egui::Ui, title: &str, open: bool, add: impl FnOnce(&mut
     let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, open);
     let is_open = state.is_open();
     let rect = ui.available_rect_before_wrap();
-    let height = 26.0;
+    let height = 28.0;
     let (bar, resp) = ui.allocate_exact_size(egui::vec2(rect.width(), height), egui::Sense::click());
     // The bar runs from edge to edge of the panel, as in the Unreal details, even where the
     // panel keeps its text a little in from the edge.
@@ -176,12 +206,14 @@ pub fn section(ui: &mut egui::Ui, title: &str, open: bool, add: impl FnOnce(&mut
     let c = egui::pos2(bar.left() + 11.0, bar.center().y);
     let arrow = if is_open { vec![c + egui::vec2(-4.0, -2.0), c + egui::vec2(4.0, -2.0), c + egui::vec2(0.0, 3.0)] } else { vec![c + egui::vec2(-2.0, -4.0), c + egui::vec2(3.0, 0.0), c + egui::vec2(-2.0, 4.0)] };
     p.add(egui::Shape::convex_polygon(arrow, pal().text_dim, Stroke::NONE));
-    p.text(egui::pos2(bar.left() + 21.0, bar.center().y), egui::Align2::LEFT_CENTER, title, crate::icons::strong(13.0), pal().text_bright);
+    let label = egui::pos2(bar.left() + 22.0, bar.center().y);
+    let text_rect = egui::Rect::from_min_max(egui::pos2(label.x, bar.top()), bar.max);
+    p.with_clip_rect(text_rect).text(label, egui::Align2::LEFT_CENTER, title, crate::icons::strong(13.0), pal().text_bright);
     if resp.clicked() {
         state.toggle(ui);
     }
     state.show_body_unindented(ui, |ui| {
-        egui::Frame::new().inner_margin(Margin { left: 8, right: 8, top: 6, bottom: 8 }).show(ui, add);
+        egui::Frame::new().inner_margin(Margin { left: 10, right: 10, top: 8, bottom: 10 }).show(ui, add);
     });
 }
 
@@ -640,16 +672,19 @@ pub fn strokes_target_row(ui: &mut egui::Ui, target: Option<&str>) -> bool {
 /// `label  [widget]` row with aligned columns.
 pub fn row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
     row_with(ui, |ui, w| {
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 22.0), egui::Sense::hover());
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(w, 24.0), egui::Sense::hover());
         // The name is placed once the row is laid out, in the middle of its height, so it stays
         // level with buttons and fields taller than a line of text.
         let at = ui.painter().add(egui::Shape::Noop);
         add(ui);
         let y = ui.min_rect().center().y;
         let clip = ui.clip_rect().intersect(egui::Rect::from_x_y_ranges(rect.x_range(), ui.min_rect().y_range()));
-        let text = ui.fonts(|f| egui::Shape::text(f, egui::pos2(rect.left(), y), egui::Align2::LEFT_CENTER, label, FontId::proportional(12.5), pal().label));
-        // Cut to its column, so a long name does not run under the value.
-        ui.painter().with_clip_rect(clip).set(at, text);
+        let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), FontId::proportional(12.5), pal().label);
+        job.wrap = egui::text::TextWrapping::truncate_at_width((w - 2.0).max(0.0));
+        let galley = ui.painter().layout_job(job);
+        if galley.elided { response.on_hover_text(label); }
+        let pos = egui::pos2(rect.left(), y - galley.size().y * 0.5);
+        ui.painter().with_clip_rect(clip).set(at, egui::Shape::galley(pos, galley, pal().label));
     });
 }
 
@@ -1023,7 +1058,7 @@ impl<'a> PopupWindow<'a> {
             return;
         }
 
-        const TITLE_H: f32 = 28.0;
+        const TITLE_H: f32 = 36.0;
         let screen = ctx.screen_rect();
         let max_rect = egui::Rect::from_min_max(
             egui::pos2(screen.left() + 4.0, screen.top() + 26.0),
@@ -1075,9 +1110,9 @@ impl<'a> PopupWindow<'a> {
             let bar_w = ui.available_width().max(220.0);
             let (bar_rect, _) = ui.allocate_exact_size(egui::vec2(bar_w, TITLE_H), egui::Sense::hover());
             let rounding = if state.minimized {
-                CornerRadius::same(4)
+                CornerRadius::same(10)
             } else {
-                CornerRadius { nw: 4, ne: 4, sw: 0, se: 0 }
+                CornerRadius { nw: 10, ne: 10, sw: 0, se: 0 }
             };
             ui.painter().rect_filled(bar_rect, rounding, pal().strip);
             if !state.minimized {
@@ -1087,8 +1122,8 @@ impl<'a> PopupWindow<'a> {
                 );
             }
 
-            let btn_w = 28.0;
-            let btn_h = 22.0;
+            let btn_w = 30.0;
+            let btn_h = 27.0;
             let btn_y = bar_rect.center().y - btn_h * 0.5;
             let mut right_x = bar_rect.right() - 4.0;
 
@@ -1155,12 +1190,12 @@ impl<'a> PopupWindow<'a> {
                 egui::pos2(text_rect.left(), text_rect.center().y),
                 egui::Align2::LEFT_CENTER,
                 self.title,
-                crate::icons::strong(13.0),
+                crate::icons::strong(14.0),
                 pal().text_bright,
             );
 
             if !state.minimized {
-                egui::Frame::new().inner_margin(Margin::same(8)).show(ui, |ui| {
+                egui::Frame::new().inner_margin(Margin::same(12)).show(ui, |ui| {
                     if let Some(f) = body.take() {
                         if self.vscroll {
                             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, f);

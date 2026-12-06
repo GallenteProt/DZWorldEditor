@@ -1387,7 +1387,7 @@
  "Build and play": {
   "de": "Erstellen und starten",
   "pl": "Zbuduj i uruchom",
-  "ru": "Собрать и играть"
+  "ru": "Собрать и запустить"
  },
  "Build anyway": {
   "de": "Trotzdem bauen",
@@ -2397,7 +2397,7 @@
  "Copy in a row": {
   "de": "In einer Reihe kopieren",
   "pl": "Kopiuj w rzędzie",
-  "ru": "Копировать в ряд"
+  "ru": "Копирование в ряд"
  },
  "Copy in a row: drag an arrow, aside to turn, Ctrl by steps; the ring turns about the joint": {
   "de": "In einer Reihe kopieren: Pfeil ziehen, zur Seite zum Drehen, mit Strg in Schritten; der Ring dreht um die Verbindung",
@@ -2412,17 +2412,17 @@
  "Copy on ahead": {
   "de": "Nach vorn weiterkopieren",
   "pl": "Kopiuj dalej do przodu",
-  "ru": "Копировать дальше вперёд"
+  "ru": "Копировать вперёд"
  },
  "Copy on along the selection": {
   "de": "Kopie weiter entlang der Auswahl",
   "pl": "Kopia dalej wzdłuż zaznaczenia",
-  "ru": "Копировать дальше вдоль выделения"
+  "ru": "Копировать вдоль выделения"
  },
  "Copy on behind": {
   "de": "Nach hinten weiterkopieren",
   "pl": "Kopiuj dalej do tyłu",
-  "ru": "Копировать дальше назад"
+  "ru": "Копировать назад"
  },
  "Copy prototypes": {
   "de": "Prototypen kopieren",
@@ -2887,7 +2887,7 @@
  "Details": {
   "de": "Details",
   "pl": "Szczegóły",
-  "ru": "Подробности"
+  "ru": "Свойства"
  },
  "Detect automatically": {
   "de": "Automatisch erkennen",
@@ -4252,7 +4252,7 @@
  "Full log": {
   "de": "Ganzes Protokoll",
   "pl": "Cały dziennik",
-  "ru": "Полный журнал"
+  "ru": "Открыть терминал"
  },
  "Full screen": {
   "de": "Vollbild",
@@ -5082,7 +5082,7 @@
  "Join to the neighbour": {
   "de": "An den Nachbarn anschließen",
   "pl": "Dosuń do sąsiada",
-  "ru": "Придвинуть к соседу"
+  "ru": "Состыковать с соседним объектом"
  },
  "Keep decals inside the road": {
   "de": "Decals innerhalb der Straße halten",
@@ -7467,7 +7467,7 @@
  "Output Log": {
   "de": "Ausgabeprotokoll",
   "pl": "Dziennik",
-  "ru": "Журнал вывода"
+  "ru": "Терминал"
  },
  "Over": {
   "de": "Über",
@@ -7542,7 +7542,7 @@
  "Paint": {
   "de": "Malen",
   "pl": "Malowanie",
-  "ru": "Рисование"
+  "ru": "Покраска"
  },
  "Paint area flags": {
   "de": "Gebietsflags malen",
@@ -8047,7 +8047,7 @@
  "Play": {
   "de": "Starten",
   "pl": "Uruchom",
-  "ru": "Играть"
+  "ru": "Запустить"
  },
  "Play starts the server with this mission. Export writes it into a folder of your choice.": {
   "de": "Spielen startet den Server mit dieser Mission. Export schreibt sie in einen Ordner deiner Wahl.",
@@ -9117,7 +9117,7 @@
  "Sculpt": {
   "de": "Modellieren",
   "pl": "Rzeźbienie",
-  "ru": "Лепка"
+  "ru": "Рельеф"
  },
  "Sculpt terrain": {
   "de": "Gelände modellieren",
@@ -9257,7 +9257,7 @@
  "Select": {
   "de": "Auswählen",
   "pl": "Zaznacz",
-  "ru": "Выделить"
+  "ru": "Выделение"
  },
  "Select a polygon in the Shapes tool round the ground to keep": {
   "de": "Wähle im Werkzeug Formen ein Polygon um das zu behaltende Gelände",
@@ -9592,7 +9592,7 @@
  "Shortcuts": {
   "de": "Tastenkürzel",
   "pl": "Skróty",
-  "ru": "Ярлыки"
+  "ru": "Горячие клавиши"
  },
  "Shortest m": {
   "de": "Kürzester m",
@@ -9607,7 +9607,7 @@
  "Show": {
   "de": "Anzeigen",
   "pl": "Pokaż",
-  "ru": "Показать"
+  "ru": "Видимость"
  },
  "Show all": {
   "de": "Alle anzeigen",
@@ -9962,7 +9962,7 @@
  "Stop": {
   "de": "Stoppen",
   "pl": "Zatrzymaj",
-  "ru": "Стоп"
+  "ru": "Остановить"
  },
  "Stops and stations": {
   "de": "Haltestellen und Bahnhöfe",
@@ -12197,7 +12197,7 @@
  "Viewport": {
   "de": "Ansicht",
   "pl": "Widok",
-  "ru": "Вьюпорт"
+  "ru": "Окно просмотра"
  },
  "Village": {
   "de": "Dorf",
@@ -12467,7 +12467,7 @@
  "Wireframe": {
   "de": "Drahtgitter",
   "pl": "Siatka",
-  "ru": "Каркас"
+  "ru": "Каркасный режим"
  },
  "Wires": {
   "de": "Leitungen",
@@ -17123,5 +17123,40 @@
   "de": "Verbundene Mod-Dateien werden geladen",
   "pl": "Wczytywanie plików podłączonych modów",
   "ru": "Загрузка подключённых файлов модов"
+ },
+ "Build settings": {
+  "de": "Karte erstellen",
+  "pl": "Budowanie mapy",
+  "ru": "Сборка карты"
+ },
+ "Open terminal": {
+  "de": "Terminal öffnen",
+  "pl": "Otwórz terminal",
+  "ru": "Открыть терминал"
+ },
+ "Camera speed": {
+  "de": "Kamerageschwindigkeit",
+  "pl": "Prędkość kamery",
+  "ru": "Скорость камеры"
+ },
+ "3D shading": {
+  "de": "3D-Darstellung",
+  "pl": "Tryb widoku 3D",
+  "ru": "Режим отображения 3D"
+ },
+ "2D shading": {
+  "de": "2D-Darstellung",
+  "pl": "Tryb widoku 2D",
+  "ru": "Режим отображения 2D"
+ },
+ "Hide proxy models": {
+  "de": "Proxy-Modelle ausblenden",
+  "pl": "Ukryj modele proxy",
+  "ru": "Скрыть прокси-модели"
+ },
+ "Filters": {
+  "de": "Filter",
+  "pl": "Filtry",
+  "ru": "Фильтры"
  }
 }

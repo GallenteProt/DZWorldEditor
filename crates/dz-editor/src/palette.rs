@@ -324,14 +324,37 @@ impl Palette {
     }
 }
 
+fn world_craft_palette() -> Palette {
+    let canvas = rgb(10, 16, 24);
+    let chrome = rgb(15, 23, 34);
+    let surface = rgb(21, 31, 45);
+    let raised = rgb(29, 42, 59);
+    let border = rgb(52, 68, 89);
+    let mut p = Palette::derived([21, 31, 45], [217, 227, 240], [48, 100, 227]);
+    p.gap = canvas;
+    p.strip = chrome;
+    p.panel = chrome;
+    p.card = chrome;
+    p.field = canvas;
+    p.section = raised;
+    p.border = border;
+    p.window_edge = border;
+    p.fold_line = mix(surface, border, 0.7);
+    p.plate = surface;
+    p.plate_edge = p.fold_line;
+    p.control_fill = raised;
+    p.control = border;
+    p.tile_deep = chrome;
+    p.tile_art = raised;
+    p.ok = rgb(111, 217, 158);
+    p.set_accent([48, 100, 227]);
+    p
+}
+
 // Adapted from ArtCraft's MIT/Apache-2.0 theme tokens (see docs/ARTCRAFT.md).
-// Preserve the editor's existing widget and docking geometry.
-fn artcraft_palette(dark: bool) -> Palette {
-    let (bg, canvas, panel, raised, field, border, divider, hover, pressed, selected, text, muted, faint) = if dark {
-        (0x42, 0x28, 0x53, 0x5e, 0x45, 0x42, 0x3e, 0x62, 0x70, 0x6b, 0xee, 0xdf, 0xc8)
-    } else {
-        (0xe2, 0xd6, 0xf0, 0xf0, 0xff, 0xba, 0xd6, 0xe2, 0xce, 0xcc, 0x14, 0x40, 0x58)
-    };
+fn artcraft_light_palette() -> Palette {
+    let (bg, canvas, panel, raised, field, border, divider, hover, pressed, selected, text, muted, faint) =
+        (0xe2, 0xd6, 0xf0, 0xf0, 0xff, 0xba, 0xd6, 0xe2, 0xce, 0xcc, 0x14, 0x40, 0x58);
     let mut p = Palette::derived([panel; 3], [text; 3], [0x37, 0x8e, 0xf0]);
     p.gap = gray(canvas);
     p.card = gray(panel);
@@ -364,9 +387,8 @@ fn artcraft_palette(dark: bool) -> Palette {
     p.selected_text = gray(text);
     p.selected_note = gray(text);
     p.on_accent = Color32::BLACK;
-    if dark { p.warn = rgb(0xe8, 0xb0, 0x46); p.error = rgb(0xff, 0x80, 0x80); }
     // Keep filled controls legible; exact source tokens are not a substitute for contrast checks.
-    p.value_active = if dark { gray(0x62) } else { gray(0xce) };
+    p.value_active = gray(0xce);
     p
 }
 
@@ -413,8 +435,8 @@ impl ThemeSettings {
     pub fn palette(&self, windows: WindowsLook) -> Palette {
         let of = |s: Seed| Palette::derived(s.background, s.text, s.accent);
         let mut p = match self.name.as_str() {
-            "world_craft" => artcraft_palette(true),
-            "world_craft_light" => artcraft_palette(false),
+            "world_craft" => world_craft_palette(),
+            "world_craft_light" => artcraft_light_palette(),
             "light" => of(LIGHT),
             "midnight" => of(MIDNIGHT),
             "olive" => of(OLIVE),
@@ -501,7 +523,7 @@ mod tests {
 
     #[test]
     fn the_default_is_world_craft() {
-        assert_eq!(ThemeSettings::default().palette(WindowsLook::default()), artcraft_palette(true));
+        assert_eq!(ThemeSettings::default().palette(WindowsLook::default()), world_craft_palette());
         // A theme this version does not know, from a newer one, is the dark one too.
         assert_eq!(settings("neon").palette(WindowsLook::default()), DARK);
     }
@@ -523,11 +545,11 @@ mod tests {
     }
 
     #[test]
-    fn artcraft_modes_use_source_surface_tokens() {
+    fn world_craft_modes_use_their_surface_colors() {
         let dark = settings("world_craft").palette(WindowsLook::default());
         let light = settings("world_craft_light").palette(WindowsLook::default());
-        assert_eq!(dark.bg, gray(0x53));
-        assert_eq!(dark.gap, gray(0x28));
+        assert_eq!(dark.bg, rgb(21, 31, 45));
+        assert_eq!(dark.gap, rgb(10, 16, 24));
         assert_eq!(light.bg, gray(0xf0));
         assert_eq!(light.field, gray(0xff));
         assert!(dark.dark && !light.dark);
@@ -551,7 +573,7 @@ mod tests {
         let p = own.palette(WindowsLook::default());
         assert_eq!(p.accent, visible_on([200, 30, 90], p.bg, p.dark));
         assert!(contrast(p.accent, p.bg) >= 2.0);
-        assert_eq!(p.bg, artcraft_palette(true).bg);
+        assert_eq!(p.bg, world_craft_palette().bg);
         let windows = ThemeSettings { accent_from: "windows".into(), ..settings("light") };
         assert_eq!(windows.palette(WindowsLook { light: false, accent: Some([0, 153, 188]) }).accent, rgb(0, 153, 188));
         // A navy one would vanish into the dark theme, so it is made lighter.

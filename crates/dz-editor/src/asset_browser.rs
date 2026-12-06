@@ -608,7 +608,7 @@ fn profile(i: usize, x: f32) -> (f32, f32) {
 }
 
 fn draw_profile(p: &egui::Painter, art: Rect, i: usize) {
-    p.rect_filled(art, 2.0, Color32::from_rgb(52, 62, 74));
+    p.rect_filled(art, 4.0, Color32::from_rgb(52, 62, 74));
     const N: usize = 48;
     let y = |v: f32| art.bottom() - (0.1 + v * 0.75) * art.height();
     let step = art.width() / N as f32;
@@ -674,9 +674,10 @@ fn shortcut_badge(p: &egui::Painter, art: Rect) {
 
 fn draw_tile(ui: &egui::Ui, rect: Rect, side: f32, look: &Look, selected: bool, hovered: bool, folder: bool) {
     let p = ui.painter();
-    p.rect_filled(rect, 3.0, if selected { theme::pal().accent_soft } else if hovered { theme::pal().hover } else if folder { Color32::TRANSPARENT } else { theme::pal().tile_deep });
-    if selected {
-        p.rect_stroke(rect, 3.0, Stroke::new(1.0f32, theme::pal().accent), egui::StrokeKind::Inside);
+    p.rect_filled(rect, 7.0, if selected { theme::pal().accent_soft } else if hovered { theme::pal().hover } else if folder { Color32::TRANSPARENT } else { theme::pal().tile_deep });
+    if selected || !folder {
+        let edge = if selected { theme::pal().accent } else { theme::pal().fold_line };
+        p.rect_stroke(rect, 7.0, Stroke::new(1.0_f32, edge), egui::StrokeKind::Inside);
     }
     let art = Rect::from_min_size(rect.min + vec2(4.0, 4.0), vec2(side, side));
     let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
@@ -686,11 +687,11 @@ fn draw_tile(ui: &egui::Ui, rect: Rect, side: f32, look: &Look, selected: bool, 
         match look.images.len() {
             _ if look.profile.is_some() => draw_profile(p, art, look.profile.unwrap()),
             0 => {
-                p.rect_filled(art, 2.0, look.color);
+                p.rect_filled(art, 4.0, look.color);
                 p.text(art.center(), egui::Align2::CENTER_CENTER, look.letter, egui::FontId::proportional(side * 0.42), Color32::from_white_alpha(210));
             }
             1 => {
-                p.rect_filled(art, 2.0, theme::pal().tile_art);
+                p.rect_filled(art, 4.0, theme::pal().tile_art);
                 p.image(look.images[0], art, uv, Color32::WHITE);
             }
             n => {
@@ -705,7 +706,7 @@ fn draw_tile(ui: &egui::Ui, rect: Rect, side: f32, look: &Look, selected: bool, 
             }
         }
         // The colour strip of the kind of asset.
-        p.rect_filled(Rect::from_min_size(pos2(art.left(), art.bottom() + 1.0), vec2(side, 3.0)), 0.0, look.stripe);
+        p.rect_filled(Rect::from_min_size(pos2(art.left(), art.bottom() + 1.0), vec2(side, 2.0)), 1.0, look.stripe);
         if let Some(n) = look.count {
             let badge = Rect::from_min_size(pos2(art.left() + 2.0, art.bottom() - 16.0), vec2(22.0, 14.0));
             p.rect_filled(badge, 3.0, Color32::from_black_alpha(170));
@@ -1523,7 +1524,14 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     let layers: Vec<(String, [u8; 3])> = app.doc.as_ref().map(|d| d.world.layers.iter().map(|l| (l.name.clone(), l.color)).collect()).unwrap_or_default();
     let mut renamed = None;
 
-    egui::SidePanel::left("asset_sources").resizable(true).default_width(240.0).width_range(120.0..=600.0).frame(egui::Frame::new()).show_inside(ui, |ui| {
+    let browser_width = ui.available_width();
+    let source_max = (browser_width * 0.38).clamp(64.0, 600.0);
+    let source_min = source_max.min(120.0);
+    egui::SidePanel::left("asset_sources").resizable(source_max > 120.0)
+        .default_width(220.0_f32.min(source_max)).width_range(source_min..=source_max)
+        .frame(egui::Frame::new().fill(theme::pal().card).corner_radius(7).inner_margin(egui::Margin::symmetric(5, 4)))
+        .show_inside(ui, |ui| {
+        ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
         // Long names are cut to the width of the panel, so that it can always be made narrower.
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
         egui::ScrollArea::vertical().id_salt("sources").auto_shrink([false, false]).show(ui, |ui| {
@@ -1585,44 +1593,24 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     }
 
     // The details column only takes room while something is chosen to show in it.
-    if !app.browser.selected.is_empty() { egui::SidePanel::right("asset_details").resizable(true).default_width(290.0).width_range(180.0..=520.0).frame(egui::Frame::new().inner_margin(egui::Margin { left: 6, ..Default::default() })).show_inside(ui, |ui| {
+    let has_selection = !app.browser.selected.is_empty();
+    let inline_details = has_selection && browser_width >= 730.0;
+    if inline_details { egui::SidePanel::right("asset_details").resizable(true)
+        .default_width(260.0).width_range(165.0..=(browser_width * 0.28).min(440.0))
+        .frame(theme::section_frame().inner_margin(egui::Margin::same(8)))
+        .show_inside(ui, |ui| {
+        ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
         // Long names wrap, so that they never push the panel wider than it is.
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
         egui::ScrollArea::vertical().id_salt("asset_details_scroll").auto_shrink([false, false]).show(ui, |ui| details(app, ui, &layers, &mut acts));
     }); }
 
-    // The bar with the way back, the path and the search.
     let source = app.browser.source.clone();
-    // One row of one height: the buttons, the path, the search, the filter and the tile size
-    // all stand on the same line.
-    const H: f32 = 24.0;
-    ui.allocate_ui_with_layout(vec2(ui.available_width(), H + 2.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-        ui.set_min_height(H + 2.0);
-        ui.spacing_mut().interact_size.y = H;
-        // The search and the filter keep their place at the right; the path is cut short before them.
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                // The size of the tiles, as in the Unreal content browser.
-                ui.spacing_mut().slider_width = 70.0;
-                ui.add(crate::theme::ValueField::new(&mut app.settings.library_tile, 48.0..=240.0).show_value(false)).on_hover_text(t("Tile size"));
-                ui.label(egui::RichText::new(crate::icons::MAGNIFYING_GLASS_PLUS).color(crate::theme::pal().text_dim));
-                egui::ComboBox::from_id_salt("asset_kind").width(110.0).selected_text(t(["All models", "Trees and bushes", "Other models"][app.browser.kind as usize])).show_ui(ui, |ui| {
-                    for (k, n) in ["All models", "Trees and bushes", "Other models"].iter().enumerate() {
-                        ui.selectable_value(&mut app.browser.kind, k as u8, t(n));
-                    }
-                });
-                // Proxy parts of buildings and vehicles, shown or left out.
-                let hide = app.settings.library_hide_proxy;
-                let text = format!("{} proxy", if hide { crate::icons::EYE_SLASH } else { crate::icons::EYE });
-                if ui.add(egui::Button::new(egui::RichText::new(text).color(if hide { theme::pal().text_dim } else { theme::pal().text })).min_size(vec2(0.0, H)))
-                    .on_hover_text(if hide { t("Models in folders named proxy are hidden. Click to show them.") } else { t("Models in folders named proxy are shown. Click to hide them.") })
-                    .clicked()
-                {
-                    app.settings.library_hide_proxy = !hide;
-                }
-                let search = ui.add(egui::TextEdit::singleline(&mut app.filter).hint_text(format!("{} {}", crate::icons::MAGNIFYING_GLASS, tf("Search in {0}...", &[&source.label()]))).desired_width((ui.available_width() * 0.35).clamp(70.0, 200.0)).min_size(vec2(0.0, H)).vertical_align(egui::Align::Center));
-                if std::mem::take(&mut app.focus_search) { search.request_focus(); }
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
+    theme::section_frame().fill(theme::pal().card)
+        .inner_margin(egui::Margin::same(7)).show(ui, |ui| {
+            const H: f32 = 24.0;
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 3.0;
                 if ui.add_enabled(!app.browser.back.is_empty(), egui::Button::new(crate::icons::CARET_LEFT).min_size(vec2(H, H))).on_hover_text(t("Back")).clicked() {
                     if let Some(s) = app.browser.back.pop() { app.browser.forward.push(std::mem::replace(&mut app.browser.source, s)); }
                 }
@@ -1641,20 +1629,39 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                         .response.on_hover_text(if kept { t("In My folders. Click to add it to another of them.") } else { t("Add this folder to My folders") });
                 }
                 let crumbs = source.crumbs();
-                let n = crumbs.len();
-                for (k, (label, s)) in crumbs.into_iter().enumerate() {
-                    if s.locked() && k == 0 {
-                        ui.label(egui::RichText::new(crate::icons::LOCK_SIMPLE).size(11.0).color(theme::pal().text_dim));
+                ui.menu_button(crate::icons::FOLDER_OPEN, |ui| {
+                    for (label, folder) in crumbs {
+                        let r = ui.button(label);
+                        if r.clicked() { acts.push(Act::Go(folder.clone())); ui.close_menu(); }
+                        if let Source::Folder(f) = &folder { take_drop(&r, f, &mut acts); }
                     }
-                    let r = ui.add(egui::Button::new(egui::RichText::new(label).strong()).frame(false));
-                    if r.clicked() { acts.push(Act::Go(s.clone())); }
-                    if let Source::Folder(f) = &s { take_drop(&r, f, &mut acts); }
-                    if k + 1 < n { ui.weak("›"); }
+                }).response.on_hover_text(source.label());
+                if has_selection && !inline_details {
+                    ui.menu_button(crate::icons::LIST_DASHES, |ui| {
+                        ui.set_max_width(320.0);
+                        egui::ScrollArea::vertical().max_height(400.0)
+                            .show(ui, |ui| details(app, ui, &layers, &mut acts));
+                    }).response.on_hover_text(t("Details"));
                 }
+                let filter = ui.menu_button(crate::icons::FUNNEL, |ui| {
+                    for (k, label) in ["All models", "Trees and bushes", "Other models"].iter().enumerate() {
+                        ui.selectable_value(&mut app.browser.kind, k as u8, t(label));
+                    }
+                    ui.separator();
+                    ui.checkbox(&mut app.settings.library_hide_proxy, t("Hide proxy models"));
+                    ui.label(t("Tile size"));
+                    ui.add(crate::theme::ValueField::new(&mut app.settings.library_tile, 48.0..=240.0));
+                }).response;
+                filter.on_hover_text(t("Filters"));
             });
+            let search = ui.add_sized(
+                vec2(ui.available_width().max(0.0), H),
+                egui::TextEdit::singleline(&mut app.filter)
+                    .hint_text(format!("{} {}", crate::icons::MAGNIFYING_GLASS, t("Search"))),
+            ).on_hover_text(tf("Search in {0}...", &[&source.label()]));
+            if std::mem::take(&mut app.focus_search) { search.request_focus(); }
         });
-    });
-    ui.separator();
+    ui.add_space(3.0);
 
     let items = items_of(app, &source, &tree);
     app.browser.tree = tree;
@@ -1662,7 +1669,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     let user_folders: Vec<String> = folder_names(app);
     let template_names: Vec<String> = app.browser.templates.libraries.iter().map(|l| l.0.clone()).collect();
     let has_doc = app.doc.is_some();
-    let side = app.settings.library_tile;
+    let side = app.settings.library_tile.min((ui.available_width() - 12.0).max(12.0));
     let cell = vec2(side + 8.0, side + 26.0);
     let columns = (ui.available_width() / (cell.x + 4.0)).floor().max(1.0) as usize;
     let rows = items.len().div_ceil(columns);

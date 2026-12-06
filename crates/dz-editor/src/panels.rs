@@ -46,12 +46,14 @@ pub fn ui(app: &mut App, ctx: &egui::Context) {
     } else {
         menu_bar(app, ctx);
         toolbar(app, ctx);
+        viewport::controls(app, ctx);
         status_bar(app, ctx);
         crate::layout::docked(app, ctx);
     }
     if app.detached {
         detached_view(app, ctx);
     }
+    details_window(app, ctx);
     dialogs(app, ctx);
     crate::mission_ui::window(app, ctx);
     crate::loot_proto_ui::window(app, ctx);
@@ -401,6 +403,10 @@ pub(crate) fn menu_contents(app: &mut App, ui: &mut egui::Ui) {
                     app.detached = !app.detached;
                     ui.close_menu();
                 }
+                if ui.selectable_label(app.details_open, icons::with(icons::LIST_DASHES, &t("Details"))).clicked() {
+                    app.details_open = !app.details_open;
+                    ui.close_menu();
+                }
                 crate::layout::menu(app, ui);
                 ui.separator();
                 visibility_toggles(app, ui);
@@ -420,7 +426,7 @@ pub(crate) fn menu_contents(app: &mut App, ui: &mut egui::Ui) {
                 ui.add_enabled_ui(has, |ui| {
                     if ui.button(t("Export files for the PBO")).clicked() { ui.close_menu(); app.export_map(false); }
                     if ui.button(t("Export with Terrain Builder sources")).clicked() { ui.close_menu(); app.export_map(true); }
-                    if ui.add(egui::Button::new(icons::with(icons::HAMMER, &t("Build PBO"))).shortcut_text(keys.text(Action::Build))).clicked() { ui.close_menu(); app.build(false); }
+                    if ui.add(egui::Button::new(icons::with(icons::HAMMER, &t("Build settings"))).shortcut_text(keys.text(Action::Build))).clicked() { ui.close_menu(); app.dialog = Dialog::Build; }
                     if ui.add(egui::Button::new(icons::with(icons::PLAY, &t("Build and play"))).shortcut_text(keys.text(Action::Play))).clicked() { ui.close_menu(); app.build(true); }
                     ui.separator();
                     if ui.button(icons::with(icons::LIST_CHECKS, &t("Check the map"))).clicked() { ui.close_menu(); crate::map_check::run(app, None); }
@@ -428,19 +434,6 @@ pub(crate) fn menu_contents(app: &mut App, ui: &mut egui::Ui) {
                 });
             });
             crate::team_ui::menu(app, ui);
-            ui.menu_button(t("Language"), |ui| { ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend); 
-                let cur = crate::i18n::current();
-                for (code, name) in crate::i18n::languages() {
-                    if ui.selectable_label(cur == code, name).clicked() { app.sync_language(&code); ui.close_menu(); }
-                }
-                ui.separator();
-                if ui.button(t("Open language folder")).clicked() {
-                    let dir = crate::settings::data_dir().join("lang");
-                    let _ = std::fs::create_dir_all(&dir);
-                    app.open_folder(&dir);
-                    ui.close_menu();
-                }
-            });
             ui.menu_button(t("Help"), |ui| { ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend); 
                 if ui.add(egui::Button::new(icons::with(icons::KEYBOARD, &t("Keyboard shortcuts..."))).shortcut_text(keys.text(Action::Shortcuts))).clicked() { app.dialog = Dialog::Shortcuts; ui.close_menu(); }
                 if ui.add(egui::Button::new(icons::with(icons::TERMINAL_WINDOW, &t("All commands..."))).shortcut_text(keys.text(Action::Commands))).on_hover_text(t("Type to find any command, place or model on the map.")).clicked() { crate::commands::open(app, ""); ui.close_menu(); }
@@ -497,25 +490,17 @@ fn flat_tool(ui: &mut egui::Ui, active: bool, icon: &str, label: Option<&str>, t
     resp.on_hover_text(tip)
 }
 
-/// A mode of the mode switcher: the icon over its name, or the icon alone when room is short.
-fn mode_button(ui: &mut egui::Ui, active: bool, icon: &str, name: Option<&str>, tip: String) -> egui::Response {
-    let icon_font = egui::FontId::proportional(16.0);
-    let name_font = egui::FontId::proportional(10.5);
-    let width = (name.map(|n| ui.fonts(|f| f.layout_no_wrap(n.to_string(), name_font.clone(), Color32::WHITE).size().x)).unwrap_or(0.0).max(22.0) + 20.0).max(if name.is_some() { 52.0 } else { 32.0 });
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, theme::TOOL_H), egui::Sense::click());
+/// A mode of the mode switcher with its name and shortcut in the tooltip.
+fn mode_button(ui: &mut egui::Ui, active: bool, icon: &str, tip: String) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(36.0, theme::TOOL_H), egui::Sense::click());
     if ui.is_rect_visible(rect) {
         let p = ui.painter();
         let fill = if active { theme::pal().accent } else if resp.hovered() { theme::pal().hover } else { Color32::TRANSPARENT };
-        p.rect_filled(rect, 4.0, fill);
         let color = if active { theme::pal().on_accent } else if resp.hovered() { theme::pal().text_bright } else { theme::pal().label };
-        match name {
-            Some(n) => {
-                p.text(pos2(rect.center().x, rect.top() + 11.0), egui::Align2::CENTER_CENTER, icon, icon_font, color);
-                p.text(pos2(rect.center().x, rect.bottom() - 8.0), egui::Align2::CENTER_CENTER, n, name_font, color);
-            }
-            None => { p.text(rect.center(), egui::Align2::CENTER_CENTER, icon, icon_font, color); }
-        }
+        p.rect_filled(rect, 5.0, fill);
+        p.text(rect.center(), egui::Align2::CENTER_CENTER, icon, egui::FontId::proportional(17.0), color);
     }
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &tip));
     resp.on_hover_text(tip)
 }
 
@@ -540,116 +525,121 @@ fn toolbar(app: &mut App, ctx: &egui::Context) {
 /// The toolbar, in groups as in Unreal: the file, the modes, the gizmo, snapping, the view,
 /// and building at the right.
 pub(crate) fn toolbar_contents(app: &mut App, ui: &mut egui::Ui) {
-    // One row of a fixed height; every group is put in the middle of it (see `centred`).
-    ui.allocate_ui_with_layout(vec2(ui.available_width(), TOOLBAR_ROW), egui::Layout::left_to_right(egui::Align::Min), |ui| {
+    let keys = app.settings.keys.clone();
+    let has = app.doc.is_some();
+    let wide = ui.available_width();
+    ui.allocate_ui_with_layout(vec2(wide, TOOLBAR_ROW), egui::Layout::right_to_left(egui::Align::Min), |ui| {
         ui.set_min_height(TOOLBAR_ROW);
-        ui.spacing_mut().item_spacing.x = 10.0;
-        let keys = app.settings.keys.clone();
-        let has = app.doc.is_some();
-        let wide = ui.available_width();
-        // The file: plain icons, no plate.
-        centred(ui, "file", |ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            ui.add_enabled_ui(has, |ui| {
-                if flat_tool(ui, false, icons::FLOPPY_DISK, None, keys.tip(Action::Save)).clicked() { app.request_save(None, false); }
-                let (u, r) = app.doc.as_ref().map(|d| (d.history.undo_label().map(str::to_string), d.history.redo_label().map(str::to_string))).unwrap_or((None, None));
-                let undo = format!("{}: {}", keys.tip(Action::Undo), u.clone().unwrap_or_default());
-                if ui.add_enabled_ui(u.is_some(), |ui| flat_tool(ui, false, icons::ARROW_COUNTER_CLOCKWISE, None, undo)).inner.clicked() { app.undo(); }
-                let redo = format!("{}: {}", keys.tip(Action::Redo), r.clone().unwrap_or_default());
-                if ui.add_enabled_ui(r.is_some(), |ui| flat_tool(ui, false, icons::ARROW_CLOCKWISE, None, redo)).inner.clicked() { app.redo(); }
-            });
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let free = has && app.task.is_none();
+        let size = vec2(0.0, 32.0);
+        centred(ui, "play", |ui| if app.session.is_some() {
+            if ui.add(egui::Button::new(RichText::new(format!("{}  {}", icons::STOP, t("Stop"))).size(13.5).color(Color32::WHITE)).fill(theme::pal().error).stroke(egui::Stroke::NONE).min_size(size).corner_radius(4)).clicked() { app.stop_session(); }
+        } else if ui.add_enabled(free, egui::Button::new(RichText::new(format!("{}  {}", icons::PLAY, t("Play"))).size(13.5).strong().color(Color32::WHITE)).fill(theme::pal().play).stroke(egui::Stroke::NONE).min_size(size).corner_radius(4)).on_hover_text(format!("{}\n{}", keys.tip(Action::Play), t("Export, binarise and start the map in DayZ"))).clicked() {
+            app.build(true);
         });
-        centred(ui, "divider", tool_divider);
-        // The modes on a plate, their names under them while there is room.
-        let named = wide > 1700.0;
-        centred(ui, "modes", |ui| theme::tool_group(ui, |ui| {
-            for (m, icon, name, action) in MODES {
-                if !app.mode_enabled(m) { continue; }
-                if mode_button(ui, app.mode == m, icon, named.then(|| t(name)).as_deref(), format!("{}\n{}", t(name), keys.tip(action))).clicked() { app.mode = m; }
-            }
-        }));
-        centred(ui, "divider", tool_divider);
-        // The gizmo: plain icons, the chosen one tinted, then World or Local.
-        centred(ui, "gizmo", |ui| ui.add_enabled_ui(app.mode == Mode::Select, |ui| {
-            ui.scope(|ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                for (g, icon, action) in [(Gizmo::Move, icons::ARROWS_OUT_CARDINAL, Action::GizmoMove), (Gizmo::Rotate, icons::ARROWS_CLOCKWISE, Action::GizmoRotate), (Gizmo::Scale, icons::ARROWS_OUT, Action::GizmoScale), (Gizmo::Copy, icons::ARROW_FAT_LINES_RIGHT, Action::GizmoCopy)] {
-                    if flat_tool(ui, app.gizmo == g, icon, None, keys.tip(action)).clicked() { app.gizmo = g; }
-                }
-                let (icon, name) = if app.gizmo_local { (icons::CUBE_FOCUS, t("Local")) } else { (icons::GLOBE_SIMPLE, t("World")) };
-                if flat_tool(ui, false, icon, (wide > 1100.0).then_some(name.as_str()), format!("{}\n{}", keys.tip(Action::GizmoSpace), t("World: the gizmo follows the axes of the map. Local: those of the selected object."))).clicked() { app.gizmo_local = !app.gizmo_local; }
-            });
-        }));
-        // Snapping, each a pill with its switch and its value.
-        centred(ui, "snapping", |ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            let mut changed = false;
-            let grid = app.settings.grid_snap;
-            let tip = format!("{}\n{}", t("Snap to the grid"), t("Moving along an arrow or over the ground goes by whole steps of the grid. Without it, Ctrl does the same while held."));
-            if snap_pill(ui, grid, icons::GRID_FOUR, tip, |ui| {
-                changed |= ui.add(egui::DragValue::new(&mut app.settings.grid_step).range(0.05..=100.0).speed(0.05).custom_formatter(|v, _| format!("{} m", short_number(v))).custom_parser(|s| s.trim().trim_end_matches('m').trim().replace(',', ".").parse().ok())).changed();
-            }) { app.settings.grid_snap = !grid; changed = true; }
-            let key = app.settings.keys.hold(Hold::AngleSnap).name().to_string();
-            if snap_pill(ui, true, icons::ANGLE, tf("Angle step with {0}", &[&key]), |ui| {
-                changed |= ui.add(egui::DragValue::new(&mut app.settings.angle_step).range(1.0..=90.0).speed(0.5).custom_formatter(|v, _| format!("{}°", short_number(v))).custom_parser(|s| s.trim().trim_end_matches('°').trim().replace(',', ".").parse().ok())).on_hover_text(tf("Angle step with {0}", &[&key])).changed();
-            }) {}
-            let ground = app.settings.align_to_ground;
-            let tip = format!("{}\n{}", t("Stick to the ground"), t("Moved and turned objects tilt with the ground under them."));
-            if snap_pill(ui, ground, icons::ALIGN_BOTTOM, tip.clone(), |ui| {
-                if ui.add(egui::Label::new(RichText::new(t("Ground")).color(if ground { theme::pal().text } else { theme::pal().text_dim })).sense(egui::Sense::click())).on_hover_text(tip).clicked() { app.settings.align_to_ground = !ground; changed = true; }
-            }) { app.settings.align_to_ground = !ground; changed = true; }
-            let surface = app.place.snap_surface;
-            let tip = format!("{}\n{}", keys.tip(Action::TogglePlaceOnSurface), t("Clicks in the 3D view place the object on the roof, floor or deck under the cursor instead of on the terrain."));
-            if snap_pill(ui, surface, icons::STACK, tip.clone(), |ui| {
-                if ui.add(egui::Label::new(RichText::new(t("Surface")).color(if surface { theme::pal().text } else { theme::pal().text_dim })).sense(egui::Sense::click())).on_hover_text(tip).clicked() { app.place.snap_surface = !surface; }
-            }) { app.place.snap_surface = !surface; }
-            let snap = app.settings.object_snap;
-            let tip = format!("{}
-{}", keys.tip(Action::ToggleObjectSnap), t("Moved and placed objects are pulled against the corners and sides of the objects next to them, so walls, fences and buildings meet without a gap."));
-            if snap_pill(ui, snap, icons::MAGNET, tip.clone(), |ui| {
-                // The way it snaps is its value, as the grid shows its step: a menu of the two.
-                let faces = app.settings.snap_faces;
-                let name = if faces { t("Faces") } else { t("Corners") };
-                let mut text = egui::text::LayoutJob::default();
-                text.append(&name, 0.0, egui::TextFormat { font_id: egui::FontId::proportional(13.0), color: if snap { theme::pal().text } else { theme::pal().text_dim }, ..Default::default() });
-                text.append(icons::CARET_DOWN, 4.0, egui::TextFormat { font_id: egui::FontId::proportional(10.0), color: theme::pal().text_dim, valign: egui::Align::Center, ..Default::default() });
-                let mode_tip = format!("{}
-{}", keys.tip(Action::ToggleSnapFaces), t("Corners: a corner of the object meets a corner or a side of the next one. Faces: the object turns so its side lies flat against the side of the next one, wall against wall, and slides along it."));
-                ui.menu_button(text, |ui| {
-                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                    for (value, icon, label, about) in [(false, icons::CORNERS_IN, t("Corners"), t("Corners meet corners or sides")), (true, icons::ALIGN_RIGHT, t("Faces"), t("Sides lie flat against sides"))] {
-                        let mut job = egui::text::LayoutJob::default();
-                        job.append(&format!("{icon}  {label}"), 0.0, egui::TextFormat { font_id: egui::FontId::proportional(13.0), color: theme::pal().text_bright, ..Default::default() });
-                        job.append(&about, 10.0, egui::TextFormat { font_id: egui::FontId::proportional(12.0), color: theme::pal().text_dim, ..Default::default() });
-                        if ui.add(egui::SelectableLabel::new(faces == value, job)).clicked() {
-                            app.settings.snap_faces = value;
-                            app.settings.object_snap = true;
-                            changed = true;
-                            ui.close_menu();
-                        }
+        // The key of Build, faint after its name.
+        let mut text = egui::text::LayoutJob::default();
+        text.append(&format!("{}  {}", icons::HAMMER, t("Build")), 0.0, egui::TextFormat { font_id: egui::FontId::proportional(13.5), color: theme::pal().text_bright, ..Default::default() });
+        let key = keys.text(Action::Build);
+        if !key.is_empty() { text.append(&key, 8.0, egui::TextFormat { font_id: egui::FontId::proportional(12.0), color: theme::pal().text_dim, valign: egui::Align::Center, ..Default::default() }); }
+        let build = egui::Button::new(text).fill(theme::pal().control_fill).stroke(egui::Stroke::new(1.0_f32, theme::pal().control)).min_size(size).corner_radius(4);
+        centred(ui, "build", |ui| if ui.add_enabled(free, build).on_hover_text(format!("{}\n{}", keys.tip(Action::Build), t("Build settings"))).clicked() { app.dialog = Dialog::Build; });
+        // The view switch is always visible in the main toolbar.
+        centred(ui, "views", |ui| view_switch(app, ui, &keys));
+        // The build and view controls stay visible while the editing tools can scroll.
+        ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
+            egui::ScrollArea::horizontal().id_salt("editing_toolbar")
+                .auto_shrink([false, true]).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                // The file: plain icons, no plate.
+                centred(ui, "file", |ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    ui.add_enabled_ui(has, |ui| {
+                        if flat_tool(ui, false, icons::FLOPPY_DISK, None, keys.tip(Action::Save)).clicked() { app.request_save(None, false); }
+                        let (u, r) = app.doc.as_ref().map(|d| (d.history.undo_label().map(str::to_string), d.history.redo_label().map(str::to_string))).unwrap_or((None, None));
+                        let undo = format!("{}: {}", keys.tip(Action::Undo), u.clone().unwrap_or_default());
+                        if ui.add_enabled_ui(u.is_some(), |ui| flat_tool(ui, false, icons::ARROW_COUNTER_CLOCKWISE, None, undo)).inner.clicked() { app.undo(); }
+                        let redo = format!("{}: {}", keys.tip(Action::Redo), r.clone().unwrap_or_default());
+                        if ui.add_enabled_ui(r.is_some(), |ui| flat_tool(ui, false, icons::ARROW_CLOCKWISE, None, redo)).inner.clicked() { app.redo(); }
+                    });
+                });
+                centred(ui, "divider", tool_divider);
+                // Editing modes share a compact strip.
+                centred(ui, "modes", |ui| theme::tool_group(ui, |ui| {
+                    for (m, icon, name, action) in MODES {
+                        if !app.mode_enabled(m) { continue; }
+                        if mode_button(ui, app.mode == m, icon, format!("{}\n{}", t(name), keys.tip(action))).clicked() { app.mode = m; }
                     }
-                }).response.on_hover_text(mode_tip);
-            }) { app.settings.object_snap = !snap; changed = true; }
-            if changed { app.settings.save(); }
-        });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            let free = has && app.task.is_none();
-            let size = vec2(0.0, 32.0);
-            centred(ui, "play", |ui| if app.session.is_some() {
-                if ui.add(egui::Button::new(RichText::new(format!("{}  {}", icons::STOP, t("Stop"))).size(13.5).color(Color32::WHITE)).fill(theme::pal().error).stroke(egui::Stroke::NONE).min_size(size).corner_radius(4)).clicked() { app.stop_session(); }
-            } else if ui.add_enabled(free, egui::Button::new(RichText::new(format!("{}  {}", icons::PLAY, t("Play"))).size(13.5).strong().color(Color32::WHITE)).fill(theme::pal().play).stroke(egui::Stroke::NONE).min_size(size).corner_radius(4)).on_hover_text(format!("{}\n{}", keys.tip(Action::Play), t("Export, binarise and start the map in DayZ"))).clicked() {
-                app.build(true);
+                }));
+                centred(ui, "divider", tool_divider);
+                // The gizmo: plain icons, the chosen one tinted, then World or Local.
+                centred(ui, "gizmo", |ui| ui.add_enabled_ui(app.mode == Mode::Select, |ui| {
+                    ui.scope(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        for (g, icon, action) in [(Gizmo::Move, icons::ARROWS_OUT_CARDINAL, Action::GizmoMove), (Gizmo::Rotate, icons::ARROWS_CLOCKWISE, Action::GizmoRotate), (Gizmo::Scale, icons::ARROWS_OUT, Action::GizmoScale), (Gizmo::Copy, icons::ARROW_FAT_LINES_RIGHT, Action::GizmoCopy)] {
+                            if flat_tool(ui, app.gizmo == g, icon, None, keys.tip(action)).clicked() { app.gizmo = g; }
+                        }
+                        let (icon, name) = if app.gizmo_local { (icons::CUBE_FOCUS, t("Local")) } else { (icons::GLOBE_SIMPLE, t("World")) };
+                        let tip = format!("{name}\n{}\n{}", keys.tip(Action::GizmoSpace), t("World: the gizmo follows the axes of the map. Local: those of the selected object."));
+                        if flat_tool(ui, false, icon, None, tip).clicked() { app.gizmo_local = !app.gizmo_local; }
+                    });
+                }));
+                // Snapping, each a pill with its switch and its value.
+                centred(ui, "snapping", |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    let mut changed = false;
+                    let grid = app.settings.grid_snap;
+                    let tip = format!("{}\n{}", t("Snap to the grid"), t("Moving along an arrow or over the ground goes by whole steps of the grid. Without it, Ctrl does the same while held."));
+                    if snap_pill(ui, grid, icons::GRID_FOUR, tip, |ui| {
+                        changed |= ui.add(egui::DragValue::new(&mut app.settings.grid_step).range(0.05..=100.0).speed(0.05).custom_formatter(|v, _| format!("{} m", short_number(v))).custom_parser(|s| s.trim().trim_end_matches('m').trim().replace(',', ".").parse().ok())).changed();
+                    }) { app.settings.grid_snap = !grid; changed = true; }
+                    let key = app.settings.keys.hold(Hold::AngleSnap).name().to_string();
+                    if snap_pill(ui, true, icons::ANGLE, tf("Angle step with {0}", &[&key]), |ui| {
+                        changed |= ui.add(egui::DragValue::new(&mut app.settings.angle_step).range(1.0..=90.0).speed(0.5).custom_formatter(|v, _| format!("{}°", short_number(v))).custom_parser(|s| s.trim().trim_end_matches('°').trim().replace(',', ".").parse().ok())).on_hover_text(tf("Angle step with {0}", &[&key])).changed();
+                    }) {}
+                    let ground = app.settings.align_to_ground;
+                    let tip = format!("{}\n{}", t("Stick to the ground"), t("Moved and turned objects tilt with the ground under them."));
+                    if flat_tool(ui, ground, icons::ALIGN_BOTTOM, None, tip).clicked() {
+                        app.settings.align_to_ground = !ground;
+                        changed = true;
+                    }
+                    let surface = app.place.snap_surface;
+                    let tip = format!("{}\n{}", keys.tip(Action::TogglePlaceOnSurface), t("Clicks in the 3D view place the object on the roof, floor or deck under the cursor instead of on the terrain."));
+                    if flat_tool(ui, surface, icons::STACK, None, tip).clicked() {
+                        app.place.snap_surface = !surface;
+                    }
+                    let snap = app.settings.object_snap;
+                    let tip = format!("{}
+        {}", keys.tip(Action::ToggleObjectSnap), t("Moved and placed objects are pulled against the corners and sides of the objects next to them, so walls, fences and buildings meet without a gap."));
+                    if snap_pill(ui, snap, icons::MAGNET, tip.clone(), |ui| {
+                        // The way it snaps is its value, as the grid shows its step: a menu of the two.
+                        let faces = app.settings.snap_faces;
+                        let name = if faces { t("Faces") } else { t("Corners") };
+                        let mut text = egui::text::LayoutJob::default();
+                        let icon = if faces { icons::ALIGN_RIGHT } else { icons::CORNERS_IN };
+                        text.append(icon, 0.0, egui::TextFormat { font_id: egui::FontId::proportional(14.0), color: if snap { theme::pal().text } else { theme::pal().text_dim }, ..Default::default() });
+                        text.append(icons::CARET_DOWN, 4.0, egui::TextFormat { font_id: egui::FontId::proportional(10.0), color: theme::pal().text_dim, valign: egui::Align::Center, ..Default::default() });
+                        let mode_tip = format!("{}
+        {}", keys.tip(Action::ToggleSnapFaces), t("Corners: a corner of the object meets a corner or a side of the next one. Faces: the object turns so its side lies flat against the side of the next one, wall against wall, and slides along it."));
+                        ui.menu_button(text, |ui| {
+                            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                            for (value, icon, label, about) in [(false, icons::CORNERS_IN, t("Corners"), t("Corners meet corners or sides")), (true, icons::ALIGN_RIGHT, t("Faces"), t("Sides lie flat against sides"))] {
+                                let mut job = egui::text::LayoutJob::default();
+                                job.append(&format!("{icon}  {label}"), 0.0, egui::TextFormat { font_id: egui::FontId::proportional(13.0), color: theme::pal().text_bright, ..Default::default() });
+                                job.append(&about, 10.0, egui::TextFormat { font_id: egui::FontId::proportional(12.0), color: theme::pal().text_dim, ..Default::default() });
+                                if ui.add(egui::SelectableLabel::new(faces == value, job)).clicked() {
+                                    app.settings.snap_faces = value;
+                                    app.settings.object_snap = true;
+                                    changed = true;
+                                    ui.close_menu();
+                                }
+                            }
+                        }).response.on_hover_text(format!("{name}\n{mode_tip}"));
+                    }) { app.settings.object_snap = !snap; changed = true; }
+                    if changed { app.settings.save(); }
+                });
             });
-            // The key of Build, faint after its name.
-            let mut text = egui::text::LayoutJob::default();
-            text.append(&format!("{}  {}", icons::HAMMER, t("Build")), 0.0, egui::TextFormat { font_id: egui::FontId::proportional(13.5), color: theme::pal().text_bright, ..Default::default() });
-            let key = keys.text(Action::Build);
-            if !key.is_empty() { text.append(&key, 8.0, egui::TextFormat { font_id: egui::FontId::proportional(12.0), color: theme::pal().text_dim, valign: egui::Align::Center, ..Default::default() }); }
-            let build = egui::Button::new(text).fill(theme::pal().control_fill).stroke(egui::Stroke::new(1.0_f32, theme::pal().control)).min_size(size).corner_radius(4);
-            centred(ui, "build", |ui| if ui.add_enabled(free, build).on_hover_text(format!("{}\n{}", keys.tip(Action::Build), t("Export and binarise the PBO"))).clicked() { app.build(false); });
-            // The views: words on a plate, the chosen one grey.
-            centred(ui, "views", |ui| view_switch(app, ui, &keys));
         });
     });
 }
@@ -723,7 +713,7 @@ fn view_switch(app: &mut App, ui: &mut egui::Ui, keys: &crate::keys::KeyMap) {
         ui.spacing_mut().item_spacing.x = 1.0;
         // As tight as its buttons; laid out right to left, so the last first.
         ui.allocate_ui_with_layout(vec2(0.0, 26.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            for (v, name, action) in [(ViewMode::Split, "3D | 2D", Action::ViewSplit), (ViewMode::Top, "2D", Action::View2d), (ViewMode::Perspective, "3D", Action::View3d)] {
+            for (v, name, action) in [(ViewMode::Split, icons::COLUMNS, Action::ViewSplit), (ViewMode::Top, icons::MAP_TRIFOLD, Action::View2d), (ViewMode::Perspective, icons::CUBE, Action::View3d)] {
                 let on = app.view_mode == v;
                 let b = egui::Button::new(RichText::new(name).color(if on { theme::pal().text_bright } else { theme::pal().text_dim })).fill(if on { theme::pal().control } else { Color32::TRANSPARENT }).stroke(egui::Stroke::NONE).min_size(vec2(0.0, 26.0)).corner_radius(4);
                 if ui.add(b).on_hover_text(keys.tip(action)).clicked() { app.view_mode = v; }
@@ -2636,11 +2626,11 @@ pub(crate) fn content_tab(app: &mut App, ui: &mut egui::Ui) {
 }
 
 pub(crate) fn right_panel(app: &mut App, ui: &mut egui::Ui) {
-    let h = ui.available_height();
-    egui::TopBottomPanel::top("outliner").resizable(true).default_height(h * 0.42).height_range(120.0..=h - 160.0).frame(egui::Frame::new()).show_inside(ui, |ui| outliner(app, ui));
-    egui::CentralPanel::default().frame(egui::Frame::new()).show_inside(ui, |ui| details(app, ui));
+    if ui.selectable_label(app.details_open, icons::LIST_DASHES).on_hover_text(t("Details")).clicked() {
+        app.details_open = !app.details_open;
+    }
+    outliner(app, ui);
 }
-
 /// A section of the outliner; the fold button in its title opens or closes all of them.
 /// An empty one is folded and dimmed; it keeps its own open state, so it opens again by itself
 /// once something is in it.
@@ -3398,7 +3388,7 @@ pub(crate) fn bottom_panel(app: &mut App, ui: &mut egui::Ui) {
         let unseen = &app.log[app.log_seen.min(app.log.len())..];
         let (errors, warnings) = (unseen.iter().filter(|l| l.level >= 2).count(), unseen.iter().filter(|l| l.level == 1).count());
         let latest = unseen.iter().rev().find(|l| l.level >= 1).map(|l| l.text.clone());
-        for (tab, icon, name) in [(BottomTab::Content, icons::SQUARES_FOUR, "Content Browser"), (BottomTab::Output, icons::TERMINAL_WINDOW, "Output Log"), (BottomTab::Build, icons::HAMMER, "Build")] {
+        for (tab, icon, name) in [(BottomTab::Content, icons::SQUARES_FOUR, "Content Browser"), (BottomTab::Output, icons::TERMINAL_WINDOW, "Output Log")] {
             let r = tool_button(ui, app.bottom == tab, &icons::with(icon, &t(name)));
             if tab == BottomTab::Output && errors + warnings > 0 {
                 // A mark on the button: red for errors, amber for warnings, with how many.
@@ -3425,7 +3415,6 @@ pub(crate) fn bottom_panel(app: &mut App, ui: &mut egui::Ui) {
     match app.bottom {
         BottomTab::Content => crate::asset_browser::ui(app, ui),
         BottomTab::Output => output_log(app, ui),
-        BottomTab::Build => build_tab(app, ui),
     }
 }
 
@@ -3440,39 +3429,38 @@ pub(crate) fn output_log(app: &mut App, ui: &mut egui::Ui) {
 
 /// The key the built PBOs are signed with.
 fn sign_key_row(app: &mut App, ui: &mut egui::Ui) {
-    ui.label(RichText::new(t("Signing")).strong());
     let key = app.settings.tools.sign_key.clone();
+    let has_key = !key.as_os_str().is_empty();
     let mut changed = false;
     ui.horizontal_wrapped(|ui| {
-        if key.as_os_str().is_empty() {
-            ui.weak(t("Not signed"));
-        } else {
-            let ok = key.is_file();
-            ui.label(RichText::new(key.display().to_string()).color(if ok { theme::pal().text } else { theme::pal().warn })).on_hover_text(if ok { String::new() } else { t("The file is not there") });
-        }
-        if ui.button(t("Choose key...")).on_hover_text(t("A private key (.biprivatekey) made with DSUtils of DayZ Tools")).clicked() {
+        let name = if has_key { key.file_name().unwrap_or_default().to_string_lossy().into_owned() } else { t("Not signed") };
+        let color = if !has_key { theme::pal().text_dim } else if key.is_file() { theme::pal().text } else { theme::pal().warn };
+        let tip = if !has_key { name.clone() } else if key.is_file() { key.display().to_string() } else { t("The file is not there") };
+        ui.add(egui::Label::new(RichText::new(name).color(color)).truncate()).on_hover_text(tip);
+        if ui.button(icons::with(icons::KEY, &t("Choose key...")))
+            .on_hover_text(t("A private key (.biprivatekey) made with DSUtils of DayZ Tools")).clicked()
+        {
             let start = key.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| app.settings.tools.dayz_tools.join("Bin").join("DsUtils"));
             if let Some(f) = rfd::FileDialog::new().add_filter("BI private key", &["biprivatekey"]).set_directory(start).pick_file() {
                 app.settings.tools.sign_key = f;
                 changed = true;
             }
         }
-        if !key.as_os_str().is_empty() && ui.small_button("✖").on_hover_text(t("Do not sign")).clicked() {
+        if has_key && theme::icon_button(ui, icons::X, t("Do not sign")).clicked() {
             app.settings.tools.sign_key = Default::default();
             changed = true;
         }
     });
-    if !key.as_os_str().is_empty() {
+    if has_key {
         let public = dz_core::build::public_key(&key);
+        let name = public.file_name().unwrap_or_default().to_string_lossy();
         if public.is_file() {
-            ui.weak(tf("Every PBO gets its .bisign; {0} goes into Keys of the mod for servers.", &[&public.file_name().unwrap_or_default().to_string_lossy()]));
+            about(ui, &tf("Every PBO gets its .bisign; {0} goes into Keys of the mod for servers.", &[&name]));
         } else {
-            ui.colored_label(theme::pal().warn, tf("No {0} next to the key: servers need the public key to let the mod in.", &[&public.file_name().unwrap_or_default().to_string_lossy()]));
+            ui.colored_label(theme::pal().warn, tf("No {0} next to the key: servers need the public key to let the mod in.", &[&name]));
         }
     }
-    if changed {
-        app.settings.save();
-    }
+    if changed { app.settings.save(); }
 }
 
 /// Folders of the work drive built into the map's mod besides the map: buildings and other
@@ -3482,7 +3470,7 @@ fn build_folders(app: &mut App, ui: &mut egui::Ui) {
     let root = app.settings.tools.work_drive.clone();
     let Some(doc) = &mut app.doc else { return };
     let id = doc.world.meta.map_id.clone();
-    ui.label(RichText::new(t("Also built into the mod")).strong());
+    ui.heading(icons::with(icons::PACKAGE, &t("Also built into the mod")));
     let before = doc.world.meta.build_folders.clone();
     let list = &mut doc.world.meta.build_folders;
     // Folders in the map's folder not listed yet, offered switched off.
@@ -3494,17 +3482,34 @@ fn build_folders(app: &mut App, ui: &mut egui::Ui) {
     let mut remove = None;
     let mut warn = None;
     for (i, b) in list.iter_mut().enumerate() {
-        ui.push_id(("build_folder", i), |ui| ui.horizontal(|ui| {
-            ui.checkbox(&mut b.enabled, "").on_hover_text(t("Build this folder"));
-            let missing = !root.join(&b.folder).is_dir();
-            let text = format!("{}.pbo  ←  {}", b.pbo_name(&id), b.folder);
-            ui.add(egui::Label::new(if missing { RichText::new(text).color(theme::pal().warn) } else { RichText::new(text) }).truncate()).on_hover_text(if missing { t("The folder is not on the work drive") } else { b.folder.clone() });
-            ui.checkbox(&mut b.binarize, t("Binarise")).on_hover_text(t("Off packs the files as they are, for models that are binarised already"));
-            if ui.small_button("✖").on_hover_text(t("Remove from the list")).clicked() { remove = Some(i); }
-        }));
+        ui.push_id(("build_folder", i), |ui| {
+            egui::Frame::new().fill(theme::pal().row_alt).corner_radius(6)
+                .inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| {
+                let compact = ui.available_width() < 380.0;
+                // The controls at the right are placed first, so the name gets the room left and
+                // never pushes them onto a line of their own.
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut b.enabled, "").on_hover_text(t("Build this folder"));
+                    let missing = !root.join(&b.folder).is_dir();
+                    let text = format!("{}.pbo  ←  {}", b.pbo_name(&id), b.folder);
+                    let color = if missing { theme::pal().warn } else { theme::pal().text };
+                    let tip = if missing { format!("{}\n{}", t("The folder is not on the work drive"), text) } else { text.clone() };
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if theme::icon_button(ui, icons::X, t("Remove from the list")).clicked() { remove = Some(i); }
+                        ui.checkbox(&mut b.binarize, if compact { String::new() } else { t("Binarise") })
+                            .on_hover_text(t("Off packs the files as they are, for models that are binarised already"));
+                        let name_width = ui.available_width();
+                        ui.allocate_ui_with_layout(vec2(name_width, 26.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.add(egui::Label::new(RichText::new(text).color(color)).truncate())
+                                .on_hover_text(tip);
+                        });
+                    });
+                });
+            });
+        });
     }
     if let Some(i) = remove { list.remove(i); }
-    if ui.button(format!("+ {}", t("Add folder..."))).clicked() {
+    if ui.button(icons::with(icons::PLUS, &t("Add folder..."))).clicked() {
         for dir in rfd::FileDialog::new().set_title(t("Add folder...")).set_directory(&root).pick_folders().unwrap_or_default() {
             match dir.strip_prefix(&root) {
                 Ok(rel) => {
@@ -3515,7 +3520,8 @@ fn build_folders(app: &mut App, ui: &mut egui::Ui) {
             }
         }
     }
-    about(ui, &t("Each folder becomes a PBO of its own, with its path on the work drive as the prefix, so models keep the paths the map uses."));
+    ui.label(RichText::new(t("Each folder becomes a PBO of its own, with its path on the work drive as the prefix, so models keep the paths the map uses."))
+        .small().color(theme::pal().text_dim));
     if doc.world.meta.build_folders != before {
         // Folders only offered, not chosen, do not count as a change.
         let chosen = |l: &[BuildFolder]| l.iter().filter(|b| b.enabled || !b.binarize).cloned().collect::<Vec<_>>();
@@ -3526,82 +3532,159 @@ fn build_folders(app: &mut App, ui: &mut egui::Ui) {
     if let Some(w) = warn { app.warn(w); }
 }
 
-pub(crate) fn build_tab(app: &mut App, ui: &mut egui::Ui) {
-    ui.columns(2, |c| {
-        let ui = &mut c[0];
-        egui::ScrollArea::vertical().id_salt("build_steps").auto_shrink([false, false]).show(ui, |ui| {
-            let problems = app.settings.tools.check();
-            if problems.is_empty() {
-                ui.colored_label(theme::pal().ok, icons::with(icons::CHECK_CIRCLE, &t("DayZ Tools and work drive found")));
+fn details_window(app: &mut App, ctx: &egui::Context) {
+    if !app.details_open || app.doc.is_none() { return; }
+    let mut open = app.details_open;
+    egui::Window::new(t("Details")).id(egui::Id::new("object_details_window"))
+        .open(&mut open).default_width(330.0).default_height(460.0)
+        .default_pos(pos2((ctx.screen_rect().right() - 350.0).max(0.0), 125.0))
+        .resizable(true).show(ctx, |ui| details_tab(app, ui));
+    app.details_open = open;
+}
+
+fn build_window(app: &mut App, ctx: &egui::Context) -> bool {
+    let screen = ctx.screen_rect();
+    let width = (screen.width() - 52.0).clamp(180.0, 720.0);
+    let compact = width < 560.0;
+    let footer_room = if compact { 222.0 } else { 176.0 };
+    let scroll_height = (screen.height() - footer_room).clamp(56.0, 580.0);
+    let id = egui::Id::new("build_dialog");
+    let project = app.doc.as_ref().map(|doc| doc.world.meta.name.clone()).unwrap_or_default();
+    let modal = egui::Modal::new(id)
+        .area(egui::Modal::default_area(id).default_width(width + 32.0))
+        .frame(egui::Frame::popup(&ctx.style()).inner_margin(16).corner_radius(12))
+        .show(ctx, |ui| {
+            ui.set_width(width);
+            ui.spacing_mut().item_spacing.y = 9.0;
+            let close = ui.allocate_ui_with_layout(vec2(width, 44.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let close = theme::icon_button(ui, icons::X, t("Close")).clicked();
+                let terminal = theme::icon_button(ui, icons::TERMINAL_WINDOW, t("Open terminal")).clicked();
+                if terminal { app.bottom = BottomTab::Output; }
+                ui.allocate_ui_with_layout(vec2(ui.available_width(), 42.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    egui::Frame::new().fill(theme::pal().toggle_on).corner_radius(9)
+                        .inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+                            ui.label(RichText::new(icons::STACK).size(24.0).color(theme::pal().toggle_on_text));
+                        });
+                    ui.add_space(4.0);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        ui.add(egui::Label::new(RichText::new(t("Build settings")).font(icons::strong(21.0))).truncate());
+                        if !project.is_empty() {
+                            ui.add(egui::Label::new(RichText::new(&project).color(theme::pal().label)).truncate())
+                                .on_hover_text(&project);
+                        }
+                    });
+                });
+                close || terminal
+            }).inner;
+            let action = egui::ScrollArea::vertical().max_height(scroll_height)
+                .auto_shrink([false, true]).show(ui, |ui| build_tab(app, ui)).inner;
+            theme::section_frame().show(ui, |ui| {
+                if compact {
+                    sign_key_row(app, ui);
+                    ui.separator();
+                    ui.checkbox(&mut app.settings.with_client, t("Start the game client too"));
+                } else {
+                    ui.columns(2, |cols| {
+                        sign_key_row(app, &mut cols[0]);
+                        cols[1].horizontal(|ui| {
+                            ui.label(icons::GAME_CONTROLLER);
+                            ui.checkbox(&mut app.settings.with_client, t("Start the game client too"));
+                        });
+                    });
+                }
+            });
+            close || action
+        });
+    modal.inner || modal.should_close()
+}
+
+/// Buttons in the order they appear, with the same width and room for wrapped labels.
+fn build_actions(ui: &mut egui::Ui, actions: [(&str, &str, Option<&str>, bool); 3], primary: Option<usize>) -> Option<usize> {
+    let width = ui.available_width();
+    let columns = if width >= 520.0 { 3 } else if width >= 335.0 { 2 } else { 1 };
+    let cell = (width - ui.spacing().item_spacing.x * (columns - 1) as f32) / columns as f32;
+    let mut picked = None;
+    for (row, group) in actions.chunks(columns).enumerate() {
+        ui.horizontal_top(|ui| {
+            for (i, &(icon, title, tip, enabled)) in group.iter().enumerate() {
+                let index = row * columns + i;
+                let active = primary == Some(index);
+                let text = RichText::new(icons::with(icon, &t(title))).color(if active { theme::pal().on_accent } else { theme::pal().text });
+                let mut button = egui::Button::new(text).wrap();
+                if active {
+                    button = button.fill(theme::pal().accent)
+                        .stroke(egui::Stroke::new(1.0_f32, theme::pal().link));
+                }
+                let response = ui.add_enabled_ui(enabled, |ui| ui.add_sized(vec2(cell, 34.0), button)).inner;
+                let response = if let Some(tip) = tip { response.on_hover_text(t(tip)) } else { response };
+                if response.clicked() { picked = Some(index); }
             }
-            for p in problems { ui.colored_label(theme::pal().warn, p); }
-            ui.add_space(4.0);
-            let free = app.doc.is_some() && app.task.is_none();
-            // The steps in order, each with what it does; a later step does the earlier ones too.
-            egui::Grid::new("build_steps_grid").num_columns(2).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
-                let steps: [(&str, &str, u8); 3] = [
-                    ("1. Export files", "Writes the terrain, surfaces, objects and config the PBO is made of.", 0),
-                    ("2. Build PBO", "Exports, then packs the map with DayZ Tools.", 1),
-                    ("3. Build and play", "Builds, then starts a server with the map, and the game if chosen below.", 2),
-                ];
-                for (name, what, k) in steps {
-                    let text = if k == 2 { RichText::new(icons::with(icons::PLAY, &t(name))).color(theme::pal().on_accent) } else { RichText::new(t(name)) };
-                    let button = if k == 2 { egui::Button::new(text).fill(theme::pal().accent) } else { egui::Button::new(text) };
-                    if ui.add_enabled(free, button.min_size(vec2(150.0, 0.0))).clicked() {
-                        match k { 0 => app.export_map(false), 1 => app.build(false), _ => app.build(true) }
-                    }
-                    ui.label(RichText::new(t(what)).small().color(theme::pal().text_dim));
-                    ui.end_row();
-                }
-            });
-            ui.checkbox(&mut app.settings.check_before_build, t("Check the map before building")).on_hover_text(t("Errors, such as models or surface textures missing from the work drive, stop the build until they are fixed or you build anyway."));
-            ui.add_space(6.0);
-            ui.horizontal_wrapped(|ui| {
-                if ui.add_enabled(free, egui::Button::new(icons::with(icons::LIST_CHECKS, &t("Check the map")))).clicked() { crate::map_check::run(app, None); }
-                if ui.add_enabled(free, egui::Button::new(t("Generate navmesh..."))).clicked() { app.generate_navmesh(); }
-                if let Some(d) = &app.doc {
-                    let folder = app.settings.tools.work_drive.join(&d.world.meta.map_id);
-                    if ui.button(icons::with(icons::FOLDER_OPEN, &t("Open map folder"))).clicked() { app.open_folder(&folder); }
-                }
-            });
-            ui.separator();
-            build_folders(app, ui);
-            ui.separator();
-            sign_key_row(app, ui);
-            ui.separator();
-            ui.label(RichText::new(t("Playing")).strong());
-            ui.checkbox(&mut app.settings.with_client, t("Start the game client too"));
-            let mut mods: Vec<String> = app.settings.extra_mods.split(';').map(str::trim).filter(|m| !m.is_empty()).map(String::from).collect();
-            ui.label(tf("Additional mods ({0})", &[&mods.len().to_string()]));
+        });
+    }
+    picked
+}
+
+fn build_tab(app: &mut App, ui: &mut egui::Ui) -> bool {
+    let mut dismiss = false;
+    let problems = app.settings.tools.check();
+    if problems.is_empty() {
+        theme::status_banner(ui, icons::CHECK_CIRCLE, &t("DayZ Tools and work drive found"), theme::pal().ok);
+    } else {
+        theme::status_banner(ui, icons::WARNING, &problems.join("\n"), theme::pal().warn);
+    }
+    let free = app.doc.is_some() && app.task.is_none();
+    theme::section_frame().show(ui, |ui| {
+        let actions = [
+            (icons::FILE_TEXT, "Export files for the PBO", Some("Writes the terrain, surfaces, objects and config the PBO is made of."), free),
+            (icons::CUBE, "Build PBO", Some("Exports, then packs the map with DayZ Tools."), free),
+            (icons::PLAY, "Build and play", Some("Builds, then starts a server with the map, and the game if chosen below."), free),
+        ];
+        if let Some(action) = build_actions(ui, actions, Some(2)) {
+            match action {
+                0 => app.export_map(false),
+                1 => app.build(false),
+                _ => app.build(true),
+            }
+            dismiss = true;
+        }
+        ui.checkbox(&mut app.settings.check_before_build, t("Check the map before building"))
+            .on_hover_text(t("Errors, such as models or surface textures missing from the work drive, stop the build until they are fixed or you build anyway."));
+        let folder = app.doc.as_ref().map(|doc| app.settings.tools.work_drive.join(&doc.world.meta.map_id));
+        let actions = [
+            (icons::LIST_CHECKS, "Check the map", None, free),
+            (icons::STACK, "Generate navmesh...", None, free),
+            (icons::FOLDER_OPEN, "Open map folder", None, folder.is_some()),
+        ];
+        match build_actions(ui, actions, None) {
+            Some(0) => { crate::map_check::run(app, None); dismiss = true; }
+            Some(1) => { app.generate_navmesh(); dismiss = true; }
+            Some(_) => { if let Some(folder) = folder { app.open_folder(&folder); } }
+            None => {}
+        }
+    });
+    theme::section_frame().show(ui, |ui| build_folders(app, ui));
+    let mut mods: Vec<String> = app.settings.extra_mods.split(';').map(str::trim).filter(|m| !m.is_empty()).map(String::from).collect();
+    let mut changed = false;
+    egui::CollapsingHeader::new(tf("Additional mods ({0})", &[&mods.len().to_string()]))
+        .id_salt("build_extra_mods").show(ui, |ui| {
             let mut remove = None;
             for (i, m) in mods.iter().enumerate() {
                 ui.push_id(("mod", i), |ui| ui.horizontal(|ui| {
-                    if ui.small_button("✖").clicked() { remove = Some(i); }
-                    ui.add(egui::Label::new(m).truncate());
+                    if theme::icon_button(ui, icons::X, t("Remove from the list")).clicked() { remove = Some(i); }
+                    ui.add(egui::Label::new(m).truncate()).on_hover_text(m);
                 }));
             }
-            let mut changed = false;
             if let Some(i) = remove { mods.remove(i); changed = true; }
-            if ui.button(format!("+ {}", t("Add mod folder"))).clicked() {
+            if ui.button(icons::with(icons::PLUS, &t("Add mod folder"))).clicked() {
                 for dir in rfd::FileDialog::new().set_title(t("Add mod folder")).pick_folders().unwrap_or_default() {
                     let path = dir.display().to_string();
                     if !mods.contains(&path) { mods.push(path); changed = true; }
                 }
             }
-            if changed { app.settings.extra_mods = mods.join(";"); }
         });
-        let ui = &mut c[1];
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(t("Latest output")).strong());
-            if ui.small_button(t("Full log")).on_hover_text(t("The Output Log tab, with errors and warnings marked.")).clicked() { app.bottom = BottomTab::Output; }
-        });
-        egui::ScrollArea::vertical().id_salt("b").stick_to_bottom(true).auto_shrink([false, false]).show_rows(ui, 14.0, app.log.len(), |ui, range| {
-            for l in &app.log[range] {
-                let c = match l.level { 2 => theme::pal().error, 1 => theme::pal().warn, _ => theme::pal().text };
-                ui.label(RichText::new(&l.text).small().monospace().color(c));
-            }
-        });
-    });
+    if changed { app.settings.extra_mods = mods.join(";"); }
+    dismiss
 }
 
 fn path_choice(ui: &mut egui::Ui, label: &str, value: &mut Option<std::path::PathBuf>, choices: &[std::path::PathBuf], pick: impl FnOnce() -> Option<std::path::PathBuf>) {
@@ -3786,6 +3869,7 @@ fn dialogs(app: &mut App, ctx: &egui::Context) {
         }
         Dialog::RoadCatalog => crate::library_ui::road_catalog_window(app, ctx, &mut open),
         Dialog::Settings => settings_window(app, ctx, &mut open),
+        Dialog::Build => close = build_window(app, ctx),
         Dialog::Delete(plan) => {
             if crate::deleting::window(app, ctx, plan, &mut open) { close = true; }
         }
@@ -4060,46 +4144,67 @@ fn settings_window(app: &mut App, ctx: &egui::Context, open: &mut bool) {
     let id = egui::Id::new("settings_page");
     let mut page: SettingsPage = ctx.data_mut(|d| d.get_persisted(id)).unwrap_or(SettingsPage::Paths);
     let title = icons::with(icons::GEAR, &t("Settings"));
+    let screen = ctx.screen_rect().size();
+    let width = (screen.x - 30.0).clamp(240.0, 780.0);
+    let height = (screen.y - 58.0).clamp(220.0, 570.0);
     theme::PopupWindow::new(egui::Id::new("settings_popup"), &title)
-        .default_size([760.0, 560.0])
-        .min_size([580.0, 400.0])
+        .default_size([width, height])
+        .min_size([width.min(490.0), height.min(340.0)])
         .show(ctx, open, |ui| {
-        let path_warn = !app.settings.tools.check().is_empty();
-        let key_warn = !app.settings.keys.clashes().is_empty();
-        ui.horizontal_top(|ui| {
-            ui.allocate_ui_with_layout(vec2(160.0, 0.0), egui::Layout::top_down_justified(egui::Align::LEFT), |ui| {
-                for p in SettingsPage::ALL {
-                    let (icon, name) = p.title();
-                    let warn = (p == SettingsPage::Paths && path_warn) || (p == SettingsPage::Shortcuts && key_warn);
-                    let text = RichText::new(icons::with(icon, &t(name))).color(if warn { theme::pal().warn } else if page == p { theme::pal().selected_text } else { theme::pal().text });
-                    if ui.add(egui::SelectableLabel::new(page == p, text)).clicked() {
-                        if page == SettingsPage::Shortcuts && p != SettingsPage::Shortcuts {
-                            app.key_capture = None;
-                        }
-                        page = p;
-                    }
-                    ui.add_space(2.0);
-                }
-            });
-            ui.separator();
-            ui.vertical(|ui| {
-                if page == SettingsPage::Shortcuts {
-                    crate::keys::panel(ctx, ui, &mut app.settings.keys, &mut app.key_capture);
-                } else {
-                    egui::ScrollArea::vertical().id_salt(("settings_page_body", page as u8)).auto_shrink([false, false]).show(ui, |ui| {
-                        match page {
-                            SettingsPage::Paths => settings_paths(app, ui),
-                            SettingsPage::Display => settings_display(app, ui, ctx),
-                            SettingsPage::Graphics => settings_graphics(app, ui),
-                            SettingsPage::General => settings_general(app, ui),
-                            SettingsPage::Backups => settings_backups(app, ui),
-                            SettingsPage::Shortcuts => {}
+            let path_warn = !app.settings.tools.check().is_empty();
+            let key_warn = !app.settings.keys.clashes().is_empty();
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 14.0;
+                let compact = ui.available_width() < 500.0;
+                let rail = if compact { 46.0 } else { 154.0 };
+                ui.allocate_ui_with_layout(vec2(rail, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                    theme::section_frame().inner_margin(egui::Margin::same(5)).show(ui, |ui| {
+                        ui.set_width(rail - 12.0);
+                        ui.spacing_mut().item_spacing.y = 3.0;
+                        for p in SettingsPage::ALL {
+                            let (icon, name) = p.title();
+                            let label = t(name);
+                            let warn = (p == SettingsPage::Paths && path_warn) || (p == SettingsPage::Shortcuts && key_warn);
+                            let text = if compact { icon.to_owned() } else { icons::with(icon, &label) };
+                            let color = if warn { theme::pal().warn } else if page == p { theme::pal().selected_text } else { theme::pal().label };
+                            let mut button = egui::Button::new(RichText::new(text).color(color)).truncate();
+                            if page == p {
+                                button = button.fill(theme::pal().accent_soft)
+                                    .stroke(egui::Stroke::new(1.0_f32, theme::pal().accent));
+                            } else {
+                                button = button.frame(false);
+                            }
+                            let response = if compact {
+                                ui.add_sized(vec2(ui.available_width(), 32.0), button)
+                            } else {
+                                ui.horizontal(|ui| ui.add(button.min_size(vec2(ui.available_width(), 32.0)))).inner
+                            };
+                            response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &label));
+                            if response.on_hover_text(label).clicked() {
+                                if page == SettingsPage::Shortcuts && p != SettingsPage::Shortcuts { app.key_capture = None; }
+                                page = p;
+                            }
                         }
                     });
-                }
+                });
+                ui.vertical(|ui| {
+                    if page == SettingsPage::Shortcuts {
+                        crate::keys::panel(ctx, ui, &mut app.settings.keys, &mut app.key_capture);
+                    } else {
+                        egui::ScrollArea::vertical().id_salt(("settings_page_body", page as u8)).auto_shrink([false, false]).show(ui, |ui| {
+                            match page {
+                                SettingsPage::Paths => settings_paths(app, ui),
+                                SettingsPage::Display => settings_display(app, ui, ctx),
+                                SettingsPage::Graphics => settings_graphics(app, ui),
+                                SettingsPage::General => settings_general(app, ui),
+                                SettingsPage::Backups => settings_backups(app, ui),
+                                SettingsPage::Shortcuts => {}
+                            }
+                        });
+                    }
+                });
             });
         });
-    });
     ctx.data_mut(|d| d.insert_persisted(id, page));
     if !*open {
         app.key_capture = None;
@@ -4153,30 +4258,11 @@ fn settings_paths(app: &mut App, ui: &mut egui::Ui) {
         }
         let problems = app.settings.tools.check();
         ui.add_space(6.0);
-        let col = if problems.is_empty() { theme::pal().ok } else { theme::pal().warn };
-        fit_frame(
-            ui,
-            egui::Frame::new()
-                .fill(theme::pal().card)
-                .stroke(Stroke::new(1.0_f32, col.gamma_multiply(0.7)))
-                .corner_radius(4)
-                .inner_margin(egui::Margin::symmetric(8, 6)),
-            |ui| {
-                if problems.is_empty() {
-                    ui.horizontal(|ui| {
-                        ui.colored_label(theme::pal().ok, icons::CHECK_CIRCLE);
-                        ui.colored_label(theme::pal().ok, t("All paths found."));
-                    });
-                } else {
-                    for p in problems {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.colored_label(theme::pal().warn, icons::WARNING);
-                            ui.colored_label(theme::pal().warn, p);
-                        });
-                    }
-                }
-            },
-        );
+        if problems.is_empty() {
+            theme::status_banner(ui, icons::CHECK_CIRCLE, &t("All paths found."), theme::pal().ok);
+        } else {
+            theme::status_banner(ui, icons::WARNING, &problems.join("\n"), theme::pal().warn);
+        }
     });
 }
 
@@ -4192,6 +4278,13 @@ fn settings_display(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
             });
             if let Some(c) = pick { app.sync_language(&c); }
         });
+        if ui.button(icons::with(icons::FOLDER_OPEN, &t("Open language folder"))).clicked() {
+            let dir = crate::settings::data_dir().join("lang");
+            match std::fs::create_dir_all(&dir) {
+                Ok(()) => app.open_folder(&dir),
+                Err(err) => app.error(err.to_string()),
+            }
+        }
         let before = (app.settings.ui_scale, app.settings.theme.clone());
         row(ui, &t("Interface scale"), |ui| { ui.add(crate::theme::ValueField::new(&mut app.settings.ui_scale, 0.75..=2.0)); });
         theme_rows(&mut app.settings.theme, ui);
