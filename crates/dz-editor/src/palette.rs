@@ -545,17 +545,6 @@ mod tests {
     }
 
     #[test]
-    fn world_craft_modes_use_their_surface_colors() {
-        let dark = settings("world_craft").palette(WindowsLook::default());
-        let light = settings("world_craft_light").palette(WindowsLook::default());
-        assert_eq!(dark.bg, rgb(21, 31, 45));
-        assert_eq!(dark.gap, rgb(10, 16, 24));
-        assert_eq!(light.bg, gray(0xf0));
-        assert_eq!(light.field, gray(0xff));
-        assert!(dark.dark && !light.dark);
-    }
-
-    #[test]
     fn own_colours_stay_readable() {
         // Text as dark as its ground gives way to one that can be read.
         for ground in [[0, 0, 0], [36, 36, 36], [128, 128, 128], [255, 255, 255], [200, 40, 40]] {

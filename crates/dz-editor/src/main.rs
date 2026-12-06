@@ -1,4 +1,4 @@
-#![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 //! DayZ World Craft: terrain, objects and roads for DayZ maps.
 mod app;
 mod asset_browser;
@@ -27,6 +27,7 @@ mod models;
 mod occlusion;
 mod palette;
 mod panels;
+mod preview;
 mod real_terrain_ui;
 mod render;
 mod satellite;
@@ -49,11 +50,27 @@ use eframe::egui;
 struct Host {
     app: app::App,
     last: std::time::Instant,
+    monitor_scale: Option<f32>,
+    focus_on_open: bool,
 }
 
 impl eframe::App for Host {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.focus_on_open {
+            if ctx.cumulative_pass_nr() == 0 {
+                // eframe shows the native window after painting the first pass.
+                ctx.request_repaint();
+            } else {
+                self.focus_on_open = false;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+        }
         let app = &mut self.app;
+        let monitor_scale = ctx.native_pixels_per_point();
+        if self.monitor_scale != monitor_scale {
+            theme::apply_interface_scale(ctx, app.settings.ui_scale);
+            self.monitor_scale = monitor_scale;
+        }
         let now = std::time::Instant::now();
         app.frame_ms = app.frame_ms * 0.9 + (now - self.last).as_secs_f32() * 100.0;
         if let Some(v) = &mut app.perf {
@@ -83,6 +100,21 @@ impl eframe::App for Host {
 
 fn main() -> eframe::Result<()> {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--version")) {
+        #[cfg(target_os = "windows")]
+        {
+            #[link(name = "kernel32")]
+            extern "system" {
+                fn GetStdHandle(kind: u32) -> *mut std::ffi::c_void;
+                fn AttachConsole(process_id: u32) -> i32;
+            }
+            // Preserve a redirected stdout, or use the caller's existing console.
+            unsafe {
+                let stdout = GetStdHandle(-11_i32 as u32);
+                if stdout.is_null() || stdout as isize == -1 {
+                    AttachConsole(u32::MAX);
+                }
+            }
+        }
         println!("DayZ World Craft {}", updater::version());
         return Ok(());
     }
@@ -99,9 +131,11 @@ fn main() -> eframe::Result<()> {
     };
     eframe::run_native("DayZ World Craft", options, Box::new(|cc| {
         let mut app = app::App::new(cc.egui_ctx.clone());
-        if let Ok(script) = std::env::var("DZWE_AUTO") {
+        let script = std::env::var("DZWE_AUTO").ok();
+        let focus_on_open = cfg!(target_os = "windows") && script.is_none();
+        if let Some(script) = script {
             app.autoscript = Some(viewport::AutoScript { steps: script.split(';').map(str::to_string).collect(), wait: 3 });
         }
-        Ok(Box::new(Host { app, last: std::time::Instant::now() }))
+        Ok(Box::new(Host { app, last: std::time::Instant::now(), monitor_scale: None, focus_on_open }))
     }))
 }

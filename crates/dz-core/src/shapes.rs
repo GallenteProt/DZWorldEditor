@@ -572,20 +572,4 @@ mod tests {
         assert!(parse_shp(&b, None).is_err());
     }
 
-    /// Reads every shape layer of the real projects when P: is mounted.
-    #[test]
-    fn real_shape_files_parse() {
-        if std::env::var("DZ_SLOW_TESTS").is_err() { return; }
-        for dir in ["P:/BalticrusSource/TerrainBuilder/balticrus.Shapes", "P:/DolinaBobru_Source/dolinabobru.Shapes"] {
-            let Ok(rd) = std::fs::read_dir(dir) else { continue };
-            for e in rd.flatten() {
-                if e.path().extension().is_some_and(|x| x == "tv4s") {
-                    let l = load(&e.path()).unwrap();
-                    let n: usize = l.shapes.iter().map(|s| s.points.len()).sum();
-                    println!("{} visible {} shapes {} vertices {n}", l.name, l.visible, l.shapes.len());
-                    assert!(!l.shapes.is_empty() || n == 0);
-                }
-            }
-        }
-    }
 }

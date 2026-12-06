@@ -1,6 +1,5 @@
 /// The work drive of the tests on real data: `DZWE_WORK_DRIVE`, as the editor's settings name
-/// it, or `P:\` when it is not set. The tests that need it pass without checking when it lacks
-/// the models they use.
+/// it, or `P:\` when it is not set.
 fn drive() -> std::path::PathBuf {
     std::env::var_os("DZWE_WORK_DRIVE").map(std::path::PathBuf::from).unwrap_or_else(|| "P:/".into())
 }
@@ -8,8 +7,9 @@ fn drive() -> std::path::PathBuf {
 /// Road parts are source (MLOD) models whose length runs along +z from their origin; baked
 /// into the satellite they lie where they stand on the map, when P: is mounted.
 #[test]
+#[ignore = "requires unpacked DayZ assets on the work drive"]
 fn a_baked_road_part_lies_where_it_stands() {
-    if !drive().join("dz/structures/roads/parts/asf2_12.p3d").exists() { return; }
+    assert!(drive().join("dz/structures/roads/parts/asf2_12.p3d").exists(), "missing DayZ asset: dz/structures/roads/parts/asf2_12.p3d");
     let db = dz_core::model_info::ModelDb::new(drive());
     for yaw in [0.0f32, 30.0, 94.57, 274.57] {
         let o = dz_core::objects::Obj { x: 128.0, z: 128.0, elevation: 0.0, yaw, pitch: 0.0, roll: 0.0, scale: 1.0, model: 0, flags: 0 };
@@ -32,8 +32,9 @@ fn a_baked_road_part_lies_where_it_stands() {
 
 /// A tree baked into the satellite leaves its crown in the image, when P: is mounted.
 #[test]
+#[ignore = "requires unpacked DayZ assets on the work drive"]
 fn a_baked_tree_shows_from_above() {
-    if !drive().join("dz/plants/tree/t_betulapendula_3s.p3d").exists() { return; }
+    assert!(drive().join("dz/plants/tree/t_betulapendula_3s.p3d").exists(), "missing DayZ asset: dz/plants/tree/t_betulapendula_3s.p3d");
     let db = dz_core::model_info::ModelDb::new(drive());
     let o = dz_core::objects::Obj { x: 128.0, z: 128.0, elevation: 0.0, yaw: 0.0, pitch: 0.0, roll: 0.0, scale: 1.0, model: 0, flags: 0 };
     let b = dz_core::satmod::BakeObject { object: o, origin_y: 0.0, model: "dz/plants/tree/t_betulapendula_3s.p3d".into() };
@@ -44,9 +45,10 @@ fn a_baked_tree_shows_from_above() {
 
 /// A gate of the same set as its fence lies along the fence, centred on its line, when P: is mounted.
 #[test]
+#[ignore = "requires unpacked DayZ assets on the work drive"]
 fn a_real_gate_lies_along_its_fence() {
     use dz_core::library::{FenceGen, FenceOpening};
-    if !drive().join("dz/structures/walls/Wall_Fen2_6.p3d").exists() { return; }
+    assert!(drive().join("dz/structures/walls/Wall_Fen2_6.p3d").exists(), "missing DayZ asset: dz/structures/walls/Wall_Fen2_6.p3d");
     let db = dz_core::model_info::ModelDb::new(drive());
     for (wall, gate, two) in [("dz/structures/walls/wall_fen2_6.p3d", "dz/structures/walls/wall_gate_fen2_l.p3d", true), ("dz/structures/walls/wall_feng_3.p3d", "dz/structures/walls/wall_gate_feng.p3d", false), ("dz/structures/walls/wall_feng_3.p3d", "dz/structures/walls/wall_gate_feng_open.p3d", false)] {
         let mut w = dz_core::world::World::new(dz_core::world::WorldMeta::new("g", 64, 4.0), 10.0);
@@ -81,9 +83,10 @@ fn baked_px(tiles: &std::collections::HashMap<dz_core::satmod::Key, dz_core::sat
 
 /// A part of the river shows as water only when asked for, when P: is mounted.
 #[test]
+#[ignore = "requires unpacked DayZ assets on the work drive"]
 fn water_of_a_river_part_is_baked_on_request() {
     let model = "dz/water/streams/river_24_12.p3d";
-    if !drive().join(model).exists() { return; }
+    assert!(drive().join(model).exists(), "missing DayZ asset: {}", model);
     let db = dz_core::model_info::ModelDb::new(drive());
     let o = dz_core::objects::Obj { x: 128.0, z: 128.0, elevation: 0.0, yaw: 0.0, pitch: 0.0, roll: 0.0, scale: 1.0, model: 0, flags: 0 };
     let b = || dz_core::satmod::BakeObject { object: o, origin_y: 0.0, model: model.into() };
@@ -95,9 +98,10 @@ fn water_of_a_river_part_is_baked_on_request() {
 
 /// Of an object sunk into the ground only what stands above it is baked, when P: is mounted.
 #[test]
+#[ignore = "requires unpacked DayZ assets on the work drive"]
 fn a_sunk_pier_bakes_only_above_the_ground() {
     let model = "dz/structures/industrial/harbour/pier_concrete1.p3d";
-    if !drive().join(model).exists() { return; }
+    assert!(drive().join(model).exists(), "missing DayZ asset: {}", model);
     let db = dz_core::model_info::ModelDb::new(drive());
     let o = dz_core::objects::Obj { x: 128.0, z: 128.0, elevation: 0.0, yaw: 0.0, pitch: 0.0, roll: 0.0, scale: 1.0, model: 0, flags: 0 };
     let b = || dz_core::satmod::BakeObject { object: o, origin_y: 50.0, model: model.into() };
@@ -113,9 +117,10 @@ fn a_sunk_pier_bakes_only_above_the_ground() {
 
 /// The outline of a building from above covers the building and not much more, when P: is mounted.
 #[test]
+#[ignore = "requires unpacked DayZ assets on the work drive"]
 fn the_outline_of_a_pier_follows_its_shape() {
     let model = "dz/structures/industrial/harbour/pier_concrete1.p3d";
-    if !drive().join(model).exists() { return; }
+    assert!(drive().join(model).exists(), "missing DayZ asset: {}", model);
     let db = dz_core::model_info::ModelDb::new(drive());
     let s = dz_core::satmod::silhouette(&db, model, false, 2.0).unwrap();
     let info = db.get(model);
@@ -128,10 +133,12 @@ fn the_outline_of_a_pier_follows_its_shape() {
 /// Decals are baked only when asked for, with the see-through parts of their pictures, and
 /// over a road part under them, when P: is mounted.
 #[test]
+#[ignore = "requires unpacked DayZ assets on the work drive"]
 fn decals_are_baked_over_the_road_on_request() {
     let decal = "dz/structures/roads/decals/decal_damage_long1.p3d";
     let road = "dz/structures/roads/parts/asf2_12.p3d";
-    if !drive().join(decal).exists() || !drive().join(road).exists() { return; }
+    assert!(drive().join(decal).exists(), "missing DayZ asset: {}", decal);
+    assert!(drive().join(road).exists(), "missing DayZ asset: {}", road);
     let db = dz_core::model_info::ModelDb::new(drive());
     assert!(dz_core::objects::is_decal_model(&decal.replace('/', "\\"), &db.get(decal)));
     let at = |model: &str, y: f32| {
@@ -160,10 +167,11 @@ fn decals_are_baked_over_the_road_on_request() {
 /// A wicket whose file box holds the whole swing of its leaf takes only the gap it fills in the
 /// fence, when P: is mounted.
 #[test]
+#[ignore = "requires unpacked DayZ assets on the work drive"]
 fn a_wicket_takes_only_the_room_it_fills() {
     use dz_core::library::{FenceGen, FenceOpening};
     let (wall, gate) = ("dz/structures/walls/wall_wood3_4.p3d", "dz/structures/walls/wall_gate_wood3.p3d");
-    if !drive().join(gate).exists() { return; }
+    assert!(drive().join(gate).exists(), "missing DayZ asset: {}", gate);
     let db = dz_core::model_info::ModelDb::new(drive());
     let (min, max) = db.visual_box(gate).unwrap();
     let seen = max[0] - min[0];
@@ -186,8 +194,9 @@ fn a_wicket_takes_only_the_room_it_fills() {
 
 /// The building models of the game are read from their folders, when P: is mounted.
 #[test]
+#[ignore = "requires unpacked DayZ assets on the work drive"]
 fn building_models_come_from_the_work_drive() {
-    if !drive().join("dz/structures/residential/houses").exists() { return; }
+    assert!(drive().join("dz/structures/residential/houses").exists(), "missing DayZ asset: dz/structures/residential/houses");
     let db = dz_core::model_info::ModelDb::new(drive());
     let models = dz_core::real_terrain::building_models(&db);
     assert!(models[0].len() > 10, "{} houses", models[0].len());
@@ -196,9 +205,10 @@ fn building_models_come_from_the_work_drive() {
 
 /// A rock sunk into the ground leaves the outline of what shows of it only, when P: is mounted.
 #[test]
+#[ignore = "requires unpacked DayZ assets on the work drive"]
 fn a_sunk_rock_leaves_the_outline_of_its_part_above_the_ground() {
     let rock = "dz/rocks/rock_apart1.p3d";
-    if !drive().join(rock).exists() { return; }
+    assert!(drive().join(rock).exists(), "missing DayZ asset: {}", rock);
     let db = dz_core::model_info::ModelDb::new(drive());
     let ground = dz_core::terrain::Heightmap::new(64, 64, 4.0, 10.0);
     let o = dz_core::objects::Obj { x: 128.0, z: 128.0, elevation: 0.0, yaw: 30.0, pitch: 0.0, roll: 0.0, scale: 1.0, model: 0, flags: 0 };

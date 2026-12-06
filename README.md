@@ -136,7 +136,7 @@ In the Build dialog, **Also built into the mod** adds other folders of the work 
 becomes a PBO of its own, binarised or packed as it is. **Signing** signs the PBOs with a `.biprivatekey` made with
 DSUtils, and copies the public key into `Keys` of the mod.
 
-**Play** (F5) also creates a test mission, or uses the project's own mission, and starts a `DayZDiag` server and client. It loads additional mod folders from the Build dialog and the project's linked mods that have an `Addons` folder. A loose linked PBO provides editor assets and needs an `Addons` folder to load in DayZ.
+**Play** (F5) starts a local `DayZDiag` test with `-filePatching` on Windows. The game reads the compiled WRP and its terrain files from a temporary loose folder. Small temporary PBOs register the world and load the script that synchronizes object placements. The test uses the project's mission or a vanilla template and loads additional mods and linked mods with an `Addons` folder. A terrain edit restarts the server and client after the updated world is ready. Click **Stop** to end the test. Use **Build and play** in the Build dialog to test the packed map.
 
 `File > Map config` sets the world config written to `config.cpp`: the name the game shows, the world it is built on,
 latitude and longitude, the grid of the in-game map and the scenes behind the main menu, which can be taken from the 3D camera.

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **A terrain grid the DayZ client crashes on is caught before the build.** The client takes a surface tile as its land segment only when the tile is 256 to 1024 m long, and fills a land segment into a fixed buffer of 128 heights; outside that it crashes a few seconds after the player joins the world. *Check the map* now reports either problem as an error and names the terrain size or the land cells per tile that would work, the build refuses such a grid instead of producing a world that crashes, and the New project window marks the size presets that will not play.
+
 ## 0.7.1
 
 ### New

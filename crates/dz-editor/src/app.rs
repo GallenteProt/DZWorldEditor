@@ -293,6 +293,27 @@ pub struct NewProject {
 /// (terrain vertices, cell size in metres)
 pub const SIZE_PRESETS: [(u32, f32); 12] = [(1024, 5.0), (1024, 10.0), (2048, 2.5), (2048, 5.0), (2048, 6.25), (2048, 7.5), (4096, 2.5), (4096, 3.75), (8192, 1.875), (4096, 5.0), (8192, 2.5), (2048, 10.0)];
 
+/// Whether a size preset gives a grid the DayZ client can show: its surface tiles have to be 256
+/// to 1024 m long, or the client crashes a few seconds after the player joins. The presets stay so
+/// that the maps made with them still open, but the New project window says which ones will not
+/// play.
+pub fn preset_plays_in_the_game(preset: usize) -> bool {
+    let (n, cell) = SIZE_PRESETS[preset];
+    WorldMeta::new("Map", n, cell).plays_in_the_game()
+}
+
+/// What the New project window calls a size preset, with the warning on the ones the DayZ client
+/// cannot show.
+pub fn size_preset_text(preset: usize) -> String {
+    let (n, c) = SIZE_PRESETS[preset];
+    let text = format!("{n} × {c} m  =  {} m", n as f32 * c);
+    if preset_plays_in_the_game(preset) {
+        text
+    } else {
+        format!("{text}  ({})", t("crashes the game"))
+    }
+}
+
 pub type Finish = Box<dyn FnOnce(&mut App) + Send>;
 
 pub struct Task {
@@ -747,6 +768,7 @@ pub struct App {
     pub backup_revision: u64,
     pub backup_job: Option<std::sync::mpsc::Receiver<Result<PathBuf, String>>>,
     pub session: Option<dz_core::build::Session>,
+    pub preview: Option<crate::preview::PreviewState>,
     pub close_confirmed: bool,
     pub frame_ms: f32,
     pub autoscript: Option<crate::viewport::AutoScript>,
@@ -814,7 +836,7 @@ impl App {
             impostor_fits: HashMap::new(), sat: Default::default(), mask_tool: Default::default(), applied_graphics: (0, 0), detail_center: [f32::MIN, f32::MIN],
             selection: BTreeSet::new(), hidden_objects: std::collections::HashSet::new(), selected_modifier: None, selection_rev: 0, outliner_rev: 0, drag: None, box_select: None, lasso_points: Vec::new(), modifiers_now: egui::Modifiers::NONE, cursor_ground: None, shot_during_task: None, last_copy: None, minimap_zoom: 1.0, minimap_center: [f32::NAN, f32::NAN], minimap_hover: false, minimap_camera: [0.0; 3], minimap_panned: false, grading_edit: None, layer_colour_edit: None, replace_keep_ground: true, fullscreen: false, edge_open: [false; 4], detached: false,
             task: None, gen_queue: Default::default(), route_queue: Default::default(), route_tally: None, log: Vec::new(), log_seen: 0, status: String::new(), dialog: Dialog::None, filter: String::new(), browser: Default::default(), key_capture: None, focus_search: false, pick_opening: None, pick_direction: false, team_seen: 0, team_warned: Default::default(), row_seed: 1, outliner_filter: String::new(), outliner_fold: None, outliner_unfolded: true, outliner_cache: None, layer_rename: None, shape_rename: None, outliner_rename: None, tile_limit: TileLimitState::default(), pick_meshes: HashMap::new(), shape: ShapePanel::default(), show_shapes: true, show_keypoints: true, grass_under_objects: false, library: dz_core::library::Library::load(&crate::library_ui::library_path()), built_in: dz_core::library::built_in_generators(), built_in_objects: dz_core::library::built_in_objects(), built_in_prefabs: dz_core::library::built_in_prefabs(), selected_generator: None, edit_generator: None, edit_object: None, edit_prefab: None, edit_forest: None, preset_folder: None, sampling: None, lib_dirty: false, lib_thumbs: HashMap::new(), place_stroke: Vec::new(), place_counter: 0, place_turn: None, snap_face: None, place_slow: None, forest_brushes: Vec::new(), place_zone: Vec::new(), place_carry: 0.0, shape_open: BTreeSet::new(),
-            last_autosave: Instant::now(), saved_at: None, pending_save: None, last_backup: Instant::now(), backup_revision: 0, backup_job: None, session: None, close_confirmed: false, frame_ms: 0.0, autoscript: None, shot_path: None, synthetic: Vec::new(), perf: None, mission: Default::default(), loot_proto: Default::default(), team: Default::default(),
+            last_autosave: Instant::now(), saved_at: None, pending_save: None, last_backup: Instant::now(), backup_revision: 0, backup_job: None, session: None, preview: None, close_confirmed: false, frame_ms: 0.0, autoscript: None, shot_path: None, synthetic: Vec::new(), perf: None, mission: Default::default(), loot_proto: Default::default(), team: Default::default(),
             settings,
         };
         app.rescan_assets();
@@ -1687,6 +1709,7 @@ impl App {
                 }
             }
         }
+        self.tick_preview();
         if self.task.is_none() {
             if let Some((family, points)) = self.route_queue.pop_front() {
                 // Laid along the line as it is, without searching the terrain, and with bends
@@ -1951,6 +1974,7 @@ impl App {
 
     /// Makes `world` the open document.
     pub fn open_world(&mut self, world: World, dir: Option<PathBuf>) {
+        self.stop_preview();
         let lod = TerrainLod::build(&world.height);
         let (lo, hi) = world.height.min_max();
         let side = world.meta.size_m();
@@ -4039,6 +4063,10 @@ impl App {
 
     /// Builds the map (and plays it) without checking it first.
     pub fn build_checked(&mut self, run: bool) {
+        if run && (self.preview.is_some() || self.session.is_some()) {
+            self.warn(t("Stop the active test session first"));
+            return;
+        }
         let Some(doc) = &self.doc else { return };
         let mut problems = self.settings.tools.check();
         if run && !self.settings.tools.diag().is_file() {
@@ -4082,23 +4110,29 @@ impl App {
             };
             Ok(Box::new(move |app: &mut App| {
                 app.report(report);
-                app.session = session;
+                if session.is_some() {
+                    app.session = session;
+                }
                 app.info(t("Build finished"));
             }) as Finish)
         });
     }
 
     pub fn stop_session(&mut self) {
+        if self.stop_preview() {
+            self.info(t("Test session stopped"));
+        }
         if let Some(mut s) = self.session.take() {
-            let _ = s.server.kill();
-            if let Some(c) = &mut s.client {
-                let _ = c.kill();
-            }
+            s.stop();
             self.info(t("Test session stopped"));
         }
     }
 
     pub fn generate_navmesh(&mut self) {
+        if self.preview.is_some() || self.session.is_some() {
+            self.warn(t("Stop the active test session first"));
+            return;
+        }
         let Some(doc) = &self.doc else { return };
         let paths = self.settings.tools.clone();
         let id = doc.world.meta.map_id.clone();

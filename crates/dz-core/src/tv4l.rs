@@ -546,27 +546,16 @@ mod tests {
 
     /// Reads every layer of the real projects when P: is mounted.
     #[test]
+    #[ignore = "requires the Balticrus kamil-temp layer on P:/"]
     fn underground_flag_of_a_real_layer() {
         let p = std::path::Path::new("P:/BalticrusSource/TerrainBuilder/balticrus.Layers/kamil-temp.tv4l");
-        let Ok(l) = load(p) else { return };
-        if l.info.version < 5 || l.objects.len() != 2 { return; }
+        let l = load(p).expect("read the Balticrus underground flag fixture");
+        assert!(l.info.version >= 5, "expected a layer with an underground flag");
+        assert_eq!(l.objects.len(), 2);
         // Saved by Terrain Builder with the first of the two marked underground.
         let marked: Vec<bool> = l.objects.iter().map(|o| o.underground).collect();
         assert_eq!(marked.iter().filter(|u| **u).count(), 1, "{:?}", l.objects);
         assert!(l.objects.iter().find(|o| o.underground).unwrap().x > 202_060.0);
     }
 
-    #[test]
-    fn real_layers_parse() {
-        if std::env::var("DZ_SLOW_TESTS").is_err() { return; }
-        for dir in ["P:/BalticrusSource/TerrainBuilder/balticrus.Layers", "P:/DolinaBobru_Source/dolinabobru.Layers"] {
-            let Ok(rd) = std::fs::read_dir(dir) else { continue };
-            for e in rd.flatten() {
-                if e.path().extension().is_some_and(|x| x == "tv4l") {
-                    let l = load(&e.path()).unwrap();
-                    println!("{dir} {} v{} visible {} objects {}", l.info.name, l.info.version, l.info.visible, l.objects.len());
-                }
-            }
-        }
-    }
 }

@@ -11,8 +11,39 @@ pub const AXIS: [Color32; 3] = [Color32::from_rgb(229, 72, 77), Color32::from_rg
 
 /// Gives the interface its scale and the colours of the theme.
 pub fn apply(ctx: &egui::Context, scale: f32, theme: &ThemeSettings) {
-    ctx.set_pixels_per_point(scale);
+    apply_interface_scale(ctx, scale);
     restyle(ctx, theme.palette(windows_look()));
+}
+
+pub fn apply_interface_scale(ctx: &egui::Context, scale: f32) {
+    // At startup egui has no monitor DPI yet. Applying the setting then would
+    // use it as a multiplier when the monitor DPI arrives with the first frame.
+    if let Some(native) = ctx.native_pixels_per_point().filter(|dpi| dpi.is_finite() && *dpi > 0.0) {
+        ctx.set_zoom_factor(scale / native);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interface_scale_is_applied_after_monitor_dpi_arrives() {
+        let ctx = egui::Context::default();
+        apply_interface_scale(&ctx, 2.0);
+
+        for dpi in [2.5, 1.5] {
+            let mut input = egui::RawInput::default();
+            input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().native_pixels_per_point = Some(dpi);
+            let _ = ctx.run(input.clone(), |ctx| {
+                if dpi == 2.5 {
+                    assert_eq!(ctx.pixels_per_point(), dpi);
+                }
+                apply_interface_scale(ctx, 2.0);
+            });
+            let _ = ctx.run(input, |ctx| assert!((ctx.pixels_per_point() - 2.0).abs() < 0.001));
+        }
+    }
 }
 
 /// Takes a change of the colours of Windows, when the theme follows them: as soon as the window
@@ -179,9 +210,10 @@ pub fn icon_button(ui: &mut egui::Ui, icon: &str, label: String) -> egui::Respon
 /// A group of toolbar buttons on a darker plate, so that tools that belong together read as one.
 /// Every plate is as high as the others, with its contents in the middle.
 pub fn tool_group<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let row = *ui.layout();
     egui::Frame::new().fill(pal().plate).stroke(Stroke::new(1.0_f32, pal().plate_edge)).corner_radius(6).inner_margin(Margin::same(2)).show(ui, |ui| {
         ui.spacing_mut().item_spacing.x = 1.0;
-        ui.allocate_ui_with_layout(egui::vec2(0.0, TOOL_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.allocate_ui_with_layout(egui::vec2(0.0, TOOL_H), row, |ui| {
             ui.set_min_height(TOOL_H);
             add(ui)
         }).inner

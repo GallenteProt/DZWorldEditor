@@ -309,8 +309,9 @@ class CfgModels { class Wreck_BMP2 { sections[] = {"a"}; }; };
 
     /// Reads the configs of the work drive when `DZWE_WORK_DRIVE` names it.
     #[test]
+    #[ignore = "requires unpacked DayZ data at DZWE_WORK_DRIVE"]
     fn work_drive_classes() {
-        let Ok(root) = std::env::var("DZWE_WORK_DRIVE") else { return };
+        let root = std::env::var("DZWE_WORK_DRIVE").expect("set DZWE_WORK_DRIVE for this integration test");
         let t = std::time::Instant::now();
         let idx = ClassIndex::scan(&[Path::new(&root).join("DZ")]);
         eprintln!("{} classes from {} configs in {:?}", idx.len(), idx.files, t.elapsed());

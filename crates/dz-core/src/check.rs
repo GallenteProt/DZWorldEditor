@@ -29,6 +29,12 @@ pub enum IssueKind {
     BadMapId,
     /// The terrain size is not a multiple of the land grid.
     BadTerrainSize,
+    /// The grid gives surface tiles the DayZ client does not take as a land segment: it crashes a
+    /// few seconds after the player joins.
+    GridCrashesTheGame,
+    /// A land segment fills more heights than the DayZ client's fixed buffer holds, so the overflow
+    /// lands in the neighbouring array and it crashes a few seconds after the player joins.
+    GridOverflowsTheGame,
     NoSatellite,
     /// A surface layer whose colour texture is not on the work drive (`layer` index).
     MissingLayerTexture,
@@ -68,7 +74,7 @@ impl IssueKind {
     pub fn level(self) -> Level {
         use IssueKind::*;
         match self {
-            BadMapId | BadTerrainSize | NoSatellite | MissingLayerTexture | MissingModel => Level::Error,
+            BadMapId | BadTerrainSize | GridCrashesTheGame | GridOverflowsTheGame | NoSatellite | MissingLayerTexture | MissingModel => Level::Error,
             TileSurfaces | Floating | Buried | InSea | Outside | Duplicate | Overlap | PlantInBuilding | PlantOnRoad | EmptyRoad | BadSpawn | Mission | DenseArea => Level::Warning,
             NoKeyPoints | NoNavmesh => Level::Info,
         }
@@ -119,6 +125,13 @@ pub fn check(w: &World, db: &ModelDb, work_drive: Option<&Path>, job: &Job) -> V
     }
     if meta.cells_per_tile == 0 || meta.terrain_size % meta.cells_per_tile != 0 || meta.land_size() % meta.tile_cells() != 0 {
         out.push(Issue::new(IssueKind::BadTerrainSize));
+    } else {
+        if !meta.tiles_play_in_the_game() {
+            out.push(Issue::new(IssueKind::GridCrashesTheGame));
+        }
+        if !meta.segments_fit_the_game() {
+            out.push(Issue::new(IssueKind::GridOverflowsTheGame));
+        }
     }
     if w.satellite.is_none() {
         out.push(Issue::new(IssueKind::NoSatellite));
@@ -542,6 +555,36 @@ mod tests {
         let w = world();
         let issues = check(&w, &ModelDb::new(std::env::temp_dir()), None, &Job::default());
         assert!(issues.iter().all(|i| i.level() == Level::Info), "{issues:?}");
+    }
+
+    #[test]
+    fn a_grid_the_client_crashes_on_is_an_error_and_a_working_one_is_not() {
+        let mut w = World::new(WorldMeta::new("Fine", 2048, 2.5), 10.0);
+        w.satellite = Some(crate::terrain::RgbImage::new(8, 8, [0, 0, 0]));
+        w.keypoints.push(Default::default());
+        let kinds = |w: &World| -> Vec<IssueKind> {
+            check(w, &ModelDb::new(std::env::temp_dir()), None, &Job::default()).iter().map(|i| i.kind).collect()
+        };
+        // 160 m tiles: the client crashes a few seconds after the player joins.
+        let issues = check(&w, &ModelDb::new(std::env::temp_dir()), None, &Job::default());
+        let crash = issues.iter().find(|i| i.kind == IssueKind::GridCrashesTheGame).expect("the crash grid is reported");
+        assert_eq!(crash.level(), Level::Error);
+        assert!(!kinds(&w).contains(&IssueKind::GridOverflowsTheGame), "a short tile does not overflow the buffer");
+        // Livonia's geometry: nothing to say.
+        w.meta = WorldMeta::new("Fine", 2048, 7.5);
+        assert!(!kinds(&w).contains(&IssueKind::GridCrashesTheGame));
+        assert!(!kinds(&w).contains(&IssueKind::GridOverflowsTheGame));
+    }
+
+    #[test]
+    fn a_land_segment_over_the_height_buffer_is_its_own_error() {
+        let mut w = World::new(WorldMeta::new("Tall", 2048, 7.5), 10.0);
+        w.satellite = Some(crate::terrain::RgbImage::new(8, 8, [0, 0, 0]));
+        w.keypoints.push(Default::default());
+        w.meta.tile_cells = 16;
+        let kinds: Vec<IssueKind> = check(&w, &ModelDb::new(std::env::temp_dir()), None, &Job::default()).iter().map(|i| i.kind).collect();
+        assert!(kinds.contains(&IssueKind::GridOverflowsTheGame), "{kinds:?}");
+        assert!(!kinds.contains(&IssueKind::GridCrashesTheGame), "a 960 m tile is one the client takes");
     }
 
     #[test]

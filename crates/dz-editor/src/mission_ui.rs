@@ -596,14 +596,6 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(4.0);
         theme::check_row(ui, &mut app.mission.show_flags, t("Area flags (2D view)"));
         theme::check_row(ui, &mut app.mission.show_models, t("Objects of event groups as models")).on_hover_text(t("Every object a static event places is drawn as its model at each spawn; the class gives the model through the configs of the work drive."));
-        let before_dist = app.settings.mission_draw_distance;
-        row(ui, &t("3D view distance"), |ui| {
-            ui.add(theme::ValueField::new(&mut app.settings.mission_draw_distance, 50.0..=15000.0).logarithmic(true).suffix(" m"))
-                .on_hover_text(t("How far from the camera mission points are drawn in the 3D view. Lower values keep the view smooth when a mission has hundreds of points."));
-        });
-        if app.settings.mission_draw_distance != before_dist {
-            app.settings.save();
-        }
         if app.mission.show_models {
             if app.mission.classes_job.is_some() {
                 ui.add_space(2.0);

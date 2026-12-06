@@ -1002,11 +1002,44 @@ pub fn run(w: &World, db: &ModelDb, opts: &ExportOptions, job: &Job) -> Result<E
     run_within(w, db, opts, job, MAX_MATERIALS)
 }
 
+pub(crate) fn run_preview(w: &World, db: &ModelDb, opts: &ExportOptions, job: &Job) -> Result<ExportReport> {
+    run_export(w, db, opts, job, MAX_MATERIALS, false)
+}
+
 /// `run` with the most terrain materials the map may have (smaller in tests).
 fn run_within(w: &World, db: &ModelDb, opts: &ExportOptions, job: &Job, max_materials: usize) -> Result<ExportReport> {
+    run_export(w, db, opts, job, max_materials, true)
+}
+
+fn run_export(w: &World, db: &ModelDb, opts: &ExportOptions, job: &Job, max_materials: usize, placements: bool) -> Result<ExportReport> {
     let id = w.meta.map_id.clone();
     ensure!(!id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'), "The map id may only contain letters, digits and underscores");
     ensure!(w.meta.cells_per_tile > 0 && w.meta.terrain_size % w.meta.cells_per_tile == 0 && w.meta.land_size() % w.meta.tile_cells() == 0, "Terrain size must be divisible by the land grid");
+    if !w.meta.plays_in_the_game() {
+        let sizes = w.meta.playing_grid_sizes();
+        let mut advice: Vec<String> = Vec::new();
+        if !w.meta.tiles_play_in_the_game() {
+            advice.push(match sizes.len() {
+                0 => "no terrain size keeps this map the size it is, so change the map size".to_string(),
+                _ => format!("use a terrain size of {} (Sculpt > Terrain resolution)", sizes.iter().map(u32::to_string).collect::<Vec<_>>().join(" or ")),
+            });
+        }
+        if !w.meta.segments_fit_the_game() {
+            // Worked out on the candidate itself: `tile_cells()` falls back to `cells_per_tile`
+            // for a value that does not divide the land grid, which would pass for any number.
+            let most = w.meta.tile_cell_choices().into_iter().rev().find(|&n| n > 1 && (n + 4) * w.meta.cells_per_tile <= crate::world::MAX_SEGMENT_HEIGHTS);
+            advice.push(match most {
+                Some(n) => format!("set the land cells per tile to {n} or fewer"),
+                None => "use a coarser land grid".to_string(),
+            });
+        }
+        anyhow::bail!(
+            "A surface tile here is {} m and a land segment fills {} heights, of the 128 the DayZ client has: it crashes a few seconds after the player joins unless tiles are 256 to 1024 m and segments stay within the buffer. {}",
+            w.meta.tile_step(),
+            w.meta.segment_heights(),
+            advice.join("; "),
+        );
+    }
     let tile_count = (w.meta.tiles() as usize).pow(2);
     ensure!(!(opts.layers || opts.world) || tile_count <= max_materials, too_many_tiles(tile_count, max_materials));
     let limit = MAX_SLOTS.min(w.meta.max_tile_surfaces.max(1) as usize);
@@ -1077,7 +1110,7 @@ fn run_within(w: &World, db: &ModelDb, opts: &ExportOptions, job: &Job, max_mate
             material_index[(*j * land + *i) as usize] = *m;
         }
         let elevations: Vec<f32> = w.height.data.par_iter().map(|h| h - w.meta.sea_level).collect();
-        let (mut objects, mut missing) = wrp_objects(w, db);
+        let (mut objects, mut missing) = if placements { wrp_objects(w, db) } else { (Vec::new(), Vec::new()) };
         let (generated, signs_missing) = generated_road_objects(w, db, &opts.root, objects.len() as u32)?;
         objects.extend(generated);
         missing.extend(signs_missing.into_iter().filter(|m| !missing.contains(m)).collect::<Vec<_>>());
@@ -1300,6 +1333,34 @@ mod tests {
         let e = run_within(&w, &db, &opts, &Job::default(), 63).unwrap_err();
         assert!(format!("{e:#}").contains("64 texture tiles"), "{e:#}");
         assert!(!d.path().join("TestMap").exists());
+    }
+
+    #[test]
+    fn a_grid_the_client_crashes_on_is_refused_before_anything_is_written() {
+        let d = tempfile::tempdir().unwrap();
+        let opts = ExportOptions { root: d.path().to_path_buf(), layers: true, world: true, config: true, source: false };
+        // 2048 vertices over a 5120 m map: 160 m surface tiles, which the client crashes on.
+        let mut fine = World::new(WorldMeta::new("Fine", 2048, 2.5), 0.0);
+        fine.satellite = Some(crate::terrain::RgbImage::new(8, 8, [0, 0, 0]));
+        let e = run(&fine, &ModelDb::new(std::env::temp_dir()), &opts, &Job::default()).unwrap_err();
+        let text = format!("{e:#}");
+        assert!(text.contains("256 to 1024 m"), "{text}");
+        assert!(text.contains("terrain size of 1024 or 512"), "the fix is named: {text}");
+        assert!(!d.path().join("Fine").exists(), "nothing was written");
+
+        // A land segment over the client's height buffer is its own refusal.
+        let mut tall = World::new(WorldMeta::new("Tall", 2048, 7.5), 0.0);
+        tall.satellite = Some(crate::terrain::RgbImage::new(8, 8, [0, 0, 0]));
+        tall.meta.tile_cells = 16;
+        let e = run(&tall, &ModelDb::new(std::env::temp_dir()), &opts, &Job::default()).unwrap_err();
+        let text = format!("{e:#}");
+        assert!(text.contains("land cells per tile"), "{text}");
+        assert!(!d.path().join("Tall").exists());
+
+        // Livonia's geometry builds.
+        let mut vanilla = World::new(WorldMeta::new("Vanilla", 2048, 7.5), 0.0);
+        vanilla.satellite = Some(crate::terrain::RgbImage::new(8, 8, [0, 0, 0]));
+        assert!(run(&vanilla, &ModelDb::new(std::env::temp_dir()), &opts, &Job::default()).is_ok());
     }
 
     #[test]

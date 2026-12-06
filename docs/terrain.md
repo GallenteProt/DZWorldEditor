@@ -43,6 +43,14 @@ with bicubic or linear interpolation while keeping the exact same map size in me
 are remapped to the same world positions and all non-destructive terrain modifiers are re-applied.
 Resizing clears undo history, so make a backup first.
 
+**How fine the grid may be**: the DayZ client takes a surface tile as its land segment only when
+the tile is 256 to 1024 m long, and with the usual 8 land cells per tile and 8 terrain cells per
+land cell that is a terrain cell of 4 to 16 m. Anything else and it picks a segment from the view
+distance whose terrain texture is never made, and the client crashes a few seconds after the player
+joins the world (measured on 1.30). **Check the map** reports such a grid with the terrain sizes
+that would work, and the build refuses it; the New project window marks the sizes that will not
+play.
+
 When a terrain modifier is deleted (also the levelling of a road or the terrain change of a
 generator), **Keep the terrain as it is for good** writes the shape it gave the ground into the
 sculpted terrain, the heightmap that is exported as ASC. Without it the ground goes back to how it

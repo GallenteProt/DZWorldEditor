@@ -226,7 +226,6 @@ enum State {
     Idle,
     Checking(Receiver<Result<Release>>),
     UpToDate,
-    Failed(String),
     Available(Release),
     Downloading(Release, u64, Arc<AtomicU64>, Receiver<Result<()>>),
     Installed(Release),
@@ -235,8 +234,6 @@ enum State {
 /// Sprawdzanie wydań, okno z opisem zmian i aktualizacja w miejscu.
 pub struct Updater {
     state: State,
-    /// Ostatnie sprawdzenie uruchomił przycisk, więc jego wynik jest pokazywany.
-    manual: bool,
     window: bool,
     error: Option<String>,
     restart: bool,
@@ -246,7 +243,6 @@ impl Default for Updater {
     fn default() -> Self {
         Self {
             state: State::Idle,
-            manual: false,
             window: false,
             error: None,
             restart: false,
@@ -272,22 +268,20 @@ impl Updater {
     /// Porządki po poprzedniej aktualizacji i automatyczne sprawdzenie przy starcie.
     pub fn startup(&mut self) {
         if current_exe().is_some() && std::env::var_os(SKIP_CHECK_ENV).is_none() {
-            self.check(false);
+            self.check();
         }
     }
 
-    fn check(&mut self, manual: bool) {
+    fn check(&mut self) {
         let (tx, rx) = channel();
         std::thread::spawn(move || {
             let _ = tx.send(latest());
         });
-        self.manual = manual;
         self.state = State::Checking(rx);
     }
 
     fn found(&mut self, release: Release) {
         self.state = if release.tag_name.starts_with(RELEASE_PREFIX) && is_newer(&release.tag_name, version()) {
-            // Nowe wydanie otwiera opis raz; później wraca do niego przycisk na pasku.
             self.window = true;
             State::Available(release)
         } else {
@@ -299,11 +293,8 @@ impl Updater {
         match &self.state {
             State::Checking(rx) => match rx.try_recv() {
                 Ok(Ok(release)) => self.found(release),
-                Ok(Err(e)) => self.state = State::Failed(format!("{e:#}")),
+                Ok(Err(_)) | Err(TryRecvError::Disconnected) => self.state = State::Idle,
                 Err(TryRecvError::Empty) => {}
-                Err(TryRecvError::Disconnected) => {
-                    self.state = State::Failed("The update check was interrupted".into())
-                }
             },
             State::Downloading(release, _, _, rx) => match rx.try_recv() {
                 Ok(Ok(())) => self.state = State::Installed(release.clone()),
@@ -352,70 +343,12 @@ impl Updater {
         self.state = State::Downloading(release.clone(), size, progress, rx);
     }
 
-    /// Pozycja na pasku stanu (układ od prawej do lewej).
-    pub fn bar(&mut self, ui: &mut egui::Ui) {
-        let mut check = false;
-        match &self.state {
-            State::Checking(_) => {
-                ui.spinner();
-                if self.manual {
-                    ui.label(t("Checking for updates..."));
-                }
-            }
-            State::Available(release) => {
-                let text = egui::RichText::new(tf("New version {0}", &[&release.tag_name]))
-                    .color(egui::Color32::BLACK);
-                if ui
-                    .add(egui::Button::new(text).fill(egui::Color32::from_rgb(232, 196, 92)))
-                    .clicked()
-                {
-                    self.window = true;
-                }
-            }
-            State::Downloading(release, size, progress, _) => {
-                let done = progress.load(Ordering::Relaxed) as f32 / (*size).max(1) as f32;
-                let bar = egui::ProgressBar::new(done.min(1.0))
-                    .desired_width(160.0)
-                    .text(tf("Downloading {0}", &[&release.tag_name]));
-                if ui.add(bar).clicked() {
-                    self.window = true;
-                }
-            }
-            State::Installed(release) => {
-                let text = egui::RichText::new(tf("Restart to use {0}",
-                    &[&release.tag_name],
-                ))
-                .color(egui::Color32::BLACK);
-                if ui
-                    .add(egui::Button::new(text).fill(egui::Color32::from_rgb(120, 200, 140)))
-                    .clicked()
-                {
-                    self.window = true;
-                }
-            }
-            State::Idle | State::UpToDate | State::Failed(_) => {
-                let mut button = ui.small_button(t("Check for updates"));
-                match &self.state {
-                    State::Failed(e) => {
-                        button = button.on_hover_text(e.as_str());
-                        if self.manual {
-                            ui.colored_label(
-                                crate::theme::pal().danger,
-                                t("Could not check for updates"),
-                            )
-                            .on_hover_text(e.as_str());
-                        }
-                    }
-                    State::UpToDate if self.manual => {
-                        ui.weak(t("You have the latest version"));
-                    }
-                    _ => {}
-                }
-                check = button.clicked();
-            }
-        }
-        if check {
-            self.check(true);
+    pub fn menu(&mut self, ui: &mut egui::Ui) {
+        if matches!(self.state, State::Available(_) | State::Downloading(..) | State::Installed(_))
+            && ui.button(crate::icons::with(crate::icons::ARROWS_CLOCKWISE, &t("Program update"))).clicked()
+        {
+            self.window = true;
+            ui.close_menu();
         }
     }
 

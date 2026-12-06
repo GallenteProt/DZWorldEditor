@@ -53,12 +53,56 @@ pub fn run(app: &mut App, build: Option<bool>) {
     });
 }
 
-/// What an issue says, in words.
-fn describe(i: &Issue) -> String {
+/// What would make a grid the client crashes on work, in the words the check window shows.
+#[derive(Default)]
+struct GridFix {
+    /// The terrain sizes that give the map the tiles the client takes.
+    sizes: Vec<u32>,
+    /// The most land cells per tile the client's height buffer holds at this grid.
+    most_cells: u32,
+}
+
+impl GridFix {
+    fn of(meta: &dz_core::world::WorldMeta) -> Self {
+        // The land cells per tile that divide the land grid and hold the client's height buffer.
+        // It is worked out on the candidate itself: `tile_cells()` falls back to `cells_per_tile`
+        // for a value that does not divide the grid, which would pass for any number.
+        let most_cells = meta
+            .tile_cell_choices()
+            .into_iter()
+            .rev()
+            .find(|&n| n > 1 && (n + 4) * meta.cells_per_tile <= dz_core::world::MAX_SEGMENT_HEIGHTS)
+            .unwrap_or(0);
+        GridFix { sizes: meta.playing_grid_sizes(), most_cells }
+    }
+
+    /// What to do about the tiles, in a sentence.
+    fn tiles(&self) -> String {
+        match self.sizes.as_slice() {
+            [] => t("No terrain size keeps this map the size it is: change the map size."),
+            [one] => tf("Use a terrain size of {0} (Sculpt > Terrain resolution).", &[&one.to_string()]),
+            many => tf("Use a terrain size of {0} (Sculpt > Terrain resolution).", &[&many.iter().map(u32::to_string).collect::<Vec<_>>().join(" or ")]),
+        }
+    }
+
+    /// What to do about the land segment, in a sentence.
+    fn segment(&self) -> String {
+        match self.most_cells {
+            0 | 1 => t("Use a coarser land grid, or a terrain size that gives surface tiles of 256 to 1024 m."),
+            n => tf("Set the land cells per tile to {0} or fewer (File > Project settings).", &[&n.to_string()]),
+        }
+    }
+}
+
+/// What an issue says, in words. `fix` is the advice of the grid the map has, for the two issues
+/// that carry it.
+fn describe(i: &Issue, fix: &GridFix) -> String {
     let n = i.count.to_string();
     match i.kind {
         IssueKind::BadMapId => tf("The map id '{0}' may only have letters, digits and underscores (File > Project settings)", &[&i.name]),
         IssueKind::BadTerrainSize => t("The terrain size does not divide into the land grid (File > Project settings)"),
+        IssueKind::GridCrashesTheGame => tf("The DayZ client crashes a few seconds after the player joins: it only takes surface tiles of 256 to 1024 m as a land segment. {0}", &[&fix.tiles()]),
+        IssueKind::GridOverflowsTheGame => tf("The DayZ client crashes a few seconds after the player joins: a land segment holds more heights than its buffer of 128. {0}", &[&fix.segment()]),
         IssueKind::NoSatellite => t("The map has no satellite image: import one or make it from the mask in the Satellite tab"),
         IssueKind::MissingLayerTexture => tf("The texture of the surface '{0}' is not on the work drive", &[&i.name]),
         IssueKind::MissingModel => tf("{0} objects of a model that is not on the work drive: {1}", &[&n, &i.name]),
@@ -217,6 +261,12 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
         if issues.is_empty() {
             ui.colored_label(crate::theme::pal().ok, icons::with(icons::CHECK_CIRCLE, &t("Nothing found")));
         }
+        // What would put the grid right, when it is one the client crashes on.
+        let fix = if issues.iter().any(|i| matches!(i.kind, IssueKind::GridCrashesTheGame | IssueKind::GridOverflowsTheGame)) {
+            app.doc.as_ref().map(|d| GridFix::of(&d.world.meta)).unwrap_or_default()
+        } else {
+            GridFix::default()
+        };
         ui.separator();
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             let mut sorted: Vec<&Issue> = issues.iter().filter(|i| app.check.show_info || i.level() != Level::Info).collect();
@@ -238,7 +288,7 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
                     if DELETE.contains(&i.kind) && ui.small_button(icons::TRASH).on_hover_text(t("Delete these objects")).clicked() {
                         action = Some(Act::Fix(vec![i.kind], Some(i.clone())));
                     }
-                    ui.add(egui::Label::new(describe(i)).wrap());
+                    ui.add(egui::Label::new(describe(i, &fix)).wrap());
                 }));
             }
         });

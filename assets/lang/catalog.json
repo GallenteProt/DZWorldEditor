@@ -934,10 +934,15 @@
   "pl": "Jak bazowa ({0} rodzajów)",
   "ru": "Как в базовой ({0} видов)"
  },
+ "Assets": {
+  "de": "Assets",
+  "pl": "Zasoby",
+  "ru": "Ассеты"
+ },
  "Assigned in the asset browser, with the right mouse button on a model or a folder. The surface above is for the other models.": {
   "de": "Wird im Asset-Browser mit der rechten Maustaste auf einem Modell oder Ordner zugewiesen. Die Oberfläche oben gilt für die übrigen Modelle.",
   "pl": "Przypisuje się ją w przeglądarce assetów prawym przyciskiem na modelu lub folderze. Powierzchnia powyżej dotyczy pozostałych modeli.",
-  "ru": "Назначается в браузере контента правой кнопкой мыши по модели или папке. Поверхность выше — для остальных моделей."
+  "ru": "Назначается в разделе «Ассеты» правой кнопкой мыши по модели или папке. Поверхность выше — для остальных моделей."
  },
  "At each corner the pieces on both sides reach past it by half the thickness of the fence, so the outer edge of a thick wall closes. Where one end of the wall has a pillar, the pillar stands centred on the corner and the thinner end of the other piece runs into its middle.": {
   "de": "An jeder Ecke reichen die Teile auf beiden Seiten um die halbe Dicke des Zauns über sie hinaus, sodass sich die äußere Kante einer dicken Mauer schließt. Hat die Mauer an einem Ende einen Pfeiler, steht der Pfeiler mittig auf der Ecke und das dünnere Ende des anderen Teils endet in seiner Mitte.",
@@ -1447,12 +1452,12 @@
  "Buildings: pick in the Content Browser and press Add, or drop them here.": {
   "de": "Gebäude: im Browser wählen und Hinzufügen klicken oder hier ablegen.",
   "pl": "Budynki: wybierz w przeglądarce i kliknij Dodaj albo upuść je tutaj.",
-  "ru": "Здания: выберите в браузере контента и нажмите «Добавить» или перетащите сюда."
+  "ru": "Здания: выберите в разделе «Ассеты» и нажмите «Добавить» или перетащите сюда."
  },
  "Buildings: pick in the Content Browser and press Add.": {
   "de": "Gebäude: im Inhaltsbrowser wählen und Hinzufügen drücken.",
   "pl": "Budynki: wybierz w bibliotece i naciśnij Dodaj.",
-  "ru": "Здания: выберите в браузере контента и нажмите «Добавить»."
+  "ru": "Здания: выберите в разделе «Ассеты» и нажмите «Добавить»."
  },
  "Builds, then starts a server with the map, and the game if chosen below.": {
   "de": "Baut und startet dann einen Server mit der Karte, und das Spiel, wenn unten gewählt.",
@@ -1737,17 +1742,17 @@
  "Choose a model in the Content Browser": {
   "de": "Ein Modell im Inhaltsbrowser wählen",
   "pl": "Wybierz model w przeglądarce zasobów",
-  "ru": "Выберите модель в браузере контента"
+  "ru": "Выберите модель в разделе «Ассеты»"
  },
  "Choose a model in the Content Browser below, then click on the terrain. Models can also be dragged onto the map.": {
   "de": "Modell unten im Inhaltsbrowser wählen und auf das Gelände klicken. Modelle lassen sich auch auf die Karte ziehen.",
   "pl": "Wybierz model w bibliotece poniżej i kliknij na terenie. Modele można też przeciągać na mapę.",
-  "ru": "Выберите модель в браузере контента внизу, затем щёлкните по рельефу. Модели можно также перетаскивать на карту."
+  "ru": "Выберите модель в разделе «Ассеты» внизу, затем щёлкните по рельефу. Модели можно также перетаскивать на карту."
  },
  "Choose a model in the Content Browser first": {
   "de": "Zuerst ein Modell im Inhaltsbrowser wählen",
   "pl": "Najpierw wybierz model w bibliotece",
-  "ru": "Сначала выберите модель в браузере контента"
+  "ru": "Сначала выберите модель в разделе «Ассеты»"
  },
  "Choose a piece and click on the map (or press its key) to lay it.": {
   "de": "Wähle ein Teil und klicke auf die Karte (oder drücke seine Taste), um es zu legen.",
@@ -2312,7 +2317,7 @@
  "Content Browser": {
   "de": "Inhaltsbrowser",
   "pl": "Biblioteka",
-  "ru": "Браузер контента"
+  "ru": "Ассеты"
  },
  "Contour lines": {
   "de": "Höhenlinien",
@@ -3674,10 +3679,50 @@
   "pl": "Eksportuj ze źródłami Terrain Buildera",
   "ru": "Экспортировать с исходниками Terrain Builder"
  },
- "Export, binarise and start the map in DayZ": {
-  "de": "Exportieren, binarisieren und Karte in DayZ starten",
-  "pl": "Eksportuj, zbinaryzuj i uruchom mapę w DayZ",
-  "ru": "Экспортировать, бинаризовать и запустить карту в DayZ"
+ "DayZ preview": {
+  "de": "DayZ-Vorschau",
+  "pl": "Podgląd DayZ",
+  "ru": "Проверка карты в DayZ"
+ },
+ "DayZ preview started": {
+  "de": "DayZ-Vorschau gestartet",
+  "pl": "Uruchomiono podgląd DayZ",
+  "ru": "Тестовая игра DayZ запущена"
+ },
+ "DayZ preview restarted": {
+  "de": "DayZ-Vorschau neu gestartet",
+  "pl": "Uruchomiono ponownie podgląd DayZ",
+  "ru": "Тестовая игра DayZ перезапущена"
+ },
+ "DayZ preview: {0} placements applied, {1} removed": {
+  "de": "DayZ-Vorschau: {0} Platzierungen angewendet, {1} entfernt",
+  "pl": "Podgląd DayZ: zastosowano {0} zmian, usunięto {1} obiektów",
+  "ru": "Тест DayZ — добавлено или обновлено {0} объектов, удалено {1}"
+ },
+ "DayZ preview: {0} placements failed. Check the game RPT.": {
+  "de": "DayZ-Vorschau: {0} Platzierungen fehlgeschlagen. Prüfe das RPT-Protokoll.",
+  "pl": "Podgląd DayZ: nie udało się rozmieścić {0} obiektów. Sprawdź dziennik RPT.",
+  "ru": "Тест DayZ — не удалось разместить {0} объектов. Подробности в журнале RPT игры."
+ },
+ "Preparing the DayZ preview": {
+  "de": "DayZ-Vorschau wird vorbereitet",
+  "pl": "Przygotowywanie podglądu DayZ",
+  "ru": "Подготовка карты к тестовому запуску DayZ"
+ },
+ "Preview the map in DayZ with live editing": {
+  "de": "Karte in DayZ mit Live-Änderungen testen",
+  "pl": "Testuj mapę w DayZ z aktualizacją na żywo",
+  "ru": "Проверить карту в DayZ с применением правок из редактора"
+ },
+ "Refreshing the DayZ preview": {
+  "de": "DayZ-Vorschau wird aktualisiert",
+  "pl": "Aktualizowanie podglądu DayZ",
+  "ru": "Подготовка обновлённой карты к перезапуску"
+ },
+ "Stop the active test session first": {
+  "de": "Zuerst die laufende Testsitzung beenden",
+  "pl": "Najpierw zakończ bieżącą sesję testową",
+  "ru": "Сначала остановите текущую тестовую игру"
  },
  "Export...": {
   "de": "Exportieren...",
@@ -6417,12 +6462,12 @@
  "Models with a surface assigned in the asset browser get that one.": {
   "de": "Modelle mit einer im Asset-Browser zugewiesenen Oberfläche erhalten diese.",
   "pl": "Modele z powierzchnią przypisaną w przeglądarce assetów dostają właśnie ją.",
-  "ru": "Модели с поверхностью, назначенной в браузере контента, получают её."
+  "ru": "Модели с поверхностью, назначенной в разделе «Ассеты», получают её."
  },
  "Models: pick in the Content Browser and press Add.": {
   "de": "Modelle: im Inhaltsbrowser wählen und Hinzufügen drücken.",
   "pl": "Modele: wybierz w bibliotece i naciśnij Dodaj.",
-  "ru": "Модели: выберите в браузере контента и нажмите «Добавить»."
+  "ru": "Модели: выберите в разделе «Ассеты» и нажмите «Добавить»."
  },
  "Modifiers": {
   "de": "Modifikatoren",
@@ -7287,7 +7332,7 @@
  "One of the {0} models selected in the Content Browser is placed at random.": {
   "de": "Eines der {0} im Content Browser ausgewählten Modelle wird zufällig platziert.",
   "pl": "Stawiany jest losowo jeden z {0} modeli zaznaczonych w przeglądarce assetów.",
-  "ru": "Случайно ставится одна из выбранных в браузере контента моделей: {0}."
+  "ru": "Случайно ставится одна из выбранных в разделе «Ассеты» моделей: {0}."
  },
  "Only XML, JSON and .c files can be added.": {
   "de": "Nur XML-, JSON- und .c-Dateien können hinzugefügt werden.",
@@ -9177,7 +9222,7 @@
  "Search the Content Browser": {
   "de": "Im Content Browser suchen",
   "pl": "Szukaj w przeglądarce assetów",
-  "ru": "Поиск в браузере контента"
+  "ru": "Поиск в разделе «Ассеты»"
  },
  "Search...": {
   "de": "Suchen...",
@@ -9627,7 +9672,7 @@
  "Show in asset browser": {
   "de": "Im Asset-Browser zeigen",
   "pl": "Pokaż w asset browser",
-  "ru": "Показать в браузере контента"
+  "ru": "Показать в разделе «Ассеты»"
  },
  "Show in its folder": {
   "de": "Im Ordner zeigen",
@@ -9637,7 +9682,7 @@
  "Show in the Content Browser": {
   "de": "Im Content Browser zeigen",
   "pl": "Pokaż w Content Browserze",
-  "ru": "Показать в браузере контента"
+  "ru": "Показать в разделе «Ассеты»"
  },
  "Show key help": {
   "de": "Tastenhilfe anzeigen",
@@ -10463,6 +10508,11 @@
   "de": "Auf anderen Objekten platzieren",
   "pl": "Stawiaj na innych obiektach",
   "ru": "Ставить поверх объектов"
+ },
+ "Show folders": {
+  "de": "Ordner anzeigen",
+  "pl": "Pokaż foldery",
+  "ru": "Показать папки"
  },
  "Show hidden objects": {
   "de": "Verborgene Objekte einblenden",
@@ -11312,7 +11362,7 @@
  "The models selected in the Content Browser; with several, each object takes one of them.": {
   "de": "Die im Inhaltsbrowser gewählten Modelle; bei mehreren erhält jedes Objekt eines davon.",
   "pl": "Modele zaznaczone w przeglądarce zasobów; przy kilku każdy obiekt dostaje jeden z nich.",
-  "ru": "Модели, выбранные в браузере контента; если их несколько, каждый объект берёт одну из них."
+  "ru": "Модели, выбранные в разделе «Ассеты»; если их несколько, каждый объект берёт одну из них."
  },
  "The name the game shows; empty takes the name of the project.": {
   "de": "Der Name im Spiel; leer nimmt den Projektnamen.",
@@ -11588,6 +11638,51 @@
   "de": "Die Geländegröße lässt sich nicht durch das Landraster teilen (Datei > Projekteinstellungen)",
   "pl": "Rozmiar terenu nie dzieli się przez siatkę terenu (Plik > Ustawienia projektu)",
   "ru": "Размер рельефа не делится на сетку местности (Файл > Настройки проекта)"
+ },
+ "The DayZ client crashes a few seconds after the player joins: it only takes surface tiles of 256 to 1024 m as a land segment. {0}": {
+  "de": "Der DayZ-Client stürzt Sekunden nach dem Betreten der Welt ab: er nimmt nur Oberflächenkacheln von 256 bis 1024 m als Landsegment. {0}",
+  "pl": "Klient DayZ kończy się awarią kilka sekund po wejściu gracza: jako segment terenu przyjmuje tylko kafle powierzchni od 256 do 1024 m. {0}",
+  "ru": "Клиент DayZ падает через несколько секунд после входа игрока: он принимает за сегмент местности только тайлы поверхности от 256 до 1024 м. {0}"
+ },
+ "The DayZ client crashes a few seconds after the player joins: a land segment holds more heights than its buffer of 128. {0}": {
+  "de": "Der DayZ-Client stürzt Sekunden nach dem Betreten der Welt ab: ein Landsegment hält mehr Höhen, als sein Puffer von 128 fasst. {0}",
+  "pl": "Klient DayZ kończy się awarią kilka sekund po wejściu gracza: segment terenu mieści więcej wysokości niż jego bufor 128. {0}",
+  "ru": "Клиент DayZ падает через несколько секунд после входа игрока: сегмент местности вмещает больше высот, чем его буфер на 128. {0}"
+ },
+ "Use a terrain size of {0} (Sculpt > Terrain resolution).": {
+  "de": "Verwenden Sie eine Geländegröße von {0} (Modellieren > Geländeauflösung).",
+  "pl": "Użyj rozmiaru terenu {0} (Rzeźbienie > Rozdzielczość terenu).",
+  "ru": "Используйте размер рельефа {0} (Лепка > Разрешение рельефа)."
+ },
+ "No terrain size keeps this map the size it is: change the map size.": {
+  "de": "Keine Geländegröße behält diese Kartengröße bei: ändern Sie die Kartengröße.",
+  "pl": "Żaden rozmiar terenu nie zachowa rozmiaru tej mapy: zmień rozmiar mapy.",
+  "ru": "Ни один размер рельефа не сохранит размер этой карты: измените размер карты."
+ },
+ "Set the land cells per tile to {0} or fewer (File > Project settings).": {
+  "de": "Setzen Sie die Landrasterzellen pro Kachel auf höchstens {0} (Datei > Projekteinstellungen).",
+  "pl": "Ustaw komórki siatki terenu na kafel na najwyżej {0} (Plik > Ustawienia projektu).",
+  "ru": "Задайте не более {0} ячеек местности на тайл (Файл > Настройки проекта)."
+ },
+ "Use a coarser land grid, or a terrain size that gives surface tiles of 256 to 1024 m.": {
+  "de": "Verwenden Sie ein gröberes Landraster oder eine Geländegröße, die Oberflächenkacheln von 256 bis 1024 m ergibt.",
+  "pl": "Użyj grubszej siatki terenu albo rozmiaru terenu dającego kafle powierzchni od 256 do 1024 m.",
+  "ru": "Используйте более грубую сетку местности или такой размер рельефа, при котором тайлы поверхности будут от 256 до 1024 м."
+ },
+ "This size will not play: the DayZ client crashes a few seconds after the player joins. Pick a size without a warning.": {
+  "de": "Diese Größe ist nicht spielbar: der DayZ-Client stürzt Sekunden nach dem Betreten der Welt ab. Wählen Sie eine Größe ohne Warnung.",
+  "pl": "Ten rozmiar nie zadziała: klient DayZ kończy się awarią kilka sekund po wejściu gracza. Wybierz rozmiar bez ostrzeżenia.",
+  "ru": "Этот размер не заработает: клиент DayZ падает через несколько секунд после входа игрока. Выберите размер без предупреждения."
+ },
+ "The DayZ client crashes a few seconds after the player joins: its surface tiles are shorter than 256 m. Choose a size marked as playable.": {
+  "de": "Der DayZ-Client stürzt Sekunden nach dem Betreten der Welt ab: seine Oberflächenkacheln sind kürzer als 256 m. Wählen Sie eine als spielbar markierte Größe.",
+  "pl": "Klient DayZ kończy się awarią kilka sekund po wejściu gracza: jego kafle powierzchni są krótsze niż 256 m. Wybierz rozmiar oznaczony jako grywalny.",
+  "ru": "Клиент DayZ падает через несколько секунд после входа игрока: его тайлы поверхности короче 256 м. Выберите размер, отмеченный как рабочий."
+ },
+ "crashes the game": {
+  "de": "lässt das Spiel abstürzen",
+  "pl": "powoduje awarię gry",
+  "ru": "роняет игру"
  },
  "The texture could not be copied into the map": {
   "de": "Die Textur konnte nicht in die Karte kopiert werden",
@@ -12082,7 +12177,7 @@
  "Use the one selected in the Content Browser": {
   "de": "Das im Content Browser gewählte nehmen",
   "pl": "Użyj zaznaczonego w Content Browserze",
-  "ru": "Использовать выбранное в браузере контента"
+  "ru": "Использовать выбранное в разделе «Ассеты»"
  },
  "Use the project folder": {
   "de": "Projektordner verwenden",
@@ -14019,6 +14114,11 @@
   "pl": "Ustawia słońce na podstawie startTime, startDate i szerokości geograficznej z Plik > Konfiguracja mapy.",
   "ru": "Задаёт солнце по startTime, startDate и широте из «Файл > Конфиг карты»."
  },
+ "Show only models, including subfolders": {
+  "de": "Nur Modelle anzeigen, auch in Unterordnern",
+  "pl": "Pokaż tylko modele, także z podfolderów",
+  "ru": "Показать только модели, включая подпапки"
+ },
  "Show outside terrain": {
   "de": "Gelände außerhalb anzeigen",
   "pl": "Pokaż teren poza mapą",
@@ -15132,7 +15232,7 @@
  "Object thumbnails are cached on disk so the Content Browser opens faster. Clear the cache if you replaced models on P:.": {
   "de": "Objekt-Vorschaubilder werden auf der Festplatte zwischengespeichert, damit der Content Browser schneller lädt. Leere den Cache, wenn du Modelle auf P: ersetzt hast.",
   "pl": "Miniaturki obiektów są zapisywane na dysku, aby Content Browser ładował się szybciej. Wyczyść cache, jeśli podmieniłeś modele na P:.",
-  "ru": "Миниатюры объектов кэшируются на диске, чтобы браузер контента открывался быстрее. Очистите кэш, если заменили модели на P:."
+  "ru": "Миниатюры объектов кэшируются на диске, чтобы раздел «Ассеты» открывался быстрее. Очистите кэш, если заменили модели на P:."
  },
  "Cleared {0} cached thumbnails": {
   "de": "{0} zwischengespeicherte Vorschaubilder gelöscht",
@@ -15532,7 +15632,7 @@
  "The model chosen in the Content Browser": {
   "de": "Das im Content Browser gewählte Modell",
   "pl": "Model wybrany w Bibliotece",
-  "ru": "Модель, выбранная в браузере контента"
+  "ru": "Модель, выбранная в разделе «Ассеты»"
  },
  "Thickness": {
   "de": "Dicke",

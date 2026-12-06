@@ -76,7 +76,7 @@ impl Tab {
             Tab::Tools => "Tools",
             Tab::Outliner => "Outliner",
             Tab::Details => "Details",
-            Tab::Content => "Content Browser",
+            Tab::Content => "Assets",
             Tab::Output => "Output Log",
             Tab::Build => "Build",
         }

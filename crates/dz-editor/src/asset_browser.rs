@@ -498,6 +498,8 @@ pub struct Browser {
     anchor: Option<Pick>,
     /// 0 everything, 1 trees and bushes, 2 other models.
     kind: u8,
+    models_only: bool,
+    flat_drive: Option<FlatDrive>,
     tree: DriveTree,
     preview: Preview3d,
     /// The model of a preset shown in the preview instead of its first one.
@@ -518,7 +520,7 @@ pub struct Browser {
 
 impl Default for Browser {
     fn default() -> Self {
-        Self { source: Source::Drive(String::new()), back: Vec::new(), forward: Vec::new(), selected: Vec::new(), anchor: None, kind: 0, tree: DriveTree::default(), preview: Preview3d::default(), preview_item: None, rename: None, templates: Templates::default(), ghost: None, drop_hint: None, scroll_to: None, drag_from: None }
+        Self { source: Source::Drive(String::new()), back: Vec::new(), forward: Vec::new(), selected: Vec::new(), anchor: None, kind: 0, models_only: false, flat_drive: None, tree: DriveTree::default(), preview: Preview3d::default(), preview_item: None, rename: None, templates: Templates::default(), ghost: None, drop_hint: None, scroll_to: None, drag_from: None }
     }
 }
 
@@ -562,6 +564,15 @@ enum Item {
     /// A shortcut to a place of the browser kept in a folder of the user, and that place.
     Link(String, Source),
     Asset(Pick),
+}
+
+struct FlatDrive {
+    index: Arc<dz_core::assets::AssetIndex>,
+    source: Source,
+    search: String,
+    kind: u8,
+    hide_proxy: bool,
+    items: Arc<[Item]>,
 }
 
 /// What a tile is drawn with.
@@ -864,6 +875,7 @@ fn items_of(app: &App, source: &Source, tree: &DriveTree) -> Vec<Item> {
     let assets = &app.assets;
     let search = app.filter.trim().to_ascii_lowercase();
     let searching = search.len() >= 2;
+    let models_only = app.browser.models_only;
     let hide_proxy = hides_proxy(app, source);
     let model_ok = |path: &str| -> bool {
         if hide_proxy && dz_core::assets::in_proxy_folder(path) {
@@ -879,9 +891,10 @@ fn items_of(app: &App, source: &Source, tree: &DriveTree) -> Vec<Item> {
     let named = |n: &str| !searching || n.to_ascii_lowercase().contains(&search);
     match source {
         Source::Drive(p) => {
-            if searching {
+            if searching || models_only {
                 let prefix = if p.is_empty() { String::new() } else { format!("{p}\\") };
-                out.extend(assets.assets.iter().filter(|a| a.path.starts_with(&prefix) && a.path.contains(&search) && model_ok(&a.path)).take(3000).map(|a| Item::Asset(Pick::Model(a.path.clone()))));
+                let limit = if models_only { usize::MAX } else { 3000 };
+                out.extend(assets.assets.iter().filter(|a| a.path.starts_with(&prefix) && (!searching || a.path.contains(&search)) && model_ok(&a.path)).take(limit).map(|a| Item::Asset(Pick::Model(a.path.clone()))));
             } else {
                 out.extend(tree.children.get(p).into_iter().flatten().filter(|c| !hide_proxy || !dz_core::assets::is_proxy_folder(c)).map(|c| Item::Folder(Source::Drive(c.clone()))));
                 out.extend(assets.by_folder.get(p).into_iter().flatten().map(|&i| &assets.assets[i as usize]).filter(|a| model_ok(&a.path)).map(|a| Item::Asset(Pick::Model(a.path.clone()))));
@@ -889,13 +902,13 @@ fn items_of(app: &App, source: &Source, tree: &DriveTree) -> Vec<Item> {
         }
         Source::Folder(n) => {
             let folders = &app.library.asset_folders;
-            let inside: Vec<&dz_core::library::AssetFolder> = folders.iter().filter(|f| if searching { n.is_empty() || in_folder(&f.name, n) } else { f.name == *n }).collect();
-            if !searching {
+            let inside: Vec<&dz_core::library::AssetFolder> = folders.iter().filter(|f| if searching || models_only { n.is_empty() || in_folder(&f.name, n) } else { f.name == *n }).collect();
+            if !searching && !models_only {
                 out.extend(folders.iter().filter(|f| parent_folder(&f.name) == n && !f.name.is_empty()).map(|f| Item::Folder(Source::Folder(f.name.clone()))));
             }
             // Shortcuts to folders come with the folders.
             let mut places: Vec<Source> = Vec::new();
-            for f in &inside {
+            for f in inside.iter().filter(|_| !models_only) {
                 for l in &f.links {
                     if let Some(s) = link_source(app, l).filter(|s| named(&s.label()) && !places.contains(s)) {
                         places.push(s.clone());
@@ -909,6 +922,9 @@ fn items_of(app: &App, source: &Source, tree: &DriveTree) -> Vec<Item> {
                     if model_ok(m) && named(m) && seen.insert(Pick::Model(m.clone())) {
                         out.push(Item::Asset(Pick::Model(m.clone())));
                     }
+                }
+                if models_only {
+                    continue;
                 }
                 for id in &f.presets {
                     let name = app.object_preset(*id).map(|p| app.object_preset_name(p));
@@ -965,7 +981,7 @@ fn items_of(app: &App, source: &Source, tree: &DriveTree) -> Vec<Item> {
         Source::Templates(which) => {
             let libs = &app.browser.templates.libraries;
             match which {
-                None if !searching => out.extend((0..libs.len()).map(|i| Item::Folder(Source::Templates(Some(i))))),
+                None if !searching && !models_only => out.extend((0..libs.len()).map(|i| Item::Folder(Source::Templates(Some(i))))),
                 _ => {
                     let mut seen = std::collections::HashSet::new();
                     for (i, (_, models)) in libs.iter().enumerate() {
@@ -1006,6 +1022,27 @@ fn items_of(app: &App, source: &Source, tree: &DriveTree) -> Vec<Item> {
         }
     }
     out
+}
+
+fn grid_items(app: &mut App, source: &Source, tree: &DriveTree) -> Arc<[Item]> {
+    if app.browser.models_only && matches!(source, Source::Drive(_)) {
+        let hide_proxy = hides_proxy(app, source);
+        if let Some(cache) = &app.browser.flat_drive {
+            if Arc::ptr_eq(&cache.index, &app.assets) && cache.source == *source
+                && cache.search == app.filter && cache.kind == app.browser.kind && cache.hide_proxy == hide_proxy
+            {
+                return Arc::clone(&cache.items);
+            }
+        }
+        let items: Arc<[Item]> = items_of(app, source, tree).into();
+        app.browser.flat_drive = Some(FlatDrive {
+            index: Arc::clone(&app.assets), source: source.clone(), search: app.filter.clone(),
+            kind: app.browser.kind, hide_proxy, items: Arc::clone(&items),
+        });
+        return items;
+    }
+    app.browser.flat_drive = None;
+    items_of(app, source, tree).into()
 }
 
 /// The folders of the library right inside `parent`.
@@ -1653,6 +1690,18 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                     ui.add(crate::theme::ValueField::new(&mut app.settings.library_tile, 48.0..=240.0));
                 }).response;
                 filter.on_hover_text(t("Filters"));
+                if matches!(source, Source::Drive(_) | Source::Folder(_) | Source::Templates(_)) {
+                    let active = app.browser.models_only;
+                    let (icon, label) = if active {
+                        (crate::icons::FOLDERS, "Show folders")
+                    } else {
+                        (crate::icons::CUBE, "Show only models, including subfolders")
+                    };
+                    let button = egui::Button::new(icon).selected(active).min_size(vec2(H, H));
+                    if ui.add(button).on_hover_text(t(label)).clicked() {
+                        app.browser.models_only = !active;
+                    }
+                }
             });
             let search = ui.add_sized(
                 vec2(ui.available_width().max(0.0), H),
@@ -1663,9 +1712,8 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         });
     ui.add_space(3.0);
 
-    let items = items_of(app, &source, &tree);
+    let items = grid_items(app, &source, &tree);
     app.browser.tree = tree;
-    let picks: Vec<Pick> = items.iter().filter_map(|i| if let Item::Asset(p) = i { Some(p.clone()) } else { None }).collect();
     let user_folders: Vec<String> = folder_names(app);
     let template_names: Vec<String> = app.browser.templates.libraries.iter().map(|l| l.0.clone()).collect();
     let has_doc = app.doc.is_some();
@@ -1929,6 +1977,11 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::A)) { acts.push(Act::SelectAll); }
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) { acts.push(Act::Clear); }
     }
+    let picks: Vec<Pick> = if acts.iter().any(|a| matches!(a, Act::SelectAll) || matches!(a, Act::Click(_, mods) if mods.shift)) {
+        items.iter().filter_map(|i| if let Item::Asset(p) = i { Some(p.clone()) } else { None }).collect()
+    } else {
+        Vec::new()
+    };
     apply(app, acts, &picks);
 }
 

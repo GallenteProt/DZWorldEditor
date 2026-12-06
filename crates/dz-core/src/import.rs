@@ -1389,9 +1389,10 @@ mod tests {
 
     /// Every object of a real Terrain Builder world must come back where the game expects it.
     #[test]
+    #[ignore = "requires the DolinaBobru project on P:/"]
     fn real_world_objects_survive_import_and_export() {
         let p = Path::new("P:/DolinaBobru/world/dolinabobru.wrp");
-        if !p.exists() || std::env::var("DZ_SLOW_TESTS").is_err() { return; }
+        assert!(p.exists(), "missing test fixture: {}", p.display());
         let db = ModelDb::new("P:/");
         let original = Wrp::parse(&std::fs::read(p).unwrap()).unwrap();
         let w = import_wrp(p, None, &db, &Job::default()).unwrap();
@@ -1445,10 +1446,12 @@ mod tests {
 
     /// Objects read from Terrain Builder layers must agree with the world built from them.
     #[test]
+    #[ignore = "requires the built and source Balticrus layers on P:/"]
     fn real_layers_match_the_built_world() {
         let lp = Path::new("P:/BalticrusSource/TerrainBuilder/balticrus.Layers/kamil-woda.tv4l");
         let wp = Path::new("P:/Balticrus/world/Balticrus.wrp");
-        if !lp.exists() || !wp.exists() || std::env::var("DZ_SLOW_TESTS").is_err() { return; }
+        assert!(lp.exists(), "missing test fixture: {}", lp.display());
+        assert!(wp.exists(), "missing test fixture: {}", wp.display());
         let db = ModelDb::new("P:/");
         let built = import_wrp(wp, None, &db, &Job::default()).unwrap();
         let lib = crate::tv4l::libraries_in(Path::new("P:/BalticrusSource/TerrainBuilder/TemplateLibs"));
@@ -1477,10 +1480,12 @@ mod tests {
 
     /// Road parts placed from a project must land where Terrain Builder exported them.
     #[test]
+    #[ignore = "requires the Balticrus project and DayZ road parts on P:/"]
     fn real_road_parts_match_the_built_world() {
         let tv = Path::new("P:/BalticrusSource/TerrainBuilder/balticrus.tv4p");
         let wp = Path::new("P:/Balticrus/world/Balticrus.wrp");
-        if !tv.exists() || !wp.exists() || std::env::var("DZ_SLOW_TESTS").is_err() { return; }
+        assert!(tv.exists(), "missing test fixture: {}", tv.display());
+        assert!(wp.exists(), "missing test fixture: {}", wp.display());
         let db = ModelDb::new("P:/");
         let built = import_wrp(wp, None, &db, &Job::default()).unwrap();
         let mut w = World::new(WorldMeta::new("R", built.meta.terrain_size, built.meta.terrain_cell), 0.0);
@@ -1699,9 +1704,10 @@ mod tests {
 
     /// How the elevation of scaled objects relates to the built world.
     #[test]
+    #[ignore = "requires the Balticrus world and layers on P:/"]
     fn real_scaled_objects_height() {
         let wp = Path::new("P:/Balticrus/world/Balticrus.wrp");
-        if !wp.exists() || std::env::var("DZ_SLOW_TESTS").is_err() { return; }
+        assert!(wp.exists(), "missing test fixture: {}", wp.display());
         let db = ModelDb::new("P:/");
         let built = import_wrp(wp, None, &db, &Job::default()).unwrap();
         let lib = crate::tv4l::libraries_in(Path::new("P:/BalticrusSource/TerrainBuilder/TemplateLibs"));
@@ -1724,6 +1730,7 @@ mod tests {
             }
         }
         let strong: Vec<_> = rows.iter().filter(|r| ((r.1 - 1.0) * r.2).abs() > 0.25).collect();
+        assert!(!strong.is_empty(), "Balticrus fixtures contain no matching scaled objects");
         let same = strong.iter().filter(|r| r.0.abs() < 0.05).count();
         println!("scaled objects with a large centre offset {} agreeing with the world {same}", strong.len());
         assert!(same as f32 >= strong.len() as f32 * 0.99);
@@ -1731,9 +1738,10 @@ mod tests {
 
     /// Imports a real built map when P: is mounted.
     #[test]
+    #[ignore = "requires the DolinaBobru project on P:/"]
     fn real_built_map_imports() {
         let p = Path::new("P:/DolinaBobru/world/dolinabobru.wrp");
-        if !p.exists() || std::env::var("DZ_SLOW_TESTS").is_err() { return; }
+        assert!(p.exists(), "missing test fixture: {}", p.display());
         let db = ModelDb::new("P:/");
         let w = import_wrp(p, None, &db, &Job::default()).unwrap();
         assert_eq!(w.meta.size_m(), 12288.0);

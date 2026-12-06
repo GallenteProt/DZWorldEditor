@@ -1428,10 +1428,9 @@ mod editor_tests {
     }
 
     #[test]
+    #[ignore = "requires a Terrain Builder project at ROAD_TEST_TV4P"]
     fn optional_local_tv4p_roundtrip() {
-        let Ok(path) = std::env::var("ROAD_TEST_TV4P") else {
-            return;
-        };
+        let path = std::env::var("ROAD_TEST_TV4P").expect("set ROAD_TEST_TV4P for this integration test");
         let base = PathBuf::from(path);
         let bytes = fs::read(&base).unwrap();
         let bl = block(&bytes, 0x8a).unwrap();

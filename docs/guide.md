@@ -199,10 +199,12 @@ is drawn on the map (gizmos, outlines, labels) keeps its colours in every theme.
 ### Build
 
 * **Export files for the PBO**, or **with Terrain Builder sources** as well.
-* **Build PBO** in the **Build** dialog (F7) and **Build and play** (F5). See *Building a map* in the [README](../README.md).
+* **Build PBO** and **Build and play** in the **Build** dialog (F7). See *Building a map* in the [README](../README.md).
+* **Play** (F5) starts a separate DayZDiag test with loose terrain files. Object placement changes reach the running test after a short pause. Terrain changes prepare an updated world and restart the test.
 * **Generate navmesh** starts the data server and NavMeshGenerator.
 * **Check the map** lists what would break the build or the game (errors: models or surface
-  textures missing from the work drive, no satellite image, a wrong map id) and what is most
+  textures missing from the work drive, no satellite image, a wrong map id, a terrain grid the
+  DayZ client cannot show) and what is most
   likely a mistake (warnings: objects hanging over the ground or wholly under it, trees and
   buildings in the sea, objects outside the map, the same object twice in one place, houses
   standing in one another, trees and bushes inside buildings and on roads, very dense areas with 800 or more objects in a 100 m square, roads without parts, a player start in the sea, errors of the mission).

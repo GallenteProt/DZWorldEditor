@@ -3894,10 +3894,11 @@ mod tests {
 
     /// Road types are written back to a copy of a real project.
     #[test]
+    #[ignore = "requires the Balticrus Terrain Builder project on P:/"]
     fn real_road_types_are_written_to_a_project() {
         use dayz_road_tool::{geometry::Library, tv4p};
         let base = Path::new("P:/BalticrusSource/TerrainBuilder/balticrus.tv4p");
-        if !base.exists() || std::env::var("DZ_SLOW_TESTS").is_err() { return; }
+        assert!(base.exists(), "missing test fixture: {}", base.display());
         let d = tempfile::tempdir().unwrap();
         let out = d.path().join("edited.tv4p");
         let parts = Path::new("P:/dz/structures/roads/parts");
@@ -4075,10 +4076,12 @@ mod tests {
 
     /// A road searched across a real terrain, when P: is mounted.
     #[test]
+    #[ignore = "requires the Balticrus heightmap and DayZ road parts on P:/"]
     fn real_road_is_routed_on_terrain() {
         let parts = Path::new("P:/dz/structures/roads/parts");
         let asc = Path::new("P:/BalticrusSource/heightmaps/mapa_wysokosci_mahauu.asc");
-        if !parts.exists() || !asc.exists() || std::env::var("DZ_SLOW_TESTS").is_err() { return; }
+        assert!(parts.exists(), "missing test fixture: {}", parts.display());
+        assert!(asc.exists(), "missing test fixture: {}", asc.display());
         let catalog = road_catalog_from_project(Path::new("P:/BalticrusSource/TerrainBuilder/balticrus.tv4p"), parts).unwrap();
         let g = crate::import::read_asc(asc).unwrap();
         let meta = crate::world::WorldMeta::new("R", g.map.cols as u32, g.map.cell);

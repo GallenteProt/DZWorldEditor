@@ -2,6 +2,8 @@
 //! satellite picture, then downloaded with `dz_core::real_terrain`.
 use crate::app::{App, Finish, NewProject, SIZE_PRESETS};
 use crate::i18n::{t, tf};
+use crate::icons;
+use crate::theme;
 use crate::theme::row;
 use dz_core::project::{self, SaveParts};
 use dz_core::real_terrain::{self as rt, OsmParts, Place, RealMap, TileSource};
@@ -327,11 +329,14 @@ pub fn ui(ui: &mut egui::Ui, p: &mut NewProject, families: &[String]) {
             row(ui, &t("Latitude"), |ui| { ui.add(egui::DragValue::new(&mut place.lat).speed(0.001).range(-84.0..=84.0).max_decimals(5).suffix("°")); });
             row(ui, &t("Longitude"), |ui| { ui.add(egui::DragValue::new(&mut place.lon).speed(0.001).range(-180.0..=180.0).max_decimals(5).suffix("°")); });
             row(ui, &t("Size"), |ui| {
-                let text = |i: usize| { let (n, c) = SIZE_PRESETS[i]; format!("{n} × {c} m  =  {} m", n as f32 * c) };
+                let text = |i: usize| crate::app::size_preset_text(i);
                 egui::ComboBox::from_id_salt("real_size").width(200.0).selected_text(text(p.preset)).show_ui(ui, |ui| {
                     for i in 0..SIZE_PRESETS.len() { ui.selectable_value(&mut p.preset, i, text(i)); }
                 });
             });
+            if !crate::app::preset_plays_in_the_game(p.preset) {
+                ui.colored_label(theme::pal().error, icons::with(icons::WARNING, &t("This size will not play: the DayZ client crashes a few seconds after the player joins. Pick a size without a warning.")));
+            }
             ui.separator();
             ui.checkbox(&mut place.satellite, t("Satellite picture"));
             ui.add_enabled_ui(place.satellite, |ui| {

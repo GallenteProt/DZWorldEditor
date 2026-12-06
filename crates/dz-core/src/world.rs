@@ -316,7 +316,58 @@ impl WorldMeta {
             .min_by(|a, b| ((*a as f32 * cell) - want).abs().total_cmp(&((*b as f32 * cell) - want).abs()).then(a.cmp(b)))
             .unwrap_or(1)
     }
+    /// Whether the surface tiles of this grid are the length the DayZ client takes as a land
+    /// segment. It compares the tile with [`MIN_TILE_M`] and [`MAX_TILE_M`], and a tile outside
+    /// them makes it pick a segment from the view distance, never make the texture of one of that
+    /// segment's levels, and crash a few seconds after the player joins.
+    pub fn tiles_play_in_the_game(&self) -> bool {
+        if self.cells_per_tile == 0 || !(self.terrain_cell > 0.0) || self.land_size() == 0 {
+            return false;
+        }
+        (MIN_TILE_M..=MAX_TILE_M).contains(&self.tile_step())
+    }
+    /// Heights the client fills into the fixed buffer of one land segment, worked out as it does:
+    /// `(land cells of the tile + 4) × terrain cells per land cell`. More than
+    /// [`MAX_SEGMENT_HEIGHTS`] of them run past the buffer.
+    pub fn segment_heights(&self) -> u32 {
+        (self.tile_cells() + 4) * self.cells_per_tile
+    }
+    /// Whether a land segment stays within the client's fixed height buffer.
+    pub fn segments_fit_the_game(&self) -> bool {
+        self.cells_per_tile > 0 && self.segment_heights() <= MAX_SEGMENT_HEIGHTS
+    }
+    /// Whether the DayZ client can show this grid at all: its surface tiles are the length it
+    /// takes as a land segment and those segments stay within its height buffer.
+    pub fn plays_in_the_game(&self) -> bool {
+        self.tiles_play_in_the_game() && self.segments_fit_the_game()
+    }
+    /// The terrain sizes at which this map, unchanged in metres, gives tiles the client takes,
+    /// the finest first. A grid whose land segments overflow the client's buffer is not helped by
+    /// another terrain size: the land cells per tile have to come down instead.
+    pub fn playing_grid_sizes(&self) -> Vec<u32> {
+        let size = self.size_m();
+        (0..=4)
+            .rev()
+            .map(|k| 512u32 << k)
+            .filter(|&n| {
+                let mut m = self.clone();
+                m.terrain_size = n;
+                m.terrain_cell = size / n as f32;
+                m.land_size() > 0 && m.tiles_play_in_the_game()
+            })
+            .collect()
+    }
 }
+
+/// The shortest surface tile, in metres, the DayZ client takes as a land segment; shorter ones
+/// crash it a few seconds after the player joins (measured on 1.30 through the client's
+/// disassembly: it compares the tile length with 256 and 1024).
+pub const MIN_TILE_M: f32 = 256.0;
+/// The longest surface tile the client takes as a land segment, in metres.
+pub const MAX_TILE_M: f32 = 1024.0;
+/// Heights the client fills per land segment: `(segment land cells + 4) × cells_per_tile` may not
+/// pass it, or the overflow lands in the neighbouring pointer array and crashes the client.
+pub const MAX_SEGMENT_HEIGHTS: u32 = 128;
 
 /// One surface type of the terrain.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -1598,6 +1649,34 @@ mod tests {
             let m = WorldMeta::new("t", n, c);
             assert_eq!(m.tile_cells(), 8, "{n} x {c}");
         }
+    }
+
+    #[test]
+    fn a_grid_the_client_crashes_on_is_known_and_a_working_one_named() {
+        // 2048 vertices over a 5120 m map: 2.5 m cells and 160 m tiles, shorter than the 256 m the
+        // client takes as a land segment.
+        let fine = WorldMeta::new("t", 2048, 2.5);
+        assert!(!fine.tiles_play_in_the_game());
+        assert!(!fine.plays_in_the_game());
+        assert_eq!(fine.playing_grid_sizes(), vec![1024, 512]);
+        // Livonia's geometry: 7.5 m cells, 480 m tiles, 96 heights in a land segment.
+        let vanilla = WorldMeta::new("t", 2048, 7.5);
+        assert!(vanilla.plays_in_the_game());
+        assert_eq!((vanilla.tile_step(), vanilla.segment_heights()), (480.0, 96));
+        assert_eq!(vanilla.playing_grid_sizes(), vec![2048, 1024]);
+    }
+
+    #[test]
+    fn a_tile_of_many_land_cells_overflows_the_clients_height_buffer() {
+        let mut meta = WorldMeta::new("t", 2048, 7.5);
+        assert!(meta.segments_fit_the_game());
+        // Two land cells to the terrain cell as vanilla, but four times as many cells in a tile:
+        // (16 + 4) * 8 = 160 heights in a buffer of 128.
+        meta.tile_cells = 16;
+        assert_eq!(meta.segment_heights(), 160);
+        assert!(meta.tiles_play_in_the_game(), "a 960 m tile is one the client takes");
+        assert!(!meta.segments_fit_the_game());
+        assert!(!meta.plays_in_the_game());
     }
 
     #[test]

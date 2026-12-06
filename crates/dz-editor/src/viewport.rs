@@ -4068,10 +4068,6 @@ fn draw_overlays(app: &App, ui: &egui::Ui, v: &View, resp: &egui::Response) {
             painter.text(s + vec2(7.0, -2.0), egui::Align2::LEFT_CENTER, if k.text.is_empty() { &k.name } else { &k.text }, egui::FontId::proportional(11.0), Color32::WHITE.gamma_multiply(dim));
         }
     }
-    if let Some(s) = v.project([world.meta.spawn[0], world.height.sample(world.meta.spawn[0], world.meta.spawn[1]) + 1.0, world.meta.spawn[1]]) {
-        painter.circle_filled(s, 5.0, Color32::from_rgb(90, 220, 110));
-        painter.text(s + vec2(8.0, -2.0), egui::Align2::LEFT_CENTER, t("Player start"), egui::FontId::proportional(11.0), Color32::WHITE);
-    }
     if crate::road_net_ui::active(app) {
         let mods = painter.ctx().input(|i| i.modifiers);
         let cursor = resp.hover_pos().and_then(|m| { let (o, d) = v.ray(m); pick_terrain(&world.height, o, d, v.ortho).map(|h| crate::road_net_ui::snap(app, v, m, line_point(app, &app.line.points, [h[0], h[2]], mods))) });
@@ -4236,32 +4232,25 @@ fn fence_openings(app: &App, painter: &egui::Painter, v: &View, ctx: &egui::Cont
     }
 }
 
-/// View options live above the workspace and leave the scene free for selection.
-pub(crate) fn controls(app: &mut App, ctx: &egui::Context) {
-    if app.doc.is_none() { return; }
-    egui::TopBottomPanel::top("view_controls")
-        .frame(egui::Frame::new().fill(theme::pal().panel).inner_margin(egui::Margin::symmetric(8, 2)))
-        .show(ctx, |ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 3.0;
-                if ui.selectable_label(app.details_open, crate::icons::LIST_DASHES).on_hover_text(t("Details")).clicked() {
-                    app.details_open = !app.details_open;
-                }
-                show_menu(app, ui);
-                if app.view_mode != ViewMode::Top {
-                    camera_menu(app, ui);
-                    lighting_menu(app, ui);
-                    if ui.selectable_label(app.wireframe, crate::icons::CUBE_TRANSPARENT).on_hover_text(t("Wireframe")).clicked() {
-                        app.wireframe = !app.wireframe;
-                    }
-                    shading_menu(ui, &mut app.shading3, crate::icons::CUBE, t("3D shading"));
-                }
-                if app.view_mode != ViewMode::Perspective {
-                    top_view_menu(app, ui);
-                    shading_menu(ui, &mut app.shading2, crate::icons::PALETTE, t("2D shading"));
-                }
-            });
-        });
+/// View options in the main toolbar, beside the 3D and 2D switch.
+pub(crate) fn view_controls(app: &mut App, ui: &mut egui::Ui) {
+    ui.spacing_mut().item_spacing.x = 3.0;
+    if ui.selectable_label(app.details_open, crate::icons::LIST_DASHES).on_hover_text(t("Details")).clicked() {
+        app.details_open = !app.details_open;
+    }
+    show_menu(app, ui);
+    if app.view_mode != ViewMode::Top {
+        camera_menu(app, ui);
+        lighting_menu(app, ui);
+        if ui.selectable_label(app.wireframe, crate::icons::CUBE_TRANSPARENT).on_hover_text(t("Wireframe")).clicked() {
+            app.wireframe = !app.wireframe;
+        }
+        shading_menu(ui, &mut app.shading3, crate::icons::CUBE, t("3D shading"));
+    }
+    if app.view_mode != ViewMode::Perspective {
+        top_view_menu(app, ui);
+        shading_menu(ui, &mut app.shading2, crate::icons::PALETTE, t("2D shading"));
+    }
 }
 
 fn shading_menu(ui: &mut egui::Ui, shading: &mut Shading, icon: &str, tooltip: String) {
@@ -5274,75 +5263,104 @@ fn draw_view(app: &mut App, ui: &mut egui::Ui, rect: Rect, top: bool) {
     } else if app.settings.minimap {
         minimap(app, ui, rect);
     }
-    if resp.secondary_clicked() {
-        if let Some(m) = ctx.input(|i| i.pointer.interact_pos()) {
-            if let Some(id) = pick_object(app, &v, m) {
-                if !app.selection.contains(&id) {
-                    app.leave_browser();
-                    app.selection.clear();
-                    app.selection.insert(id);
-                    app.selected_generator = None;
-                    app.selected_modifier = None;
-                    app.whole = None;
-                    app.selection_rev += 1;
+    view_context_menu(app, &v, &resp);
+}
+
+fn view_context_menu(app: &mut App, view: &View, response: &egui::Response) {
+    use crate::icons;
+    let ctx = &response.ctx;
+    let target_id = response.id.with("map_context_target");
+    if response.secondary_clicked() {
+        let mouse = response.interact_pointer_pos();
+        let picked = mouse.and_then(|mouse| pick_object(app, view, mouse));
+        let position = app.doc.as_ref().and_then(|doc| {
+            let (origin, dir) = view.ray(mouse?);
+            pick_terrain(&doc.world.height, origin, dir, view.ortho)
+                .map(|hit| [hit[0], hit[2]])
+                .or_else(|| {
+                    let object = doc.world.objects.get(picked?)?;
+                    Some([object.x, object.z])
+                })
+        });
+        // The popup takes over the pointer. Use the original map position for its actions.
+        ctx.data_mut(|data| data.insert_temp(target_id, (picked.is_some(), position)));
+        if let Some(id) = picked.filter(|id| !app.selection.contains(id)) {
+            app.leave_browser();
+            app.selection.clear();
+            app.selection.insert(id);
+            app.selected_generator = None;
+            app.selected_modifier = None;
+            app.whole = None;
+            app.selection_rev += 1;
+        }
+    }
+
+    let (picked_model, position) = ctx.data(|data| data.get_temp::<(bool, Option<[f32; 2]>)>(target_id)).unwrap_or_default();
+    let keys = app.settings.keys.clone();
+    response.context_menu(|ui| {
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+        if picked_model && !app.selection.is_empty() {
+            for (gizmo, action, icon) in [
+                (Gizmo::Move, Action::GizmoMove, icons::ARROWS_OUT_CARDINAL),
+                (Gizmo::Rotate, Action::GizmoRotate, icons::ARROWS_CLOCKWISE),
+                (Gizmo::Scale, Action::GizmoScale, icons::ARROWS_OUT),
+            ] {
+                let button = egui::Button::new(icons::with(icon, &t(action.name()))).shortcut_text(keys.text(action));
+                if ui.add(button).clicked() {
+                    app.mode = Mode::Select;
+                    app.gizmo = gizmo;
+                    ui.close_menu();
+                }
+            }
+            ui.separator();
+            for (action, icon) in [
+                (Action::Focus, icons::CROSSHAIR),
+                (Action::Duplicate, icons::COPY),
+                (Action::DropOnSurface, icons::ARROW_DOWN),
+                (Action::HideSelected, icons::EYE_SLASH),
+                (Action::Delete, icons::TRASH),
+            ] {
+                let button = egui::Button::new(icons::with(icon, &t(action.name()))).shortcut_text(keys.text(action));
+                if ui.add(button).clicked() {
+                    match action {
+                        Action::Focus => focus_selection(app),
+                        Action::Duplicate => app.duplicate_selection(),
+                        Action::DropOnSurface => drop_selection_on_surface(app),
+                        Action::HideSelected => app.hide_selection(),
+                        Action::Delete => app.delete_selection(),
+                        _ => unreachable!(),
+                    }
+                    ui.close_menu();
+                }
+            }
+            if let Some(model) = app.selected_model() {
+                if ui.button(icons::with(icons::FOLDER_OPEN, &t("Show in asset browser"))).clicked() {
+                    app.show_in_browser(&model);
+                    ui.close_menu();
+                }
+            }
+        } else {
+            if app.mode == Mode::Shapes && app.selected_areas() > 0 {
+                if ui.button(icons::with(icons::SELECTION_ALL, &t("Select objects inside"))).on_hover_text(t("Selects the objects inside the selected areas and opens the Select tool. Hold Shift to add them to what is already selected.")).clicked() {
+                    app.select_inside_shapes(ui.input(|i| i.modifiers.shift));
+                    ui.close_menu();
+                }
+            }
+            if let (Some([x, z]), Some(model)) = (position, app.place.model.clone()) {
+                if ui.button(icons::with(icons::PLUS, &t("Place selected model here"))).clicked() {
+                    place_model(app, &model, x, z);
+                    ui.close_menu();
                 }
             }
         }
-    }
-    let shown_model = app.selected_model();
-    let mut reveal = None;
-    let mut make_prefab = false;
-    let areas = if app.mode == Mode::Shapes { app.selected_areas() } else { 0 };
-    let mut select_inside = None;
-    resp.context_menu(|ui| { ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-        if areas > 0 {
-            if ui.button(crate::icons::with(crate::icons::SELECTION_ALL, &t("Select objects inside"))).on_hover_text(t("Selects the objects inside the selected areas and opens the Select tool. Hold Shift to add them to what is already selected.")).clicked() {
-                select_inside = Some(ui.input(|i| i.modifiers.shift));
+        if let Some([x, z]) = position {
+            if picked_model { ui.separator(); }
+            if ui.button(icons::with(icons::CROSSHAIR, &t("Move camera here"))).clicked() {
+                crate::goto::fly_to(app, dz_core::goto::Spot { x, z, radius: 10.0 });
                 ui.close_menu();
             }
-            ui.separator();
-        }
-        if let Some(m) = &shown_model {
-            if ui.button(crate::icons::with(crate::icons::PACKAGE, &t("Create prefab from the selection"))).clicked() {
-                make_prefab = true;
-                ui.close_menu();
-            }
-            if ui.button(crate::icons::with(crate::icons::FOLDER_OPEN, &t("Show in asset browser"))).on_hover_text(m.as_str()).clicked() {
-                reveal = Some(m.clone());
-                ui.close_menu();
-            }
-            ui.separator();
-        }
-        if ui.button(t("Set player start here")).clicked() {
-            if let (Some(h), Some(d)) = (hover, app.doc.as_mut()) {
-                d.world.meta.spawn = [h[0], h[2]];
-                d.history.revision += 1;
-            }
-            ui.close_menu();
-        }
-        if ui.button(t("Place selected model here")).clicked() {
-            if let (Some(h), Some(m)) = (hover, app.place.model.clone()) {
-                place_model(app, &m, h[0], h[2]);
-            }
-            ui.close_menu();
-        }
-        if ui.button(t("Move camera here")).clicked() {
-            if let Some(h) = hover {
-                app.camera.pos = [h[0], h[1] + 25.0, h[2]];
-                app.top_center = [h[0], h[2]];
-            }
-            ui.close_menu();
         }
     });
-    if let Some(m) = reveal {
-        app.show_in_browser(&m);
-    }
-    if make_prefab {
-        app.create_prefab();
-    }
-    if let Some(add) = select_inside {
-        app.select_inside_shapes(add);
-    }
 }
 
 /// The brush of the current tool, if it has one.
@@ -5460,7 +5478,7 @@ fn shortcuts(app: &mut App, ctx: &egui::Context) {
     if k(Action::Settings) { app.dialog = crate::app::Dialog::Settings; }
     if k(Action::Shortcuts) { app.dialog = crate::app::Dialog::Shortcuts; }
     if k(Action::Build) && app.doc.is_some() { app.dialog = crate::app::Dialog::Build; }
-    if k(Action::Play) && app.doc.is_some() && app.task.is_none() { app.build(true); }
+    if k(Action::Play) && app.doc.is_some() && app.task.is_none() { app.start_preview(); }
     if k(Action::GoTo) && app.doc.is_some() { crate::goto::open(app); }
     if k(Action::FindObjects) && app.doc.is_some() { crate::find_ui::open(app, None); }
     if k(Action::Commands) { crate::commands::open(app, ""); }
@@ -5574,12 +5592,13 @@ fn shortcuts(app: &mut App, ctx: &egui::Context) {
 }
 
 fn welcome(app: &mut App, ui: &mut egui::Ui) {
-    ui.vertical_centered(|ui| {
-        ui.add_space(ui.available_height() * 0.22);
+    let padding = (ui.available_height() * 0.13).min(96.0);
+    egui::ScrollArea::vertical().id_salt("welcome").show(ui, |ui| ui.vertical_centered(|ui| {
+        ui.add_space(padding);
         ui.heading(egui::RichText::new("DayZ World Craft").size(30.0).color(theme::pal().text_bright));
         ui.label(t("DayZ terrain editor"));
         ui.add_space(18.0);
-        let size = vec2(280.0, 30.0);
+        let size = vec2(ui.available_width().min(280.0), 30.0);
         if ui.add_sized(size, egui::Button::new(t("New project..."))).clicked() {
             app.dialog = crate::panels::new_project_dialog();
         }
@@ -5615,7 +5634,8 @@ fn welcome(app: &mut App, ui: &mut egui::Ui) {
                 }
             });
         }
-    });
+        ui.add_space(12.0);
+    }));
 }
 
 pub fn central(app: &mut App, ui: &mut egui::Ui) {
@@ -6184,12 +6204,13 @@ pub fn run_script(app: &mut App, ctx: &egui::Context) {
                 crate::real_terrain_ui::create(app, p);
             }
         }
-        // The New project window for a real place, optionally at "lat lon [source]".
+        // The New project window for a real place, optionally at "lat lon [source] [size preset]".
         "realplace" => {
             app.dialog = crate::panels::real_place_dialog();
             if let (crate::app::Dialog::NewProject(p), [lat, lon, rest @ ..]) = (&mut app.dialog, &nums[..]) {
                 (p.place.lat, p.place.lon) = (*lat as f64, *lon as f64);
                 if let Some(s) = rest.first() { p.place.source = *s as usize; }
+                if let Some(s) = rest.get(1) { p.preset = *s as usize; }
             }
         }
         // Runs every generator of the project, one after another.

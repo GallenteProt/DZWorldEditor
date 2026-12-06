@@ -203,7 +203,7 @@ impl Action {
             Action::FindObjects => "Find objects",
             Action::Shortcuts => "Keyboard shortcuts",
             Action::Build => "Build settings",
-            Action::Play => "Build and play",
+            Action::Play => "Play",
             Action::SelectAll => "Select all",
             Action::Deselect => "Clear the selection",
             Action::Duplicate => "Duplicate",

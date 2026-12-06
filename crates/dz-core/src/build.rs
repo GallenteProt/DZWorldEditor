@@ -6,6 +6,8 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+pub mod preview;
+
 #[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
 pub struct ToolPaths {
     pub work_drive: PathBuf,
@@ -291,6 +293,11 @@ fn addon_builder(paths: &ToolPaths, source: &Path, out: &Path, prefix: &str, tem
 /// `P:\Mods\@<id>\Addons`, then the folders of `extra` that are switched on. Anything else in
 /// `P:\<id>` is left alone.
 pub fn build_pbo(paths: &ToolPaths, id: &str, extra: &[BuildFolder], job: &Job) -> Result<PathBuf> {
+    let temp = paths.work_drive.join("temp").join(format!("dzwe_{id}"));
+    build_pbo_at(paths, id, extra, &mod_folder(paths, id), &temp, job)
+}
+
+fn build_pbo_at(paths: &ToolPaths, id: &str, extra: &[BuildFolder], mod_dir: &Path, temp: &Path, job: &Job) -> Result<PathBuf> {
     ensure!(paths.addon_builder().is_file(), "AddonBuilder.exe not found");
     ensure!(paths.binarize().is_file(), "Binarize.exe not found");
     let root = paths.work_drive.join(id);
@@ -307,15 +314,13 @@ pub fn build_pbo(paths: &ToolPaths, id: &str, extra: &[BuildFolder], job: &Job) 
             ensure!(missing.is_empty(), "Binarize needs {} WRP models under their PBO prefixes on {}. Mount the linked assets on the work drive before building: {examples}", missing.len(), paths.work_drive.display());
         }
     }
-    let mod_dir = mod_folder(paths, id);
-    std::fs::create_dir_all(&mod_dir)?;
+    std::fs::create_dir_all(mod_dir)?;
     let live = mod_dir.join("Addons");
-    let staging = tempfile::Builder::new().prefix(".world-craft-build-").tempdir_in(&mod_dir)?;
+    let staging = tempfile::Builder::new().prefix(".world-craft-build-").tempdir_in(mod_dir)?;
     let target = staging.path().join("Addons");
     std::fs::create_dir_all(&target)?;
     let mut obsolete = vec![format!("{id}.pbo")];
-    let temp = paths.work_drive.join("temp").join(format!("dzwe_{id}"));
-    std::fs::create_dir_all(&temp)?;
+    std::fs::create_dir_all(temp)?;
     // AddonBuilder only copies listed extensions.
     let include = temp.join("include.lst");
     std::fs::write(&include, "*.paa;*.rvmat;*.wrp;*.nm;*.xml;*.bin;*.cfg;*.hpp;*.csv;*.json;*.txt;*.layout;*.emat;*.edds;*.ptc;*.bisurf;*.ogg;*.wss;*.lip;*.c;*.map")?;
@@ -492,9 +497,12 @@ pub fn sign(paths: &ToolPaths, id: &str, pbos: &[PathBuf], job: &Job) -> Result<
             job.log("Signing with dayzmake (native backend)");
             stream(c, job)?
         } else {
+            // DSSignFile requires native path separators on Windows.
+            let pbo_path = std::path::absolute(pbo)?;
+            let key_path = std::path::absolute(key)?;
             remove_signatures(pbo);
             let mut c = Command::new(paths.sign_tool());
-            c.current_dir(pbo.parent().unwrap_or(Path::new("."))).arg(key).arg(pbo);
+            c.current_dir(pbo_path.parent().context("PBO has no parent directory")?).arg(key_path).arg(pbo_path);
             stream(c, job)?
         };
         // Named after the authority inside the key, which is usually the key's file name.
@@ -519,24 +527,25 @@ pub fn sign(paths: &ToolPaths, id: &str, pbos: &[PathBuf], job: &Job) -> Result<
 
 /// Prepares `mpmissions/dayzOffline.<id>` from a vanilla mission with a spawn on the new map.
 pub fn prepare_mission(paths: &ToolPaths, id: &str, spawn: [f32; 2], job: &Job) -> Result<PathBuf> {
-    let server = paths.dayz.parent().map(|p| p.join("DayZServer").join("mpmissions")).unwrap_or_default();
     let name = format!("dayzOffline.{id}");
     let target = paths.dayz.join("mpmissions").join(&name);
     if !target.join("init.c").is_file() {
-        let mut template = None;
-        for dir in [paths.dayz.join("mpmissions"), server] {
-            for t in ["dayzOffline.enoch", "dayzOffline.chernarusplus"] {
-                if template.is_none() && dir.join(t).join("init.c").is_file() {
-                    template = Some(dir.join(t));
-                }
-            }
-        }
-        let template = template.context("No vanilla mission (dayzOffline.enoch) found in mpmissions of DayZ or DayZServer")?;
-        job.log(format!("Mission template: {}", template.display()));
-        copy_mission(&template, &target)?;
+        copy_vanilla_mission(paths, &target, spawn, job)?;
+    } else {
+        write_spawn_points(&target.join("cfgplayerspawnpoints.xml"), spawn)?;
     }
-    write_spawn_points(&target.join("cfgplayerspawnpoints.xml"), spawn)?;
     Ok(target)
+}
+
+fn copy_vanilla_mission(paths: &ToolPaths, target: &Path, spawn: [f32; 2], job: &Job) -> Result<()> {
+    let server = paths.dayz.parent().map(|p| p.join("DayZServer").join("mpmissions")).unwrap_or_default();
+    let template = [paths.dayz.join("mpmissions"), server].iter()
+        .flat_map(|dir| ["dayzOffline.enoch", "dayzOffline.chernarusplus"].map(|name| dir.join(name)))
+        .find(|dir| dir.join("init.c").is_file())
+        .context("No vanilla mission (dayzOffline.enoch) found in mpmissions of DayZ or DayZServer")?;
+    job.log(format!("Mission template: {}", template.display()));
+    copy_mission(&template, target)?;
+    write_spawn_points(&target.join("cfgplayerspawnpoints.xml"), spawn)
 }
 
 fn copy_mission(from: &Path, to: &Path) -> Result<()> {
@@ -590,12 +599,27 @@ pub struct Session {
     pub client: Option<std::process::Child>,
 }
 
+impl Session {
+    pub fn stop(&mut self) {
+        if let Some(client) = &mut self.client {
+            let _ = client.kill();
+            let _ = client.wait();
+        }
+        let _ = self.server.kill();
+        let _ = self.server.wait();
+    }
+}
+
 /// Writes the local server configuration of the map.
 pub fn write_server_config(dir: &Path, id: &str) -> Result<PathBuf> {
+    write_server_config_at(dir, id, 2305)
+}
+
+fn write_server_config_at(dir: &Path, id: &str, query_port: u16) -> Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
     let path = dir.join("serverDZ.cfg");
     let text = format!(
-        "hostname = \"DZ World Editor test: {id}\";\npassword = \"\";\npasswordAdmin = \"\";\nmaxPlayers = 4;\nverifySignatures = 0;\nforceSameBuild = 1;\ndisableVoN = 1;\nvonCodecQuality = 7;\ndisable3rdPerson = 0;\ndisableCrosshair = 0;\nserverTime = \"SystemTime\";\nserverTimeAcceleration = 1;\nserverTimePersistent = 0;\nguaranteedUpdates = 1;\nloginQueueConcurrentPlayers = 5;\nloginQueueMaxPlayers = 500;\ninstanceId = 1;\nstorageAutoFix = 1;\nallowFilePatching = 1;\nsteamQueryPort = 2305;\nclass Missions\n{{\n\tclass DayZ\n\t{{\n\t\ttemplate = \"dayzOffline.{id}\";\n\t}};\n}};\n"
+        "hostname = \"DZ World Editor test: {id}\";\npassword = \"\";\npasswordAdmin = \"\";\nmaxPlayers = 4;\nverifySignatures = 0;\nforceSameBuild = 1;\ndisableVoN = 1;\nvonCodecQuality = 7;\ndisable3rdPerson = 0;\ndisableCrosshair = 0;\nserverTime = \"SystemTime\";\nserverTimeAcceleration = 1;\nserverTimePersistent = 0;\nguaranteedUpdates = 1;\nloginQueueConcurrentPlayers = 5;\nloginQueueMaxPlayers = 500;\ninstanceId = 1;\nstorageAutoFix = 1;\nallowFilePatching = 1;\nsteamQueryPort = {query_port};\nclass Missions\n{{\n\tclass DayZ\n\t{{\n\t\ttemplate = \"dayzOffline.{id}\";\n\t}};\n}};\n"
     );
     crate::fsutil::atomic_write(&path, text.as_bytes())?;
     Ok(path)
@@ -781,9 +805,10 @@ mod tests {
         assert_eq!(args, ["navmesh", "generate", "--capture", "world geometry.dzgeo", "output.nm"]);
     }
     #[test]
+    #[ignore = "requires DayZ Tools and DZ_SIGN_KEY"]
     fn signing_a_pbo_with_a_real_key() {
         // DZ_SIGN_KEY: a .biprivatekey; DayZ Tools found as the editor finds them.
-        let Ok(key) = std::env::var("DZ_SIGN_KEY") else { return };
+        let key = std::env::var("DZ_SIGN_KEY").expect("set DZ_SIGN_KEY for this integration test");
         let d = tempfile::tempdir().unwrap();
         let mut paths = detect();
         paths.work_drive = d.path().to_path_buf();
@@ -793,13 +818,19 @@ mod tests {
         let pbo = d.path().join("Mods/@T/Addons/t.pbo");
         std::fs::create_dir_all(pbo.parent().unwrap()).unwrap();
         crate::pbo::pack(&d.path().join("src"), &pbo, "T").unwrap();
-        // An old signature by another key goes.
-        std::fs::write(d.path().join("Mods/@T/Addons/t.pbo.Old.bisign"), b"x").unwrap();
+        let old_signature = pbo.with_file_name("t.pbo.Old.bisign");
+        std::fs::write(&old_signature, b"x").unwrap();
         sign(&paths, "T", &[pbo.clone()], &Job::default()).unwrap();
-        let names: Vec<String> = std::fs::read_dir(pbo.parent().unwrap()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
-        println!("{names:?}");
-        assert!(names.iter().any(|n| n.ends_with(".bisign")) && !names.iter().any(|n| n == "t.pbo.Old.bisign"));
-        assert!(std::fs::read_dir(d.path().join("Mods/@T/Keys")).unwrap().count() == 1);
+        let new_signature = std::fs::read_dir(pbo.parent().unwrap()).unwrap().any(|entry| {
+            let path = entry.unwrap().path();
+            path != old_signature && path.extension().is_some_and(|ext| ext == "bisign")
+        });
+        assert!(new_signature, "the backend did not write a new signature");
+        let uses_native_signing = !cfg!(windows) || std::env::var_os("DAYZMAKE_PATH").is_some_and(|path| !path.is_empty());
+        assert_eq!(old_signature.exists(), uses_native_signing);
+        let public_key = public_key(&paths.sign_key);
+        let installed_key = d.path().join("Mods/@T/Keys").join(public_key.file_name().unwrap());
+        assert_eq!(std::fs::read(installed_key).unwrap(), std::fs::read(public_key).unwrap());
     }
 
     #[test]

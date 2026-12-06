@@ -46,7 +46,6 @@ pub fn ui(app: &mut App, ctx: &egui::Context) {
     } else {
         menu_bar(app, ctx);
         toolbar(app, ctx);
-        viewport::controls(app, ctx);
         status_bar(app, ctx);
         crate::layout::docked(app, ctx);
     }
@@ -187,9 +186,6 @@ pub fn visibility_toggles(app: &mut App, ui: &mut egui::Ui) {
     ui.checkbox(&mut app.show_road_markers, t("Road terrain markers"))
         .on_hover_text(format!("{}\n{}", t("Circles at the terrain modifiers that level the ground under roads."), keys.tip(Action::ToggleShapes)));
     ui.checkbox(&mut app.show_shapes, t("Shapes")).on_hover_text(keys.tip(Action::ToggleShapes));
-    if app.show_shapes || app.show_lines || app.show_road_markers {
-        shape_distance_row(app, ui);
-    }
     ui.checkbox(&mut app.show_keypoints, t("Key points"));
     if ui.checkbox(&mut app.settings.minimap, t("Minimap")).changed() { app.settings.save(); }
     if ui.checkbox(&mut app.settings.show_fps, t("Frames per second")).changed() { app.settings.save(); }
@@ -424,26 +420,24 @@ pub(crate) fn menu_contents(app: &mut App, ui: &mut egui::Ui) {
             });
             ui.menu_button(t("Build"), |ui| { ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend); 
                 ui.add_enabled_ui(has, |ui| {
-                    if ui.button(t("Export files for the PBO")).clicked() { ui.close_menu(); app.export_map(false); }
-                    if ui.button(t("Export with Terrain Builder sources")).clicked() { ui.close_menu(); app.export_map(true); }
+                    if ui.button(icons::with(icons::FILE_TEXT, &t("Export files for the PBO"))).clicked() { ui.close_menu(); app.export_map(false); }
+                    if ui.button(icons::with(icons::FOLDER_OPEN, &t("Export with Terrain Builder sources"))).clicked() { ui.close_menu(); app.export_map(true); }
                     if ui.add(egui::Button::new(icons::with(icons::HAMMER, &t("Build settings"))).shortcut_text(keys.text(Action::Build))).clicked() { ui.close_menu(); app.dialog = Dialog::Build; }
-                    if ui.add(egui::Button::new(icons::with(icons::PLAY, &t("Build and play"))).shortcut_text(keys.text(Action::Play))).clicked() { ui.close_menu(); app.build(true); }
+                    if ui.button(icons::with(icons::PLAY, &t("Build and play"))).clicked() { ui.close_menu(); app.build(true); }
                     ui.separator();
                     if ui.button(icons::with(icons::LIST_CHECKS, &t("Check the map"))).clicked() { ui.close_menu(); crate::map_check::run(app, None); }
-                    if ui.button(t("Generate navmesh...")).clicked() { ui.close_menu(); app.generate_navmesh(); }
+                    if ui.button(icons::with(icons::STACK, &t("Generate navmesh..."))).clicked() { ui.close_menu(); app.generate_navmesh(); }
                 });
             });
             crate::team_ui::menu(app, ui);
             ui.menu_button(t("Help"), |ui| { ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend); 
                 if ui.add(egui::Button::new(icons::with(icons::KEYBOARD, &t("Keyboard shortcuts..."))).shortcut_text(keys.text(Action::Shortcuts))).clicked() { app.dialog = Dialog::Shortcuts; ui.close_menu(); }
                 if ui.add(egui::Button::new(icons::with(icons::TERMINAL_WINDOW, &t("All commands..."))).shortcut_text(keys.text(Action::Commands))).on_hover_text(t("Type to find any command, place or model on the map.")).clicked() { crate::commands::open(app, ""); ui.close_menu(); }
+                app.updater.menu(ui);
                 if ui.button(icons::with(icons::INFO, &t("About"))).clicked() { app.dialog = Dialog::About; ui.close_menu(); }
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if own_title_bar(app) { window_buttons(ui); }
-                app.updater.bar(ui);
-                ui.add_space(6.0);
-                coffee_button(ui);
             });
         });
     // The name of the project in the middle of the bar, with a dot while it has unsaved changes.
@@ -459,19 +453,7 @@ pub(crate) fn menu_contents(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-/// Where the project lives, and where it can be supported.
 pub const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
-pub const BUY_ME_A_COFFEE: &str = "https://buymeacoffee.com/mrkamil404";
-
-/// A small button that opens the Buy Me a Coffee page.
-fn coffee_button(ui: &mut egui::Ui) {
-    // Yellow text on the dark bar: easy to find, but not louder than the tools.
-    let text = egui::RichText::new(icons::with(icons::COFFEE, &t("Buy me a coffee"))).color(egui::Color32::from_rgb(240, 200, 70));
-    let b = egui::Button::new(text).fill(egui::Color32::from_rgb(43, 36, 16)).stroke(egui::Stroke::NONE).small();
-    if ui.add(b).on_hover_text(BUY_ME_A_COFFEE).clicked() {
-        ui.ctx().open_url(egui::OpenUrl::new_tab(BUY_ME_A_COFFEE));
-    }
-}
 
 /// A flat icon button for the plates of the toolbar: no frame until the pointer is over it,
 /// blue-tinted while on.
@@ -533,21 +515,19 @@ pub(crate) fn toolbar_contents(app: &mut App, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing.x = 8.0;
         let free = has && app.task.is_none();
         let size = vec2(0.0, 32.0);
-        centred(ui, "play", |ui| if app.session.is_some() {
+        centred(ui, "play", |ui| if app.session.is_some() || app.preview.is_some() {
             if ui.add(egui::Button::new(RichText::new(format!("{}  {}", icons::STOP, t("Stop"))).size(13.5).color(Color32::WHITE)).fill(theme::pal().error).stroke(egui::Stroke::NONE).min_size(size).corner_radius(4)).clicked() { app.stop_session(); }
-        } else if ui.add_enabled(free, egui::Button::new(RichText::new(format!("{}  {}", icons::PLAY, t("Play"))).size(13.5).strong().color(Color32::WHITE)).fill(theme::pal().play).stroke(egui::Stroke::NONE).min_size(size).corner_radius(4)).on_hover_text(format!("{}\n{}", keys.tip(Action::Play), t("Export, binarise and start the map in DayZ"))).clicked() {
-            app.build(true);
+        } else if ui.add_enabled(free, egui::Button::new(RichText::new(format!("{}  {}", icons::PLAY, t("Play"))).size(13.5).strong().color(Color32::WHITE)).fill(theme::pal().play).stroke(egui::Stroke::NONE).min_size(size).corner_radius(4)).on_hover_text(format!("{}\n{}", keys.tip(Action::Play), t("Preview the map in DayZ with live editing"))).clicked() {
+            app.start_preview();
         });
-        // The key of Build, faint after its name.
-        let mut text = egui::text::LayoutJob::default();
-        text.append(&format!("{}  {}", icons::HAMMER, t("Build")), 0.0, egui::TextFormat { font_id: egui::FontId::proportional(13.5), color: theme::pal().text_bright, ..Default::default() });
-        let key = keys.text(Action::Build);
-        if !key.is_empty() { text.append(&key, 8.0, egui::TextFormat { font_id: egui::FontId::proportional(12.0), color: theme::pal().text_dim, valign: egui::Align::Center, ..Default::default() }); }
-        let build = egui::Button::new(text).fill(theme::pal().control_fill).stroke(egui::Stroke::new(1.0_f32, theme::pal().control)).min_size(size).corner_radius(4);
-        centred(ui, "build", |ui| if ui.add_enabled(free, build).on_hover_text(format!("{}\n{}", keys.tip(Action::Build), t("Build settings"))).clicked() { app.dialog = Dialog::Build; });
-        // The view switch is always visible in the main toolbar.
         centred(ui, "views", |ui| view_switch(app, ui, &keys));
-        // The build and view controls stay visible while the editing tools can scroll.
+        if has {
+            centred(ui, "view_controls", |ui| theme::tool_group(ui, |ui| viewport::view_controls(app, ui)));
+            if app.view_mode != ViewMode::Top {
+                centred(ui, "view_distance", |ui| view_distance(app, ui));
+            }
+        }
+        // The view controls and play stay visible while the editing tools can scroll.
         ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
             egui::ScrollArea::horizontal().id_salt("editing_toolbar")
                 .auto_shrink([false, true]).show(ui, |ui| {
@@ -707,13 +687,13 @@ fn snap_pill(ui: &mut egui::Ui, on: bool, icon: &str, tip: String, value: impl F
     clicked
 }
 
-/// The views as words on a plate: 3D, 2D and both, the chosen one on grey.
+/// The top, perspective and split views in the order shown next to Play.
 fn view_switch(app: &mut App, ui: &mut egui::Ui, keys: &crate::keys::KeyMap) {
     egui::Frame::new().fill(theme::pal().plate).stroke(egui::Stroke::new(1.0_f32, theme::pal().plate_edge)).corner_radius(6).inner_margin(egui::Margin::same(2)).show(ui, |ui| {
         ui.spacing_mut().item_spacing.x = 1.0;
         // As tight as its buttons; laid out right to left, so the last first.
         ui.allocate_ui_with_layout(vec2(0.0, 26.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            for (v, name, action) in [(ViewMode::Split, icons::COLUMNS, Action::ViewSplit), (ViewMode::Top, icons::MAP_TRIFOLD, Action::View2d), (ViewMode::Perspective, icons::CUBE, Action::View3d)] {
+            for (v, name, action) in [(ViewMode::Split, icons::COLUMNS, Action::ViewSplit), (ViewMode::Perspective, icons::CUBE, Action::View3d), (ViewMode::Top, icons::MAP_TRIFOLD, Action::View2d)] {
                 let on = app.view_mode == v;
                 let b = egui::Button::new(RichText::new(name).color(if on { theme::pal().text_bright } else { theme::pal().text_dim })).fill(if on { theme::pal().control } else { Color32::TRANSPARENT }).stroke(egui::Stroke::NONE).min_size(vec2(0.0, 26.0)).corner_radius(4);
                 if ui.add(b).on_hover_text(keys.tip(action)).clicked() { app.view_mode = v; }
@@ -1721,15 +1701,20 @@ fn saved_views_menu(app: &mut App, ui: &mut egui::Ui) {
     }));
 }
 
-/// How far from the camera the 3D view draws shapes, road lines and modifier markers; saved
-/// with the settings at once.
-fn shape_distance_row(app: &mut App, ui: &mut egui::Ui) {
-    let before = app.settings.shape_draw_distance;
-    row(ui, &t("3D view distance"), |ui| {
-        ui.add(theme::ValueField::new(&mut app.settings.shape_draw_distance, 100.0..=crate::settings::SHAPE_DISTANCE_MAX).logarithmic(true).suffix(" m"))
-            .on_hover_text(t("How far from the camera shapes, road lines and terrain modifier markers are drawn in the 3D view. Selected ones always show; at the largest value everything is drawn."));
-    });
-    if app.settings.shape_draw_distance != before {
+fn view_distance(app: &mut App, ui: &mut egui::Ui) {
+    let (value, range, about) = if app.mode == Mode::Mission {
+        (&mut app.settings.mission_draw_distance, 50.0..=15000.0,
+            "How far from the camera mission points are drawn in the 3D view. Lower values keep the view smooth when a mission has hundreds of points.")
+    } else {
+        (&mut app.settings.shape_draw_distance, 100.0..=crate::settings::SHAPE_DISTANCE_MAX,
+            "How far from the camera shapes, road lines and terrain modifier markers are drawn in the 3D view. Selected ones always show; at the largest value everything is drawn.")
+    };
+    let tip = format!("{}\n{}", t("3D view distance"), t(about));
+    let changed = ui.allocate_ui_with_layout(vec2(96.0, 26.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.label(icons::BINOCULARS).on_hover_text(&tip);
+        ui.add(theme::ValueField::new(value, range).logarithmic(true).suffix(" m")).on_hover_text(&tip).changed()
+    }).inner;
+    if changed {
         app.settings.save();
     }
 }
@@ -1771,8 +1756,6 @@ fn shapes_mode(app: &mut App, ui: &mut egui::Ui) {
             ui.add_space(2.0);
             angle_snap_ui(app, ui);
         }
-        ui.add_space(4.0);
-        shape_distance_row(app, ui);
     });
     section(ui, &icons::with(icons::POLYGON, &t("Selected shape")), true, |ui| shape_details(app, ui));
     section(ui, &icons::with(icons::WAVES, &t("Water courses from the terrain")), false, |ui| {
@@ -3388,7 +3371,7 @@ pub(crate) fn bottom_panel(app: &mut App, ui: &mut egui::Ui) {
         let unseen = &app.log[app.log_seen.min(app.log.len())..];
         let (errors, warnings) = (unseen.iter().filter(|l| l.level >= 2).count(), unseen.iter().filter(|l| l.level == 1).count());
         let latest = unseen.iter().rev().find(|l| l.level >= 1).map(|l| l.text.clone());
-        for (tab, icon, name) in [(BottomTab::Content, icons::SQUARES_FOUR, "Content Browser"), (BottomTab::Output, icons::TERMINAL_WINDOW, "Output Log")] {
+        for (tab, icon, name) in [(BottomTab::Content, icons::SQUARES_FOUR, "Assets"), (BottomTab::Output, icons::TERMINAL_WINDOW, "Output Log")] {
             let r = tool_button(ui, app.bottom == tab, &icons::with(icon, &t(name)));
             if tab == BottomTab::Output && errors + warnings > 0 {
                 // A mark on the button: red for errors, amber for warnings, with how many.
@@ -3436,7 +3419,7 @@ fn sign_key_row(app: &mut App, ui: &mut egui::Ui) {
         let name = if has_key { key.file_name().unwrap_or_default().to_string_lossy().into_owned() } else { t("Not signed") };
         let color = if !has_key { theme::pal().text_dim } else if key.is_file() { theme::pal().text } else { theme::pal().warn };
         let tip = if !has_key { name.clone() } else if key.is_file() { key.display().to_string() } else { t("The file is not there") };
-        ui.add(egui::Label::new(RichText::new(name).color(color)).truncate()).on_hover_text(tip);
+        ui.add(egui::Label::new(RichText::new(icons::with(icons::SHIELD_CHECK, &name)).color(color)).truncate()).on_hover_text(tip);
         if ui.button(icons::with(icons::KEY, &t("Choose key...")))
             .on_hover_text(t("A private key (.biprivatekey) made with DSUtils of DayZ Tools")).clicked()
         {
@@ -3496,11 +3479,11 @@ fn build_folders(app: &mut App, ui: &mut egui::Ui) {
                     let tip = if missing { format!("{}\n{}", t("The folder is not on the work drive"), text) } else { text.clone() };
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if theme::icon_button(ui, icons::X, t("Remove from the list")).clicked() { remove = Some(i); }
-                        ui.checkbox(&mut b.binarize, if compact { String::new() } else { t("Binarise") })
+                        ui.checkbox(&mut b.binarize, if compact { icons::FILE_CODE.to_owned() } else { icons::with(icons::FILE_CODE, &t("Binarise")) })
                             .on_hover_text(t("Off packs the files as they are, for models that are binarised already"));
                         let name_width = ui.available_width();
                         ui.allocate_ui_with_layout(vec2(name_width, 26.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            ui.add(egui::Label::new(RichText::new(text).color(color)).truncate())
+                            ui.add(egui::Label::new(RichText::new(icons::with(icons::PACKAGE, &text)).color(color)).truncate())
                                 .on_hover_text(tip);
                         });
                     });
@@ -3520,7 +3503,7 @@ fn build_folders(app: &mut App, ui: &mut egui::Ui) {
             }
         }
     }
-    ui.label(RichText::new(t("Each folder becomes a PBO of its own, with its path on the work drive as the prefix, so models keep the paths the map uses."))
+    ui.label(RichText::new(icons::with(icons::INFO, &t("Each folder becomes a PBO of its own, with its path on the work drive as the prefix, so models keep the paths the map uses.")))
         .small().color(theme::pal().text_dim));
     if doc.world.meta.build_folders != before {
         // Folders only offered, not chosen, do not count as a change.
@@ -3583,7 +3566,7 @@ fn build_window(app: &mut App, ctx: &egui::Context) -> bool {
                 if compact {
                     sign_key_row(app, ui);
                     ui.separator();
-                    ui.checkbox(&mut app.settings.with_client, t("Start the game client too"));
+                    ui.checkbox(&mut app.settings.with_client, icons::with(icons::GAME_CONTROLLER, &t("Start the game client too")));
                 } else {
                     ui.columns(2, |cols| {
                         sign_key_row(app, &mut cols[0]);
@@ -3648,7 +3631,7 @@ fn build_tab(app: &mut App, ui: &mut egui::Ui) -> bool {
             }
             dismiss = true;
         }
-        ui.checkbox(&mut app.settings.check_before_build, t("Check the map before building"))
+        ui.checkbox(&mut app.settings.check_before_build, icons::with(icons::LIST_CHECKS, &t("Check the map before building")))
             .on_hover_text(t("Errors, such as models or surface textures missing from the work drive, stop the build until they are fixed or you build anyway."));
         let folder = app.doc.as_ref().map(|doc| app.settings.tools.work_drive.join(&doc.world.meta.map_id));
         let actions = [
@@ -3666,13 +3649,13 @@ fn build_tab(app: &mut App, ui: &mut egui::Ui) -> bool {
     theme::section_frame().show(ui, |ui| build_folders(app, ui));
     let mut mods: Vec<String> = app.settings.extra_mods.split(';').map(str::trim).filter(|m| !m.is_empty()).map(String::from).collect();
     let mut changed = false;
-    egui::CollapsingHeader::new(tf("Additional mods ({0})", &[&mods.len().to_string()]))
+    egui::CollapsingHeader::new(icons::with(icons::PUZZLE_PIECE, &tf("Additional mods ({0})", &[&mods.len().to_string()])))
         .id_salt("build_extra_mods").show(ui, |ui| {
             let mut remove = None;
             for (i, m) in mods.iter().enumerate() {
                 ui.push_id(("mod", i), |ui| ui.horizontal(|ui| {
                     if theme::icon_button(ui, icons::X, t("Remove from the list")).clicked() { remove = Some(i); }
-                    ui.add(egui::Label::new(m).truncate()).on_hover_text(m);
+                    ui.add(egui::Label::new(icons::with(icons::FOLDER, m)).truncate()).on_hover_text(m);
                 }));
             }
             if let Some(i) = remove { mods.remove(i); changed = true; }
@@ -3825,11 +3808,21 @@ fn dialogs(app: &mut App, ctx: &egui::Context) {
                 }
                 row(ui, &t("Name"), |ui| { ui.text_edit_singleline(&mut p.name); });
                 row(ui, &t("Size"), |ui| {
-                    let text = |i: usize| { let (n, c) = SIZE_PRESETS[i]; format!("{n} × {c} m  =  {} m", n as f32 * c) };
+                    let text = |i: usize| size_preset_text(i);
                     egui::ComboBox::from_id_salt("size").width(220.0).selected_text(text(p.preset)).show_ui(ui, |ui| {
-                        for i in 0..SIZE_PRESETS.len() { ui.selectable_value(&mut p.preset, i, text(i)); }
+                        for i in 0..SIZE_PRESETS.len() {
+                            let will_crash = !preset_plays_in_the_game(i);
+                            if will_crash {
+                                ui.selectable_value(&mut p.preset, i, text(i)).on_hover_text(t("The DayZ client crashes a few seconds after the player joins: its surface tiles are shorter than 256 m. Choose a size marked as playable."));
+                            } else {
+                                ui.selectable_value(&mut p.preset, i, text(i));
+                            }
+                        }
                     });
                 });
+                if !preset_plays_in_the_game(p.preset) {
+                    ui.colored_label(theme::pal().error, icons::with(icons::WARNING, &t("This size will not play: the DayZ client crashes a few seconds after the player joins. Pick a size without a warning.")));
+                }
                 row(ui, &t("Base height"), |ui| { ui.add(egui::DragValue::new(&mut p.base).speed(1.0).suffix(" m")); });
                 row(ui, &t("Folder"), |ui| {
                     ui.add(egui::TextEdit::singleline(&mut p.folder).desired_width(200.0));
@@ -3900,7 +3893,6 @@ fn dialogs(app: &mut App, ctx: &egui::Context) {
                 });
                 ui.horizontal(|ui| {
                     ui.label(icons::COFFEE);
-                    ui.hyperlink_to(t("Buy me a coffee"), BUY_ME_A_COFFEE).on_hover_text(BUY_ME_A_COFFEE);
                 });
             });
         }
