@@ -123,8 +123,28 @@ fn main() -> anyhow::Result<()> {
     println!("saved {}", project.display());
 
     job.stage("Exporting the WRP");
-    let report = export::run(&world, &db, &export::ExportOptions { root: project.clone(), layers: true, world: true, config: true, source: false }, &job)?;
+    // The build packs `P:\<id>` into PBOs, so the export goes to the work drive the same way
+    // the editor does, and the project folder keeps its copy for the editor.
+    let report = export::run(&world, &db, &export::ExportOptions { root: paths.work_drive.clone(), layers: true, world: true, config: true, source: false }, &job)?;
     println!("exported {:?}", report);
+    let mut copy = Vec::new();
+    for (name, dest) in [("world", project.join(&world.meta.map_id).join("world")), ("data", project.join(&world.meta.map_id).join("data"))] {
+        let _ = std::fs::create_dir_all(dest.parent().unwrap_or(&project));
+        let _ = std::fs::copy(report.folder.join(name).join("config.cpp"), dest.join("config.cpp")).map(|_| copy.push(name));
+    }
+    println!("also copied configs to the project: {copy:?}");
+
+    job.stage("Building the PBO");
+    match build::build_pbo(&paths, &world.meta.map_id, &world.meta.build_folders, &job) {
+        Ok(mod_dir) => {
+            println!("built into {}", mod_dir.display());
+            for e in std::fs::read_dir(mod_dir.join("Addons")).into_iter().flatten().flatten() {
+                let m = e.metadata().ok();
+                println!("  {}  {:.1} MB", e.file_name().to_string_lossy(), m.map_or(0.0, |m| m.len() as f64 / 1_048_576.0));
+            }
+        }
+        Err(e) => println!("BUILD FAILED: {e:#}"),
+    }
     for l in job.take_log() {
         println!("LOG {l}");
     }
