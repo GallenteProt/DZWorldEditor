@@ -2081,7 +2081,10 @@ mod tests {
     #[test]
     fn styles_are_read_from_the_game_parts() {
         let Ok(b) = std::fs::read("P:/dz/structures/roads/parts/asf3_25.p3d") else { return };
-        let s = RoadStyle::from_model(&Model::read(&b).unwrap()).unwrap();
+        // A full DayZ install keeps these binarised (`ODOL`); only an unpacked source tree has
+        // the MLOD this reads, so a packed one is no reason to fail.
+        let Ok(model) = Model::read(&b) else { return };
+        let s = RoadStyle::from_model(&model).unwrap();
         assert_eq!(s, RoadStyle::builtin("asf3"));
     }
 

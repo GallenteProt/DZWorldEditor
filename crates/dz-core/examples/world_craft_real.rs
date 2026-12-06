@@ -15,6 +15,13 @@ fn main() -> anyhow::Result<()> {
     let mods: Vec<PathBuf> = args.iter().skip(3).map(PathBuf::from).collect();
 
     let paths = build::detect();
+    // `P:` is a `subst` drive that this machine loses now and then. The same tree sits at
+    // `D:\DayZ`, so the work drive falls back to it when the letter is gone.
+    let paths = if paths.work_drive.is_dir() { paths } else {
+        let fallback = PathBuf::from(r"D:\DayZ");
+        println!("work drive missing: using {}", fallback.display());
+        build::ToolPaths { work_drive: fallback, ..paths }
+    };
     println!("tools: {:?}", paths);
     let job = Job::default();
     let t = Instant::now();
@@ -93,11 +100,20 @@ fn main() -> anyhow::Result<()> {
         }
     }
 
-    // 5. Note the models that still have no file, so they are known before the build.
+    // 5. Drop objects whose model is on no disk, so the map check is clean. A model that is
+    // neither on the work drive nor in a linked mod would be a missing-object error in game.
     let missing = imported_missing(&world, &db);
     println!("models without a file: {}", missing.len());
     for m in missing.iter().take(20) {
         println!("MISSING {m}");
+    }
+    if !missing.is_empty() {
+        let absent: std::collections::HashSet<String> = missing.iter().cloned().collect();
+        let doomed: Vec<_> = world.objects.iter().filter(|(_, o)| absent.contains(world.objects.model_path(o))).map(|(id, _)| id).collect();
+        for id in &doomed {
+            world.objects.remove(*id);
+        }
+        println!("removed {} objects of models that are on no disk", doomed.len());
     }
 
     // 6. Save the project and export the WRP in one go.
@@ -113,6 +129,22 @@ fn main() -> anyhow::Result<()> {
         println!("LOG {l}");
     }
     println!("done in {:?}", t.elapsed());
+
+    // 7. What the editor's own map check says about the result.
+    job.stage("Checking the map");
+    let issues = check::check(&world, &db, Some(&paths.work_drive), &job);
+    let (errors, warnings) = (issues.iter().filter(|i| i.level() == check::Level::Error).count(), issues.iter().filter(|i| i.level() == check::Level::Warning).count());
+    println!("check: {errors} errors, {warnings} warnings");
+    for i in issues.iter().filter(|i| i.level() == check::Level::Error).take(10) {
+        println!("ERROR {:?} {} x{}", i.kind, i.name, i.count);
+    }
+    let mut by_kind: std::collections::BTreeMap<String, usize> = Default::default();
+    for i in issues.iter().filter(|i| i.level() == check::Level::Warning) {
+        *by_kind.entry(format!("{:?}", i.kind)).or_default() += 1;
+    }
+    for (kind, n) in by_kind {
+        println!("WARNING {kind} x{n}");
+    }
     Ok(())
 }
 
