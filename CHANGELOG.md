@@ -5,6 +5,9 @@
 ### Fixed
 
 - **A terrain grid the DayZ client crashes on is caught before the build.** The client takes a surface tile as its land segment only when the tile is 256 to 1024 m long, and fills a land segment into a fixed buffer of 128 heights; outside that it crashes a few seconds after the player joins the world. *Check the map* now reports either problem as an error and names the terrain size or the land cells per tile that would work, the build refuses such a grid instead of producing a world that crashes, and the New project window marks the size presets that will not play.
+- **The public key of a signed map lands in its mod folder.** The one-PBO build copied `<id>.bikey` into the temporary build project, which is deleted when the build ends, so a server never received the key of a signed map. It is written to `@<id>\Keys` again.
+- **The map builds, plays and previews without `P:\` mounted.** The build dialog and Play checked the work drive itself and stopped, although the export and the build already fall back to the application's own folder, and the preview still wrote its export to the work drive. All of them now use the same folder.
+- **The mods list offers Apply only for a real change.** Chosen mods in another order no longer count as a change, so the button does not stay active after the same selection comes back from the catalog.
 
 ## 0.7.1
 

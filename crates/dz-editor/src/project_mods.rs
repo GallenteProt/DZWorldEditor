@@ -266,11 +266,12 @@ impl ProjectMods {
             self.scan(tools, ui.ctx());
         }
         let refresh = self.picker(ui, tools, busy);
-        let pending = self
-            .selection
-            .iter()
-            .map(|source| &source.path)
-            .ne(current.iter());
+        // The same chosen sources in another order are not a change to apply.
+        let pending = {
+            let chosen: std::collections::BTreeSet<_> = self.selection.iter().map(|source| &source.path).collect();
+            let current: std::collections::BTreeSet<_> = current.iter().collect();
+            chosen != current
+        };
         if ui
             .add_enabled(pending && !busy, egui::Button::new(t("Apply")))
             .clicked()

@@ -190,6 +190,8 @@ pub fn prepare(
     ensure!(paths.diag().is_file(), "DayZDiag_x64.exe not found");
     let mut paths = paths.clone();
     paths.sign_key.clear();
+    // Same fallback as the build: a preview needs a writable folder even when P:\ is not mounted.
+    paths.work_drive = paths.effective_work_drive();
     let export = tempfile::Builder::new()
         .prefix("DZWEPreview_")
         .tempdir_in(&paths.work_drive)?;

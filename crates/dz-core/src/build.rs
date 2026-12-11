@@ -512,7 +512,8 @@ fn build_pbo_at(paths: &ToolPaths, id: &str, extra: &[BuildFolder], mod_dir: &Pa
     }
     let built = vec![pbo.clone()];
     if !paths.sign_key.as_os_str().is_empty() {
-        sign(paths, id, &built, job)?;
+        // The public key belongs beside the live PBOs: `paths.work_drive` is the build project.
+        sign(paths, mod_dir, &built, job)?;
     }
     ensure!(!job.cancelled(), "Cancelled");
     // One PBO now holds the whole map; the parts of the last build must not load beside it.
@@ -635,8 +636,8 @@ pub fn public_key(private: &Path) -> PathBuf {
 
 /// Signs the PBOs with the private key of the paths, as servers that check signatures want:
 /// each gets its `.bisign`, signatures by other keys go, and the public key is put into
-/// `Keys` of the mod for servers to take.
-pub fn sign(paths: &ToolPaths, id: &str, pbos: &[PathBuf], job: &Job) -> Result<()> {
+/// `Keys` of the mod folder for servers to take.
+pub fn sign(paths: &ToolPaths, mod_dir: &Path, pbos: &[PathBuf], job: &Job) -> Result<()> {
     let key = &paths.sign_key;
     ensure!(key.extension().is_some_and(|e| e.eq_ignore_ascii_case("biprivatekey")) && key.is_file(), "The signing key {} is not a .biprivatekey file", key.display());
     // An explicit override is authoritative; otherwise use native dayzmake on
@@ -674,7 +675,7 @@ pub fn sign(paths: &ToolPaths, id: &str, pbos: &[PathBuf], job: &Job) -> Result<
     }
     let public = public_key(key);
     if public.is_file() {
-        let keys = mod_folder(paths, id).join("Keys");
+        let keys = mod_dir.join("Keys");
         std::fs::create_dir_all(&keys)?;
         std::fs::copy(&public, keys.join(public.file_name().unwrap_or_default()))?;
         job.log(format!("Signed with {}; its public key is in {}", key.display(), keys.display()));
@@ -979,7 +980,7 @@ mod tests {
         crate::pbo::pack(&d.path().join("src"), &pbo, "T").unwrap();
         let old_signature = pbo.with_file_name("t.pbo.Old.bisign");
         std::fs::write(&old_signature, b"x").unwrap();
-        sign(&paths, "T", &[pbo.clone()], &Job::default()).unwrap();
+        sign(&paths, &d.path().join("Mods/@T"), &[pbo.clone()], &Job::default()).unwrap();
         let new_signature = std::fs::read_dir(pbo.parent().unwrap()).unwrap().any(|entry| {
             let path = entry.unwrap().path();
             path != old_signature && path.extension().is_some_and(|ext| ext == "bisign")

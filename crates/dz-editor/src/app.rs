@@ -4146,8 +4146,12 @@ impl App {
             return;
         }
         let Some(doc) = &self.doc else { return };
-        let mut problems = self.settings.tools.check();
-        if run && !self.settings.tools.diag().is_file() {
+        // The build works in the configured drive, or in a folder of the application's own when
+        // the work drive is not mounted; the export, the build and the launched mod agree on it.
+        let mut paths = self.settings.tools.clone();
+        paths.work_drive = paths.effective_work_drive();
+        let mut problems = paths.check();
+        if run && !paths.diag().is_file() {
             problems.push("DayZDiag_x64.exe not found; set the DayZ folder".into());
         }
         if !problems.is_empty() {
@@ -4156,7 +4160,7 @@ impl App {
             }
             return;
         }
-        let (w, db, opts, paths) = (doc.world.clone(), self.db.clone(), self.export_options(false), self.settings.tools.clone());
+        let (w, db, opts) = (doc.world.clone(), self.db.clone(), self.export_options(false));
         // The linked mods as unpacked in the cache: the build links their prefixes on the work
         // drive for as long as it runs, so the user only has to point at the folders with PBOs.
         let unpacked = self.db.linked_roots().to_vec();
