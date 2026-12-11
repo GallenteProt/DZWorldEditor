@@ -88,7 +88,7 @@ fn main() -> anyhow::Result<()> {
 
     let bytes = std::fs::read(&dze).with_context(|| format!("Reading {}", dze.display()))?;
     let classes = mission::classes::ClassIndex::scan_work_drive(&paths.work_drive);
-    let mut imported = dayz_editor::parse_dayz_objects(&bytes, &mut world, &assets, Some(&classes))?;
+    let mut imported = dayz_editor::parse_dayz_objects(&bytes, &mut world, &assets, Some(&classes), &db)?;
     for warning in imported.warnings() { println!("NOTE {warning}"); }
     ensure!(imported.unresolved.is_empty(), "Resolve all DZE model names before building");
     ensure!(skip_broken || imported.broken == 0, "Repair the broken DZE transforms or pass --skip-broken-placements");
@@ -119,7 +119,7 @@ fn main() -> anyhow::Result<()> {
     }, &job)?;
     ensure!(report.missing_models.is_empty(), "Models missing at export: {}", report.missing_models.join(", "));
     println!("Exported {} WRP objects to {}", report.objects, report.folder.display());
-    let pbo = build::build_pbo(&paths, &world.meta.map_id, &world.meta.build_folders, &job);
+    let pbo = build::build_pbo(&paths, &world.meta.map_id, &world.meta.build_folders, &linked, &job);
     for line in job.take_log() { println!("LOG {line}"); }
     let pbo = pbo.context("Building the map PBO")?;
     println!("Built {} in {:?}", pbo.display(), started.elapsed());

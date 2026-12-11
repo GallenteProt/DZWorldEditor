@@ -9,18 +9,19 @@
 //!   `CreateObjectEx` using their `CfgVehicles` class name.
 //! - DayZ Editor `.dze` (JSON) has `{ "MapName": "...", "EditorObjects": [ { "Type", "Position",
 //!   "Orientation", "Scale", "Flags" } ] }`.
-//! - Both formats store world-space model origin `[x, y, z]` (with `y` relative to sea level)
+//! - Both formats store the in-game model origin `[x, y, z]` (with `y` relative to sea level)
 //!   and `[yaw, pitch, roll]` in degrees where `yaw` matches editor yaw while `pitch` and `roll`
 //!   have opposite sign to `crate::objects::rotation`.
 use crate::assets::AssetIndex;
 use crate::mission::classes::{guess_stem, ClassIndex};
 use crate::mission::gen::proxy_class;
-use crate::objects::{Obj, ObjectStore};
+use crate::model_info::ModelDb;
+use crate::objects::{FLAG_ABSOLUTE, ModelRef, Obj, ObjectStore};
 use crate::world::World;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// Output format for DayZ object files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -155,20 +156,43 @@ pub fn export_name(model_path: &str, format: DayzObjectFormat, classes: Option<&
 }
 
 /// Converts DayZ `[x, y, z]` and `[yaw, pitch, roll]` into an editor `Obj`.
-pub fn from_dayz_transform(pos: [f32; 3], ypr: [f32; 3], scale: f32, model: u32, w: &World) -> Obj {
-    let x = pos[0];
-    let z = pos[2];
-    let world_y = pos[1] + w.meta.sea_level;
-    let elevation = world_y - w.height.sample(x, z);
+fn from_dayz_transform(pos: [f32; 3], ypr: [f32; 3], scale: f32, model: u32, w: &World, db: &ModelDb) -> Obj {
     let scale = if scale > 0.0 && scale.is_finite() { scale } else { 1.0 };
-    Obj { x, z, elevation, yaw: ypr[0], pitch: -ypr[1], roll: -ypr[2], scale, model, flags: 0 }
+    let mut object = Obj { x: 0.0, z: 0.0, elevation: 0.0, yaw: ypr[0], pitch: -ypr[1], roll: -ypr[2], scale, model, flags: 0 };
+    // DayZ and WRP use the binarized model's pivot. The project stores the
+    // source model's origin, so export would otherwise apply the offset twice.
+    let center = db.get(w.objects.model_path(&object)).center;
+    let matrix = crate::export::object_matrix(&object, center, 0.0);
+    object.x = pos[0] - matrix[9];
+    object.z = pos[2] - matrix[11];
+    object.elevation = pos[1] - matrix[10] + w.meta.sea_level - w.height.sample(object.x, object.z);
+    object
 }
 
 /// Converts an editor `Obj` into DayZ `[x, y, z]` and `[yaw, pitch, roll]`.
-pub fn to_dayz_transform(o: &Obj, w: &World) -> ([f32; 3], [f32; 3]) {
+pub fn to_dayz_transform(o: &Obj, w: &World, db: &ModelDb) -> ([f32; 3], [f32; 3]) {
     let y = ObjectStore::origin_y(o, &w.height) - w.meta.sea_level;
+    let matrix = crate::export::object_matrix(o, db.get(w.objects.model_path(o)).center, y);
     let clean = |v: f32| if v == 0.0 { 0.0 } else { v };
-    ([clean(o.x), clean(y), clean(o.z)], [clean(o.yaw), clean(-o.pitch), clean(-o.roll)])
+    ([clean(matrix[9]), clean(matrix[10]), clean(matrix[11])], [clean(o.yaw), clean(-o.pitch), clean(-o.roll)])
+}
+
+/// The bytes of a DayZ Editor `.dze` with the placements of one layer, for checks run
+/// without a window.
+pub fn export_layer_dze(w: &World, db: &ModelDb, layer: u16) -> Result<Vec<u8>> {
+    let objects: Vec<&Obj> = w.objects.iter().filter(|(_, o)| o.layer() == layer).map(|(_, o)| o).collect();
+    Ok(write_dayz_objects(w, &objects, DayzObjectFormat::Dze, false, None, db)?.into_bytes())
+}
+
+/// Model, position and orientation of each placement a `.dze` holds, without touching a world.
+pub fn read_placements(bytes: &[u8]) -> Result<Vec<(String, [f32; 3], [f32; 3])>> {
+    let mapping = mapping_root(bytes)?;
+    Ok(mapping
+        .objects
+        .into_iter()
+        .filter(|item| !item.editor_only && !item.broken)
+        .map(|item| (item.model.unwrap_or_default(), item.pos, item.ypr))
+        .collect())
 }
 
 #[derive(Default)]
@@ -495,18 +519,83 @@ impl MappingImport {
     }
 }
 
+/// Keeps the exact placements already present on a linked layer, then uses its
+/// remaining slots for changed objects. The returned edits can be undone.
+pub fn sync_linked_layer(
+    world: &mut World,
+    layer: u16,
+    models: &[ModelRef],
+    placements: Vec<Obj>,
+) -> Vec<(u32, Option<Obj>, Option<Obj>)> {
+    let key = |o: &Obj| {
+        let bits = |v: f32| if v == 0.0 { 0 } else { v.to_bits() };
+        [o.model, bits(o.x), bits(o.z), bits(o.elevation), bits(o.yaw), bits(o.pitch), bits(o.roll), bits(o.scale), o.flags]
+    };
+    let mut old = BTreeMap::new();
+    let mut identical: HashMap<_, Vec<_>> = HashMap::new();
+    for (id, object) in world.objects.iter().filter(|(_, o)| o.layer() == layer) {
+        old.insert(id, *object);
+        identical.entry(key(object)).or_default().push(id);
+    }
+
+    let mut remap = HashMap::new();
+    let mut changed = Vec::new();
+    for mut object in placements {
+        object.model = *remap.entry(object.model)
+            .or_insert_with(|| world.objects.intern(&models[object.model as usize].path));
+        object.set_layer(layer);
+        if let Some(id) = identical.get_mut(&key(&object)).and_then(Vec::pop) {
+            old.remove(&id);
+        } else {
+            changed.push(object);
+        }
+    }
+
+    let mut edits = Vec::new();
+    let mut old = old.into_iter();
+    for object in changed {
+        if let Some((id, previous)) = old.next() {
+            world.objects.update(id, object);
+            edits.push((id, Some(previous), Some(object)));
+        } else {
+            let id = world.objects.insert(object);
+            edits.push((id, None, Some(object)));
+        }
+    }
+    for (id, previous) in old {
+        world.objects.remove(id);
+        edits.push((id, Some(previous), None));
+    }
+    edits
+}
+
 /// Imports placements without applying deletions from the source world.
-pub fn parse_dayz_objects(bytes: &[u8], w: &mut World, assets: &AssetIndex, classes: Option<&ClassIndex>) -> Result<MappingImport> {
-    import_placements(mapping_root(bytes)?, w, assets, classes, None)
+pub fn parse_dayz_objects(bytes: &[u8], w: &mut World, assets: &AssetIndex, classes: Option<&ClassIndex>, db: &ModelDb) -> Result<MappingImport> {
+    import_placements(mapping_root(bytes)?, w, assets, classes, None, db)
+}
+
+/// Reads a linked snapshot at fixed world heights, so terrain edits do not move it.
+pub fn parse_linked_dze(bytes: &[u8], w: &mut World, assets: &AssetIndex, classes: Option<&ClassIndex>, db: &ModelDb) -> Result<MappingImport> {
+    let mut mapping = parse_dayz_objects(bytes, w, assets, classes, db)?;
+    if !mapping.unresolved.is_empty() && classes.is_none() && db.root().is_dir() {
+        let classes = ClassIndex::scan_work_drive(db.root());
+        mapping = parse_dayz_objects(bytes, w, assets, Some(&classes), db)?;
+    }
+    anyhow::ensure!(mapping.unresolved.is_empty(), "Unresolved models: {}", mapping.unresolved.join(", "));
+    for object in &mut mapping.objects {
+        object.elevation = ObjectStore::origin_y(object, &w.height);
+        object.flags |= FLAG_ABSOLUTE;
+    }
+    Ok(mapping)
 }
 
 /// Also checks flat-map bounds before mutating the model palette, including unresolved objects.
-pub fn parse_flat_mapping(bytes: &[u8], w: &mut World, assets: &AssetIndex, classes: Option<&ClassIndex>) -> Result<MappingImport> {
-    import_placements(mapping_root(bytes)?, w, assets, classes, Some(w.meta.size_m()))
+pub fn parse_flat_mapping(bytes: &[u8], w: &mut World, assets: &AssetIndex, classes: Option<&ClassIndex>, db: &ModelDb) -> Result<MappingImport> {
+    import_placements(mapping_root(bytes)?, w, assets, classes, Some(w.meta.size_m()), db)
 }
 
 fn import_placements(
-    mapping: Mapping, w: &mut World, assets: &AssetIndex, classes: Option<&ClassIndex>, side: Option<f32>,
+    mapping: Mapping, w: &mut World, assets: &AssetIndex, classes: Option<&ClassIndex>, side: Option<f32>, db: &ModelDb,
 ) -> Result<MappingImport> {
     let mut result = MappingImport { ignored_deletions: mapping.deletions, ..Default::default() };
     let mut unresolved: BTreeMap<String, usize> = BTreeMap::new();
@@ -540,7 +629,7 @@ fn import_placements(
     }
     result.objects = resolved.into_iter().map(|(item, path)| {
         let model = w.objects.intern(&path);
-        from_dayz_transform(item.pos, item.ypr, item.scale, model, w)
+        from_dayz_transform(item.pos, item.ypr, item.scale, model, w, db)
     }).collect();
     result.unresolved = unresolved.into_iter().map(|(name, n)| format!("{name} ({n})")).collect();
     Ok(result)
@@ -553,6 +642,7 @@ pub fn write_dayz_objects(
     format: DayzObjectFormat,
     enable_ce_persistency: bool,
     classes: Option<&ClassIndex>,
+    db: &ModelDb,
 ) -> Result<String> {
     match format {
         DayzObjectFormat::ObjectSpawnerJson => {
@@ -560,7 +650,7 @@ pub fn write_dayz_objects(
                 .iter()
                 .map(|o| {
                     let path = w.objects.model_path(o);
-                    let (pos, ypr) = to_dayz_transform(o, w);
+                    let (pos, ypr) = to_dayz_transform(o, w, db);
                     SpawnerItem {
                         name: export_name(path, format, classes),
                         pos,
@@ -578,7 +668,7 @@ pub fn write_dayz_objects(
                 .iter()
                 .map(|o| {
                     let path = w.objects.model_path(o);
-                    let (position, orientation) = to_dayz_transform(o, w);
+                    let (position, orientation) = to_dayz_transform(o, w, db);
                     let kind = export_name(path, format, classes);
                     DzeObject {
                         display_name: kind.clone(),
@@ -659,10 +749,11 @@ mod tests {
             word(&mut bytes, 2.0f32.to_bits());
 
             let mut world = World::new(WorldMeta::new("Flat", 64, 10.0), 50.0);
-            let result = parse_flat_mapping(&bytes, &mut world, &AssetIndex::default(), None).unwrap();
+            let db = ModelDb::new("");
+            let result = parse_flat_mapping(&bytes, &mut world, &AssetIndex::default(), None, &db).unwrap();
             assert!(result.unresolved.is_empty());
             assert_eq!((result.objects.len(), result.editor_only, result.ignored_deletions, result.static_only), (1, 1, 1, 1));
-            assert_eq!(to_dayz_transform(&result.objects[0], &world), ([200.0, 75.0, 300.0], [45.0, 10.0, -5.0]));
+            assert_eq!(to_dayz_transform(&result.objects[0], &world, &db), ([200.0, 75.0, 300.0], [45.0, 10.0, -5.0]));
             assert_eq!(result.objects[0].scale, 1.25);
             assert!(mapping_root(&bytes[..bytes.len() - 1]).is_err());
             bytes[BIN_MAGIC.len()] = 9;
@@ -674,9 +765,10 @@ mod tests {
     fn json_dze_reports_hidden_and_editor_only_objects() {
         let data = br#"{"EditorObjects":[{"EditorOnly":true},{"Type":"dz/test.p3d","Position":"100 75 200","Orientation":"45 10 -5","Scale":1.25}],"EditorHiddenObjects":[{}]}"#;
         let mut world = World::new(WorldMeta::new("Flat", 64, 10.0), 50.0);
-        let result = parse_flat_mapping(data, &mut world, &AssetIndex::default(), None).unwrap();
+        let db = ModelDb::new("");
+        let result = parse_flat_mapping(data, &mut world, &AssetIndex::default(), None, &db).unwrap();
         assert_eq!((result.objects.len(), result.editor_only, result.ignored_deletions), (1, 1, 1));
-        assert_eq!(to_dayz_transform(&result.objects[0], &world), ([100.0, 75.0, 200.0], [45.0, 10.0, -5.0]));
+        assert_eq!(to_dayz_transform(&result.objects[0], &world, &db), ([100.0, 75.0, 200.0], [45.0, 10.0, -5.0]));
         assert!(parse_vec3(Some(&serde_json::json!("0 nope 1 2"))).is_none());
     }
 
@@ -715,9 +807,10 @@ mod tests {
         word(&mut bytes, 0);
 
         let mut world = World::new(WorldMeta::new("Flat", 64, 10.0), 50.0);
-        let result = parse_flat_mapping(&bytes, &mut world, &AssetIndex::default(), None).unwrap();
+        let db = ModelDb::new("");
+        let result = parse_flat_mapping(&bytes, &mut world, &AssetIndex::default(), None, &db).unwrap();
         assert_eq!((result.objects.len(), result.broken), (2, 1));
-        assert_eq!(to_dayz_transform(&result.objects[1], &world), ([300.0, 50.0, 300.0], [0.0, 0.0, 0.0]));
+        assert_eq!(to_dayz_transform(&result.objects[1], &world, &db), ([300.0, 50.0, 300.0], [0.0, 0.0, 0.0]));
         assert!(result.warnings().any(|w| w.contains("broken position")));
     }
 
@@ -726,12 +819,19 @@ mod tests {
         let mut w = World::new(WorldMeta::new("Flat", 64, 10.0), 50.0);
         let assets = AssetIndex::default();
         let data = br#"{"EditorObjects":[{"Type":"dz/test.p3d","Position":[100,75,200],"Orientation":[45,10,-5],"Scale":1.2}]}"#;
-        let imported = parse_flat_mapping(data, &mut w, &assets, None).unwrap();
+        let db = ModelDb::new("");
+        db.put("dz\\test.p3d", crate::model_info::ModelInfo { center: [4.0, 6.0, -2.0], known: true, ..Default::default() });
+        let imported = parse_flat_mapping(data, &mut w, &assets, None, &db).unwrap();
         assert!(imported.unresolved.is_empty());
-        let objects = imported.objects;
-        assert_eq!(to_dayz_transform(&objects[0], &w), ([100.0,75.0,200.0],[45.0,10.0,-5.0]));
+        let object = imported.objects[0];
+        assert_ne!(object.elevation, 25.0);
+        assert_eq!(to_dayz_transform(&object, &w, &db), ([100.0,75.0,200.0],[45.0,10.0,-5.0]));
+        imported.add_layer(&mut w, "DZE");
+        let (wrp, missing) = crate::export::wrp_objects(&w, &db);
+        assert!(missing.is_empty());
+        assert_eq!(wrp[0].matrix[9..], [100.0, 75.0, 200.0]);
         let outside = br#"{"EditorObjects":[{"Type":"dz/test.p3d","Position":[640,75,200]}]}"#;
-        assert!(parse_flat_mapping(outside, &mut w, &assets, None).is_err());
+        assert!(parse_flat_mapping(outside, &mut w, &assets, None, &db).is_err());
     }
 
     #[test]
@@ -751,18 +851,19 @@ mod tests {
         );
         classes.finish();
         let assets = AssetIndex::default();
+        let db = ModelDb::new("");
         let m1 = w.objects.intern("dz\\structures\\military\\houses\\mil_guardhouse.p3d");
         let m2 = w.objects.intern("dz\\plants\\tree\\t_piceaAbies_2s.p3d");
         let o1 = Obj { x: 100.0, z: 200.0, elevation: 1.5, yaw: 45.0, pitch: 10.0, roll: -5.0, scale: 1.2, model: m1, flags: 0 };
         let o2 = Obj { x: 110.0, z: 210.0, elevation: 0.0, yaw: 180.0, pitch: 0.0, roll: 0.0, scale: 0.9, model: m2, flags: 0 };
 
         // Object Spawner JSON: building uses class name, plant uses P3D path.
-        let json = write_dayz_objects(&w, &[&o1, &o2], DayzObjectFormat::ObjectSpawnerJson, true, Some(&classes)).unwrap();
+        let json = write_dayz_objects(&w, &[&o1, &o2], DayzObjectFormat::ObjectSpawnerJson, true, Some(&classes), &db).unwrap();
         assert!(json.contains("\"Land_Mil_GuardHouse\""), "{json}");
         assert!(json.contains("DZ\\\\plants\\\\tree\\\\t_piceaabies_2s.p3d"), "{json}");
         assert!(json.contains("\"enableCEPersistency\": true"), "{json}");
 
-        let imported = parse_dayz_objects(json.as_bytes(), &mut w, &assets, Some(&classes)).unwrap();
+        let imported = parse_dayz_objects(json.as_bytes(), &mut w, &assets, Some(&classes), &db).unwrap();
         assert!(imported.unresolved.is_empty(), "{:?}", imported.unresolved);
         let back = imported.objects;
         assert_eq!(back.len(), 2);
@@ -772,13 +873,86 @@ mod tests {
         assert!((back[0].scale - 1.2).abs() < 1e-4);
 
         // DayZ Editor .dze round-trip.
-        let dze = write_dayz_objects(&w, &[&o1], DayzObjectFormat::Dze, false, Some(&classes)).unwrap();
+        let dze = write_dayz_objects(&w, &[&o1], DayzObjectFormat::Dze, false, Some(&classes), &db).unwrap();
         assert!(dze.contains("\"EditorObjects\"") && dze.contains("\"MapName\": \"TestMap\""), "{dze}");
-        let imported = parse_dayz_objects(dze.as_bytes(), &mut w, &assets, Some(&classes)).unwrap();
+        let imported = parse_dayz_objects(dze.as_bytes(), &mut w, &assets, Some(&classes), &db).unwrap();
         assert!(imported.unresolved.is_empty(), "{:?}", imported.unresolved);
         let back_dze = imported.objects;
         assert_eq!(back_dze.len(), 1);
         assert!((back_dze[0].elevation - 1.5).abs() < 1e-4);
         assert!((back_dze[0].pitch - 10.0).abs() < 1e-4 && (back_dze[0].roll - (-5.0)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn linked_dze_refresh_replaces_only_its_layer_and_keeps_unchanged_ids() -> Result<()> {
+        let mut world = World::new(WorldMeta::new("Linked", 64, 8.0), 50.0);
+        let layer = world.add_object_layer("Mapping");
+        world.object_layers[layer as usize].linked_dze = Some("mapping.dze".into());
+        let db = ModelDb::new("");
+        let assets = AssetIndex::default();
+        let mut source = world.lite();
+        let file = |positions: &[[f32; 3]]| serde_json::to_vec(&serde_json::json!({
+            "EditorObjects": positions.iter().map(|pos| serde_json::json!({
+                "Type": "mod/test.p3d",
+                "Position": pos,
+                "Orientation": [0, 0, 0],
+                "Scale": 1,
+            })).collect::<Vec<_>>(),
+        })).unwrap();
+        let first = [[90.0, 60.0, 100.0], [100.0, 61.0, 100.0]];
+        let map = parse_linked_dze(&file(&first), &mut source, &assets, None, &db)?;
+        let initial = sync_linked_layer(&mut world, layer, &source.objects.models, map.objects);
+        let unchanged = initial[0].0;
+        let stable_uid = world.objects.uid(unchanged);
+        let mut manual = *world.objects.get(unchanged).unwrap();
+        manual.set_layer(0);
+        let manual_id = world.objects.insert(manual);
+        assert_eq!(ObjectStore::origin_y(&manual, &world.height), 60.0);
+        assert!(!world.object_interactive(world.objects.get(unchanged).unwrap()));
+
+        let map = parse_linked_dze(&file(&[first[1], first[0]]), &mut source, &assets, None, &db)?;
+        assert!(sync_linked_layer(&mut world, layer, &source.objects.models, map.objects).is_empty());
+        let current = [[110.0, 65.0, 100.0], first[0]];
+        let map = parse_linked_dze(&file(&current), &mut source, &assets, None, &db)?;
+        let changes = sync_linked_layer(&mut world, layer, &source.objects.models, map.objects);
+        assert_eq!(changes.len(), 1);
+        assert_eq!(world.objects.uid(unchanged), stable_uid);
+        assert_eq!(world.objects.get(manual_id), Some(&manual));
+        assert!(parse_linked_dze(b"{", &mut source, &assets, None, &db).is_err());
+        let output = tempfile::tempdir()?;
+        let report = crate::export::run(
+            &world,
+            &db,
+            &crate::export::ExportOptions {
+                root: output.path().to_path_buf(),
+                layers: true,
+                world: true,
+                config: true,
+                source: false,
+            },
+            &crate::Job::default(),
+        )?;
+        let bytes = std::fs::read(report.folder.join("world/linked.wrp"))?;
+        let wrp = crate::wrp::Wrp::parse(&bytes)?;
+        assert_eq!(wrp.objects.len(), 3);
+        assert!(wrp.objects.iter().any(|object|
+            object.model.ends_with("test.p3d") && object.matrix[9..12] == current[0]
+        ));
+        assert!(!wrp.objects.iter().any(|object| object.matrix[9..12] == first[1]));
+
+        let mut history = crate::edit::History::default();
+        history.push("Update link", crate::edit::Change::Objects(changes));
+        history.undo(&mut world);
+        assert_eq!(world.objects.get(initial[1].0).unwrap().x, first[1][0]);
+
+        let map = parse_linked_dze(&file(&[]), &mut source, &assets, None, &db)?;
+        assert_eq!(sync_linked_layer(&mut world, layer, &source.objects.models, map.objects).len(), 2);
+        assert_eq!(world.objects.len(), 1);
+        let project = tempfile::tempdir()?;
+        crate::project::save(&world, project.path(), crate::project::SaveParts::ALL)?;
+        let reopened = crate::project::load(project.path())?;
+        assert_eq!(reopened.object_layers[layer as usize].linked_dze.as_deref(), Some(std::path::Path::new("mapping.dze")));
+        assert_eq!(reopened.objects.len(), 1);
+        Ok(())
     }
 }

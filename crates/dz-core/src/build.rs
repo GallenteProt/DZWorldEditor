@@ -27,6 +27,9 @@ fn hide(c: &mut Command) -> &mut Command {
 fn hide(c: &mut Command) -> &mut Command {
     c
 }
+pub(crate) fn hidden(c: &mut Command) -> &mut Command {
+    hide(c)
+}
 
 #[cfg(windows)]
 fn reg_value(key: &str, value: &str) -> Option<String> {
@@ -93,6 +96,33 @@ pub fn detect() -> ToolPaths {
 }
 
 impl ToolPaths {
+    /// The folder the export and the build work in: the configured work drive, or a folder of the
+    /// application's own when that drive is not mounted, so a map can be built without `P:\` and
+    /// models come only from the unpacked mods.
+    pub fn effective_work_drive(&self) -> PathBuf {
+        if self.work_drive.is_dir() {
+            return self.work_drive.clone();
+        }
+        let root = std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join("DayZWorldCraft")
+            .join("work-drive");
+        let _ = std::fs::create_dir_all(&root);
+        root
+    }
+    /// The named Workshop mod folders beside the configured or detected DayZ installations.
+    pub fn workshop_roots(&self) -> Vec<PathBuf> {
+        let mut roots = Vec::new();
+        if !self.dayz.as_os_str().is_empty() {
+            roots.push(self.dayz.join("!Workshop"));
+        }
+        roots.extend(steam_libraries().into_iter()
+            .map(|library| library.join("steamapps/common/DayZ/!Workshop")));
+        let mut seen = std::collections::HashSet::new();
+        roots.retain(|root| seen.insert(root.clone()) && root.is_dir());
+        roots
+    }
+
     pub fn sign_tool(&self) -> PathBuf {
         self.dayz_tools.join("Bin/DsUtils/DSSignFile.exe")
     }
@@ -103,6 +133,11 @@ impl ToolPaths {
         let dir = self.dayz_tools.join("Bin/Binarize");
         let lower = dir.join("binarize.exe");
         if lower.is_file() { lower } else { dir.join("Binarize.exe") }
+    }
+    pub fn cfg_convert(&self) -> PathBuf {
+        let dir = self.dayz_tools.join("Bin/CfgConvert");
+        let lower = dir.join("cfgConvert.exe");
+        if lower.is_file() { lower } else { dir.join("CfgConvert.exe") }
     }
     pub fn navmesh_generator(&self) -> PathBuf {
         self.dayz_tools.join("Bin/NavMeshGenerator/NavMeshGenerator_x64.exe")
@@ -289,12 +324,102 @@ fn addon_builder(paths: &ToolPaths, source: &Path, out: &Path, prefix: &str, tem
     Ok(code)
 }
 
-/// Binarises what the export wrote in `P:\<id>` with AddonBuilder, one PBO per folder, into
-/// `P:\Mods\@<id>\Addons`, then the folders of `extra` that are switched on. Anything else in
-/// `P:\<id>` is left alone.
-pub fn build_pbo(paths: &ToolPaths, id: &str, extra: &[BuildFolder], job: &Job) -> Result<PathBuf> {
-    let temp = paths.work_drive.join("temp").join(format!("dzwe_{id}"));
-    build_pbo_at(paths, id, extra, &mod_folder(paths, id), &temp, job)
+/// Prefixes of mod PBOs, linked from the unpacked cache onto the work drive while a build runs,
+/// then removed again: AddonBuilder and Binarize read models only through the work drive, and the
+/// cache folder may live anywhere (no `P:` of the user's own is needed).
+pub(crate) struct PrefixLinks {
+    made: Vec<PathBuf>,
+}
+
+impl Drop for PrefixLinks {
+    fn drop(&mut self) {
+        for link in &self.made {
+            crate::linked_assets::unlink_dir(link);
+        }
+    }
+}
+
+impl PrefixLinks {
+    /// Links `target` at `link` when nothing of that name is there yet, and removes it again when
+    /// the build ends.
+    pub(crate) fn link_if_free(&mut self, link: &Path, target: &Path, job: &Job) {
+        if std::fs::symlink_metadata(link).is_ok() { return; }
+        match crate::linked_assets::link_dir(link, target) {
+            Ok(()) => {
+                job.log(format!("Linked {} for the build", link.display()));
+                self.made.push(link.to_path_buf());
+            }
+            Err(e) => job.log(format!("WARNING: could not link {}: {e:#}", link.display())),
+        }
+    }
+    /// Links each folder of an unpacked PBO at the top of the work drive, unless something of that
+    /// name is already there (the work drive wins, so vanilla data is never replaced).
+    pub(crate) fn new(work_drive: &Path, unpacked: &[PathBuf], job: &Job) -> Self {
+        let mut links = Self { made: Vec::new() };
+        for root in unpacked {
+            let Ok(entries) = std::fs::read_dir(root) else { continue };
+            for entry in entries.flatten() {
+                if !entry.file_type().is_ok_and(|t| t.is_dir()) { continue; }
+                links.link_if_free(&work_drive.join(entry.file_name()), &entry.path(), job);
+            }
+        }
+        links
+    }
+}
+
+/// Builds the map into one PBO, `@<id>\Addons\<id>.pbo`: the exported parts go through
+/// AddonBuilder one by one, are put together again and packed once. The linked mods supply their
+/// models through prefixes linked for the build, so the user only points at folders with PBOs.
+pub fn build_pbo(paths: &ToolPaths, id: &str, extra: &[BuildFolder], unpacked: &[PathBuf], job: &Job) -> Result<PathBuf> {
+    // AddonBuilder takes its `-project` for the whole world and reads every folder under it, so the
+    // build gets a project of its own: the exported map and the prefixes of the linked mods. The
+    // user's work drive is never the project root, and a mounted vanilla folder is never walked.
+    let export_root = paths.effective_work_drive();
+    let map = export_root.join(id);
+    ensure!(map.join("world").is_dir(), "Export the map first: {} does not exist", map.join("world").display());
+    let project = tempfile::Builder::new().prefix("dzwe-project-").tempdir()?;
+    let id_link = project.path().join(id);
+    crate::linked_assets::link_dir(&id_link, &map)
+        .with_context(|| format!("Could not link the exported map at {}", id_link.display()))?;
+    let links = PrefixLinks::new(project.path(), unpacked, job);
+    // Models of the map may come from the game data on the work drive (`dz`, `core`, ...).
+    // Only the top folders the WRP names are linked, so nothing else of the drive is walked.
+    let mut links = links;
+    let wrp_path = map.join("world").join(format!("{}.wrp", id.to_ascii_lowercase()));
+    if let Ok(bytes) = std::fs::read(&wrp_path) {
+        if !bytes.starts_with(b"OPRW") {
+            if let Ok(wrp) = crate::wrp::Wrp::parse(&bytes) {
+                let mut prefixes: Vec<&str> = wrp.objects.iter().filter_map(|o| o.model.split('\\').next()).collect();
+                prefixes.sort_by_key(|p| p.to_ascii_lowercase());
+                prefixes.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+                for prefix in prefixes {
+                    let source = export_root.join(prefix);
+                    if prefix.is_empty() || !source.is_dir() { continue; }
+                    links.link_if_free(&project.path().join(prefix), &source, job);
+                }
+            }
+        }
+    }
+    // Folders of the map's mod built besides the map (`<id>\props`, or another folder of the work
+    // drive): each gets its top folder in the build project, so AddonBuilder sees it there.
+    for f in extra.iter().filter(|f| f.enabled && !normalize(&f.folder).is_empty()) {
+        let top = normalize(&f.folder).split('\\').next().unwrap_or_default().to_string();
+        let source = export_root.join(&top);
+        let link = project.path().join(&top);
+        if top.is_empty() || !source.is_dir() || std::fs::symlink_metadata(&link).is_ok() { continue; }
+        if let Err(e) = crate::linked_assets::link_dir(&link, &source) {
+            job.log(format!("WARNING: could not link {}: {e:#}", source.display()));
+        }
+    }
+    let mut tool_paths = paths.clone();
+    tool_paths.work_drive = project.path().to_path_buf();
+    let target = ToolPaths { work_drive: export_root.clone(), ..paths.clone() };
+    let temp = project.path().join("temp");
+    // One PBO of the map: world, data, navmesh, surfaces, its own models and generated roads all
+    // live under `<id>` and keep those paths inside the archive.
+    let built = build_pbo_at(&tool_paths, id, extra, &mod_folder(&target, id), &temp, job);
+    drop(links);
+    built
 }
 
 fn build_pbo_at(paths: &ToolPaths, id: &str, extra: &[BuildFolder], mod_dir: &Path, temp: &Path, job: &Job) -> Result<PathBuf> {
@@ -319,24 +444,11 @@ fn build_pbo_at(paths: &ToolPaths, id: &str, extra: &[BuildFolder], mod_dir: &Pa
     let staging = tempfile::Builder::new().prefix(".world-craft-build-").tempdir_in(mod_dir)?;
     let target = staging.path().join("Addons");
     std::fs::create_dir_all(&target)?;
-    let mut obsolete = vec![format!("{id}.pbo")];
     std::fs::create_dir_all(temp)?;
     // AddonBuilder only copies listed extensions.
     let include = temp.join("include.lst");
     std::fs::write(&include, "*.paa;*.rvmat;*.wrp;*.nm;*.xml;*.bin;*.cfg;*.hpp;*.csv;*.json;*.txt;*.layout;*.emat;*.edds;*.ptc;*.bisurf;*.ogg;*.wss;*.lip;*.c;*.map")?;
-    // Earlier versions packed the whole map into one PBO, which would now load twice.
-
-    let mut first = None;
-    let mut built: Vec<PathBuf> = Vec::new();
     let roads = packing::folders(&root);
-    // Roads taken out of the map, or packed into fewer PBOs, must not stay in the mod.
-    for e in std::fs::read_dir(&live).into_iter().flatten().flatten() {
-        let pbo = e.path();
-        let stem = pbo.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        if pbo.extension().is_some_and(|x| x.eq_ignore_ascii_case("pbo")) && packing::is_folder(&stem) && !roads.iter().any(|r| r.eq_ignore_ascii_case(&stem)) {
-            obsolete.push(pbo.file_name().unwrap_or_default().to_string_lossy().into_owned());
-        }
-    }
     let parts: Vec<&str> = MAP_PARTS.into_iter().chain(roads.iter().map(|r| r.as_str())).collect();
     // AddonBuilder leaves here what it binarised. Roads left by the last build break binarising
     // the world ("can't resize AutoArray to negative size"), and it only clears the folder it
@@ -344,67 +456,114 @@ fn build_pbo_at(paths: &ToolPaths, id: &str, extra: &[BuildFolder], mod_dir: &Pa
     for part in &parts {
         let _ = std::fs::remove_dir_all(temp.join(id).join(part));
     }
+    // The map as one PBO: every part is binarised on its own (Binarize crashes on the map's
+    // already binarised models, so those are never handed to it), then all of them are put
+    // together under `<id>` with the paths the map uses. Binarising `data` is what writes
+    // `texheaders.bin`, which the game needs for the layered terrain textures.
+    let merged = temp.join("merged").join(id);
+    let _ = std::fs::remove_dir_all(temp.join("merged"));
+    std::fs::create_dir_all(&merged)?;
+    let part_out = temp.join("part");
     for &part in &parts {
         let source = root.join(part);
-        let pbo = target.join(format!("{part}.pbo"));
-        if !has_files(&source) {
-            // Surfaces or a mission removed from the project must not stay in the mod.
-            if part == "surfaces" || part == "ce" {
-                obsolete.push(format!("{part}.pbo"));
-            }
-            continue;
-        }
-        // A failed build must leave the last good PBO in place.
-        job.stage(format!("Binarising {part} with AddonBuilder"));
-        let code = addon_builder(paths, &source, &target, &format!("{id}\\{part}"), &temp, &include, job)?;
-        ensure!(code == 0 && pbo.metadata().is_ok_and(|m| m.is_file() && m.len() > 0), "AddonBuilder finished with code {code} and produced no new {part}.pbo; see the log above");
-        job.log(format!("{} ({:.1} MB)", pbo.display(), pbo.metadata()?.len() as f64 / 1_048_576.0));
-        built.push(pbo.clone());
-        first.get_or_insert(pbo);
+        if !has_files(&source) { continue; }
+        let _ = std::fs::remove_dir_all(&part_out);
+        std::fs::create_dir_all(&part_out)?;
+        job.stage(format!("Binarising {part}"));
+        let prefix = format!("{id}\\{part}");
+        let code = addon_builder(paths, &source, &part_out, &prefix, &temp, &include, job)?;
+        let made = std::fs::read_dir(&part_out)?.flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("pbo")))
+            .with_context(|| format!("AddonBuilder finished with code {code} and produced no PBO of {part}; see the log above"))?;
+        ensure!(code == 0 && made.metadata()?.len() > 0, "AddonBuilder failed for {part}: {code}");
+        let unpacked = crate::linked_assets::cache_archive(&made, &temp.join("unpacked"), &paths.dayz_tools, job)?;
+        let from = unpacked.join(id).join(part);
+        ensure!(from.is_dir(), "The built {part}.pbo has no {id}\\{part}");
+        copy_tree(&from, &merged.join(part))?;
+        job.log(format!("{part} built"));
     }
-    let mut names: Vec<String> = parts.iter().map(|p| p.to_string()).collect();
+    // Models, textures and materials of the map itself (`res`, `source`) are used as they are:
+    // Binarize cannot read binarised models, and the game wants them exactly like this.
+    for entry in std::fs::read_dir(&root)?.flatten() {
+        if !entry.file_type()?.is_dir() { continue; }
+        let name = entry.file_name();
+        let text = name.to_string_lossy();
+        if MAP_PARTS.iter().any(|p| p.eq_ignore_ascii_case(&text)) || packing::is_folder(&text) { continue; }
+        copy_tree(&entry.path(), &merged.join(&name))?;
+    }
     for f in extra.iter().filter(|f| f.enabled && !normalize(&f.folder).is_empty()) {
         let prefix = normalize(&f.folder);
+        // Folders inside the map folder are already copied above, under the same paths.
+        if prefix.split('\\').next().is_some_and(|top| top.eq_ignore_ascii_case(id)) { continue; }
         let source = resolve_work_folder(&paths.work_drive, &prefix)?;
         if !has_files(&source) {
             job.log(format!("Skipped {}: the folder is empty or missing", source.display()));
             continue;
         }
-        let name = f.pbo_name(id);
-        ensure!(!names.iter().any(|n| n.eq_ignore_ascii_case(&name)), "Two folders would both be packed as {name}.pbo; rename one of them");
-        names.push(name.clone());
-        let pbo = target.join(format!("{name}.pbo"));
-        if f.binarize {
-            // Built apart, so a folder named like a part of the map cannot overwrite it.
-            let out = temp.join("out");
-            let _ = std::fs::remove_dir_all(&out);
-            std::fs::create_dir_all(&out)?;
-            job.stage(format!("Binarising {prefix} with AddonBuilder"));
-            let code = addon_builder(paths, &source, &out, &prefix, &temp, &include, job)?;
-            let made = std::fs::read_dir(&out)?.flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("pbo")));
-            let made = made.with_context(|| format!("AddonBuilder finished with code {code} and produced no PBO of {prefix}; see the log above"))?;
-            ensure!(code == 0 && made.metadata()?.len() > 0, "AddonBuilder failed for {prefix}: {code}");
-            std::fs::copy(&made, &pbo)?;
-            let _ = std::fs::remove_dir_all(&out);
-        } else {
-            job.stage(format!("Packing {prefix}"));
-            crate::pbo::pack(&source, &pbo, &prefix)?;
-        }
-        job.log(format!("{} ({:.1} MB)", pbo.display(), pbo.metadata()?.len() as f64 / 1_048_576.0));
-        built.push(pbo);
+        copy_tree(&source, &merged.join(&prefix))?;
     }
-    for pbo in &built {
-        if pbo.metadata()?.len() > PBO_LIMIT {
-            job.log(format!("WARNING: {} is over 2 GB, which is more than the game can use", pbo.display()));
-        }
+    let pbo = target.join(format!("{id}.pbo"));
+    // The game reads configs in their binary form only.
+    binarise_configs(paths, &merged, job)?;
+    job.stage(format!("Packing {id}"));
+    crate::pbo::pack(&merged, &pbo, id)?;
+    job.log(format!("{} ({:.1} MB)", pbo.display(), pbo.metadata()?.len() as f64 / 1_048_576.0));
+    if pbo.metadata()?.len() > PBO_LIMIT {
+        job.log(format!("WARNING: {} is over 2 GB, which is more than the game can use", pbo.display()));
     }
+    let built = vec![pbo.clone()];
     if !paths.sign_key.as_os_str().is_empty() {
         sign(paths, id, &built, job)?;
     }
-    let first = first.context("Nothing to pack")?;
     ensure!(!job.cancelled(), "Cancelled");
+    // One PBO now holds the whole map; the parts of the last build must not load beside it.
+    let mut obsolete = vec![format!("{id}.pbo")];
+    for part in MAP_PARTS.into_iter().chain(roads.iter().map(|r| r.as_str())) {
+        obsolete.push(format!("{part}.pbo"));
+    }
+    for f in extra.iter().filter(|f| f.enabled) { obsolete.push(format!("{}.pbo", f.pbo_name(id))); }
     publish_addons(&target, &live, &obsolete, job)?;
-    Ok(live.join(first.file_name().context("Missing PBO file name")?))
+    Ok(live.join(format!("{id}.pbo")))
+}
+
+/// Converts every `config.cpp` under `dir` into the `config.bin` the game reads, with DayZ Tools'
+/// own CfgConvert. A folder without one is left as it is.
+fn binarise_configs(paths: &ToolPaths, dir: &Path, job: &Job) -> Result<()> {
+    let convert = paths.cfg_convert();
+    for entry in std::fs::read_dir(dir)?.flatten() {
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            binarise_configs(paths, &path, job)?;
+            continue;
+        }
+        if !entry.file_name().to_string_lossy().eq_ignore_ascii_case("config.cpp") { continue; }
+        ensure!(convert.is_file(), "CfgConvert.exe not found; install DayZ Tools");
+        let bin = path.with_file_name("config.bin");
+        let mut command = Command::new(&convert);
+        let output = hidden(&mut command)
+            .args(["-bin", "-dst", &bin.to_string_lossy()])
+            .arg(&path)
+            .output()
+            .context("Start DayZ Tools CfgConvert")?;
+        ensure!(output.status.success() && bin.is_file(), "CfgConvert failed for {}: {}", path.display(), String::from_utf8_lossy(&output.stdout));
+        let _ = std::fs::remove_file(&path);
+        job.log(format!("Converted {}", path.display()));
+    }
+    Ok(())
+}
+
+/// Copies a folder with everything in it, keeping the layout.
+fn copy_tree(from: &Path, to: &Path) -> Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)?.flatten() {
+        let path = entry.path();
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_tree(&path, &target)?;
+        } else {
+            std::fs::copy(&path, &target).with_context(|| format!("Copying {}", path.display()))?;
+        }
+    }
+    Ok(())
 }
 
 /// Publish only completed outputs, preserving unrelated files and restoring replaced files

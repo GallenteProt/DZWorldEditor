@@ -22,13 +22,13 @@ struct Placement<'a> {
     scale: f32,
 }
 
-fn write_placements(sync: &Path, w: &World, revision: u32) -> Result<()> {
+fn write_placements(sync: &Path, w: &World, db: &ModelDb, revision: u32) -> Result<()> {
     let rows: Vec<_> = w
         .objects
         .iter()
         .filter(|(_, o)| w.object_exported(o))
         .map(|(id, o)| {
-            let (pos, ypr) = crate::dayz_editor::to_dayz_transform(o, w);
+            let (pos, ypr) = crate::dayz_editor::to_dayz_transform(o, w, db);
             Placement {
                 id: w.objects.uid(id).to_string(),
                 name: w.objects.model_path(o),
@@ -85,6 +85,7 @@ pub struct Prepared {
     mission: PathBuf,
     profile: PathBuf,
     sync: PathBuf,
+    db: ModelDb,
     mods: String,
     _mount: Junction,
     _client_sync: Junction,
@@ -127,7 +128,7 @@ impl Preview {
 
     pub fn update(&mut self, w: &World) -> Result<()> {
         let revision = self.revision + 1;
-        write_placements(&self.prepared.sync, w, revision)?;
+        write_placements(&self.prepared.sync, w, &self.prepared.db, revision)?;
         self.revision = revision;
         Ok(())
     }
@@ -202,7 +203,7 @@ pub fn prepare(
     let path = data.path();
     let profile = path.join("profile");
     let sync = profile.join("server").join(SYNC_DIR);
-    write_placements(&sync, &w, 1)?;
+    write_placements(&sync, &w, db, 1)?;
     atomic_write(&sync.join("world"), id.as_bytes())?;
     w.meta.map_id.clone_from(&id);
     let options = export::ExportOptions {
@@ -225,39 +226,44 @@ pub fn prepare(
     let addons = mod_dir.join("Addons");
     fs::create_dir_all(&addons)?;
     let temp = export.path().join(".binarize");
+    // The mods of the project, as unpacked in the cache, go onto the work drive for the build.
+    let links = super::PrefixLinks::new(&paths.work_drive, db.linked_roots(), job);
     super::build_pbo_at(&paths, &id, &w.meta.build_folders, &scratch, &temp, job)?;
+    drop(links);
     let loose = path.join("loose");
     fs::create_dir_all(&loose)?;
-    let mut parts: Vec<_> = super::MAP_PARTS.iter().map(|s| s.to_string()).collect();
+    // The build makes one PBO of the map. The preview needs the map's files loose, so the editor
+    // can patch them, and small config PBOs so the engine registers the world and its data.
+    let map_pbo = fs::read_dir(scratch.join("Addons"))?.flatten()
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("pbo")))
+        .context("The build made no PBO of the map")?;
+    let unpacked = crate::linked_assets::cache_archive(&map_pbo, &staging.path().join("unpacked"), &paths.dayz_tools, job)?;
+    let map = unpacked.join(&id);
+    ensure!(map.is_dir(), "The built map PBO has no {id} folder");
+    let mut parts: Vec<String> = super::MAP_PARTS.iter().map(|s| s.to_string()).collect();
     parts.extend(super::packing::folders(export.path()));
-    for entry in fs::read_dir(scratch.join("Addons"))? {
-        let archive = entry?.path();
-        let name = archive
-            .file_stem()
-            .context("Missing archive name")?
-            .to_string_lossy();
-        let target = addons.join(archive.file_name().unwrap());
-        if parts.iter().any(|part| part.eq_ignore_ascii_case(&name)) {
-            let unpacked = crate::linked_assets::cache_archive(
-                &archive,
-                &staging.path().join("unpacked"),
-                &paths.dayz_tools,
-                job,
-            )?;
-            let part = unpacked.join(&id).join(name.as_ref());
-            let bootstrap = tempfile::tempdir_in(path)?;
-            for file in ["config.bin", "config.cpp"] {
-                if part.join(file).is_file() {
-                    fs::rename(part.join(file), bootstrap.path().join(file))?;
-                }
+    for part in &parts {
+        let dir = map.join(part);
+        if !dir.is_dir() { continue; }
+        let bootstrap = tempfile::tempdir_in(path)?;
+        for file in ["config.bin", "config.cpp"] {
+            if dir.join(file).is_file() {
+                fs::rename(dir.join(file), bootstrap.path().join(file))?;
             }
-            if bootstrap.path().read_dir()?.next().is_some() {
-                crate::pbo::pack(bootstrap.path(), &target, &format!("{id}\\{name}"))?;
-            }
-            fs::rename(&part, loose.join(name.as_ref()))?;
-        } else {
-            fs::rename(&archive, target)?;
         }
+        if bootstrap.path().read_dir()?.next().is_some() {
+            crate::pbo::pack(bootstrap.path(), &addons.join(format!("{part}.pbo")), &format!("{id}\\{part}"))?;
+        }
+        fs::rename(&dir, loose.join(part))?;
+    }
+    // Everything else of the map (its models, textures) goes into PBOs of its own, so the engine
+    // finds `\(id)\res\...` while the world's files stay loose for the live patches.
+    for entry in fs::read_dir(&map)?.flatten() {
+        if !entry.file_type()?.is_dir() { continue; }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if parts.iter().any(|p| p.eq_ignore_ascii_case(&name)) { continue; }
+        crate::pbo::pack(&entry.path(), &addons.join(format!("{name}.pbo")), &format!("{id}\\{name}"))?;
     }
     ensure!(
         fs::read(
@@ -297,6 +303,7 @@ pub fn prepare(
         mission,
         profile,
         sync,
+        db: db.clone(),
         mods,
         _mount: mount,
         _client_sync: client_sync,

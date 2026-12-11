@@ -1,6 +1,51 @@
-//! Plain PBO packer, used when a folder only needs packing and no binarisation.
-use anyhow::{Context, Result};
+//! Plain PBO packing and reading the archive's file index.
+use anyhow::{Context, Result, ensure};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
+
+fn header_string(reader: &mut impl BufRead, value: &mut Vec<u8>) -> Result<()> {
+    value.clear();
+    reader.read_until(0, value)?;
+    ensure!(value.pop() == Some(0), "Unterminated PBO header string");
+    Ok(())
+}
+
+/// Returns the virtual P3D paths registered by an archive. Only its header is read.
+pub fn model_paths(archive: &Path) -> Result<Vec<String>> {
+    let file = std::fs::File::open(archive).with_context(|| archive.display().to_string())?;
+    let mut reader = BufReader::new(file).take(16 * 1024 * 1024);
+    let mut field = Vec::new();
+    let mut property = Vec::new();
+    let mut entry = [0; 20];
+    let mut prefix = String::new();
+    let mut models = Vec::new();
+    header_string(&mut reader, &mut field)?;
+    reader.read_exact(&mut entry)?;
+    if field.is_empty() && &entry[..4] == b"sreV" {
+        loop {
+            header_string(&mut reader, &mut field)?;
+            if field.is_empty() {
+                break;
+            }
+            header_string(&mut reader, &mut property)?;
+            if field.eq_ignore_ascii_case(b"prefix") {
+                prefix = crate::objects::ObjectStore::normalize_path(&String::from_utf8_lossy(&property));
+                prefix.truncate(prefix.trim_end_matches('\\').len());
+            }
+        }
+        header_string(&mut reader, &mut field)?;
+        reader.read_exact(&mut entry)?;
+    }
+    while !field.is_empty() {
+        if field.len() >= 4 && field[field.len() - 4..].eq_ignore_ascii_case(b".p3d") {
+            let path = crate::objects::ObjectStore::normalize_path(&String::from_utf8_lossy(&field));
+            models.push(if prefix.is_empty() { path } else { format!("{prefix}\\{path}") });
+        }
+        header_string(&mut reader, &mut field)?;
+        reader.read_exact(&mut entry)?;
+    }
+    Ok(models)
+}
 
 fn collect(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
     for e in std::fs::read_dir(dir).with_context(|| format!("{}", dir.display()))? {
@@ -67,8 +112,10 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         std::fs::create_dir(d.path().join("sub")).unwrap();
         std::fs::write(d.path().join("sub/a.txt"), b"hello").unwrap();
+        std::fs::write(d.path().join("sub/Model.P3D"), b"model").unwrap();
         let t = d.path().join("x.pbo");
-        assert_eq!(pack(d.path().join("sub").parent().unwrap().join("sub").as_path(), &t, "my\\mod").unwrap(), 1);
+        assert_eq!(pack(d.path().join("sub").parent().unwrap().join("sub").as_path(), &t, "my\\mod").unwrap(), 2);
+        assert_eq!(model_paths(&t).unwrap(), [r"my\mod\model.p3d"]);
         let b = std::fs::read(&t).unwrap();
         assert_eq!(&b[1..5], b"sreV");
         assert!(b.windows(6).any(|w| w == b"my\\mod"));

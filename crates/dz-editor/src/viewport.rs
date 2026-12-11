@@ -5447,7 +5447,9 @@ fn shortcuts(app: &mut App, ctx: &egui::Context) {
     if !app.mode_enabled(app.mode) { app.mode = Mode::Select; }
     if !app.settings.experimental { app.mission.open = false; }
     crate::panels::HINTS.store(app.settings.show_hints, std::sync::atomic::Ordering::Relaxed);
-    if ctx.wants_keyboard_input() || app.key_capture.is_some() || app.team.merging() {
+    if matches!(app.dialog, crate::app::Dialog::OpenProject(_))
+        || ctx.wants_keyboard_input() || app.key_capture.is_some() || app.team.merging()
+    {
         return;
     }
     let looking = ctx.input(|i| i.pointer.secondary_down());
@@ -6160,6 +6162,120 @@ pub fn run_script(app: &mut App, ctx: &egui::Context) {
         }
         "shot" => {
             app.pending_shot(arg, ctx);
+        }
+        // `buildcmd`: exports, builds the PBOs with AddonBuilder and Binarize, then prints the result.
+        "buildcmd" => {
+            let id = app.doc.as_ref().map(|d| d.world.meta.map_id.clone()).unwrap_or_default();
+            app.build(false);
+            let script = app.autoscript.as_mut().unwrap();
+            script.steps.insert(0, format!("buildreport {id}"));
+            script.steps.insert(0, "waituntil task".into());
+        }
+        "buildreport" => {
+            let id = arg.trim().to_string();
+            let dir = dz_core::build::mod_folder(&app.settings.tools, &id).join("Addons");
+            let mut names: Vec<String> = std::fs::read_dir(&dir).into_iter().flatten().flatten()
+                .filter(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("pbo")))
+                .map(|e| format!("{} {}", e.file_name().to_string_lossy(), e.metadata().map(|m| m.len()).unwrap_or(0)))
+                .collect();
+            names.sort();
+            eprintln!("BUILD {} v{}: {}", id, crate::updater::version(), names.join(", "));
+            let warnings: Vec<_> = app.log.iter().filter(|l| l.level > 0).collect();
+            for w in warnings.iter().rev().take(20).rev() { eprintln!("BUILD log L{} {}", w.level, w.text); }
+            let last: Vec<_> = app.log.iter().collect();
+            for l in last.iter().rev().take(15).rev() { eprintln!("BUILD last L{} {}", l.level, l.text); }
+        }
+        // `dzelink <file.dze>`: a DZE file as a linked layer of the open project.
+        "dzelink" => app.load_dze_path(std::path::PathBuf::from(arg), false),
+        "dzereload" if !nums.is_empty() => app.linked_dze.refresh(nums[0] as u16),
+        "dzewrp" if !nums.is_empty() => app.export_linked_dze(nums[0] as u16),
+        "layerdump" => {
+            if let Some(d) = &app.doc {
+                let counts = d.world.objects.layer_counts(d.world.object_layers.len());
+                for (i, l) in d.world.object_layers.iter().enumerate() {
+                    eprintln!("LAYER {i} {:?} objects={} linked={:?}", l.name, counts[i], l.linked_dze);
+                }
+            }
+        }
+        // `waituntil dialog|project|task`: holds the following steps until that is here (or gone).
+        "waituntil" => {
+            let what = arg.trim();
+            let busy = match what {
+                "dialog" => !matches!(app.dialog, crate::app::Dialog::OpenProject(_)),
+                "project" => app.doc.is_none(),
+                _ => app.task.is_some(),
+            };
+            if busy {
+                let script = app.autoscript.as_mut().unwrap();
+                script.steps.insert(0, format!("waituntil {what}"));
+                script.wait = 10;
+            }
+        }
+        // `clickui <name>`: presses a button whose rectangle was kept by the last frame.
+        "clickui" => match app.ui_probe.get(arg.trim()).copied() {
+            Some(rect) => {
+                let at = rect.center();
+                app.synthetic.push(egui::Event::PointerMoved(at));
+                app.synthetic.push(egui::Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE });
+                app.synthetic.push(egui::Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE });
+                eprintln!("CLICKUI {arg} at {at:?}");
+            }
+            None => eprintln!("CLICKUI {arg} not drawn"),
+        },
+        // `dzeroundtrip layer <file.dze>`: writes the layer as a .dze beside the file and compares
+        // every placement with it: models, positions and orientations.
+        "dzeroundtrip" if arg.split_whitespace().count() >= 2 => {
+            use std::io::Write;
+            let mut parts = arg.split_whitespace();
+            let layer: u16 = parts.next().and_then(|v| v.parse().ok()).unwrap_or(1);
+            let source = std::path::PathBuf::from(parts.next().unwrap_or_default());
+            let Some(d) = &app.doc else { return };
+            let ours = dz_core::dayz_editor::export_layer_dze(&d.world, &app.db, layer);
+            let theirs = std::fs::read(&source)
+                .map_err(|e| e.to_string())
+                .and_then(|b| dz_core::dayz_editor::read_placements(&b).map_err(|e| format!("{e:#}")));
+            match (ours, theirs) {
+                (Ok(bytes), Ok(mut expected)) => {
+                    let out = source.with_extension("roundtrip.dze");
+                    if let Ok(mut f) = std::fs::File::create(&out) { let _ = f.write_all(&bytes); }
+                    let Some(d) = &app.doc else { return };
+                    let mut actual: Vec<(String, [f32; 3], [f32; 3])> = d
+                        .world
+                        .objects
+                        .iter()
+                        .filter(|(_, o)| o.layer() == layer)
+                        .map(|(_, o)| {
+                            let (p, r) = dz_core::dayz_editor::to_dayz_transform(o, &d.world, &app.db);
+                            (d.world.objects.model_path(o).to_string(), p, r)
+                        })
+                        .collect();
+                    let key = |m: &str, p: [f32; 3], r: [f32; 3]| {
+                        // `-0.0` and `0.0` are the same place; the source file writes both.
+                        let v = |x: f32| if x == 0.0 { 0.0 } else { x };
+                        format!("{} {:.3} {:.3} {:.3} {:.1} {:.1} {:.1}", m.to_lowercase(), v(p[0]), v(p[1]), v(p[2]), v(r[0]), v(r[1]), v(r[2]))
+                    };
+                    let mut a: Vec<String> = actual.drain(..).map(|(m, p, r)| key(&m, p, r)).collect();
+                    let mut e: Vec<String> = expected.drain(..).map(|(m, p, r)| key(&m, p, r)).collect();
+                    a.sort();
+                    e.sort();
+                    let same = a.len() == e.len() && a.iter().zip(&e).all(|(x, y)| x == y);
+                    eprintln!("DZEROUNDTRIP expected={} actual={} same={} out={}", e.len(), a.len(), same, out.display());
+                    for (x, y) in a.iter().zip(e.iter()).filter(|(x, y)| x != y).take(10) {
+                        eprintln!("DZEROUNDTRIP differs actual={x} expected={y}");
+                    }
+                }
+                (Err(e), _) => eprintln!("DZEROUNDTRIP export failed {e:#}"),
+                (_, Err(e)) => eprintln!("DZEROUNDTRIP read failed {e:#}"),
+            }
+        }
+        // `dzecheck <file.dze>`: where the file puts a few objects against where the project holds them.
+        "dzecheck" => {
+            let Ok(bytes) = std::fs::read(arg.trim()) else { eprintln!("DZECHECK read failed"); return };
+            let Ok(parsed) = dz_core::dayz_editor::read_placements(&bytes) else { eprintln!("DZECHECK parse failed"); return };
+            eprintln!("DZECHECK placements={}", parsed.len());
+            for (model, p, r) in parsed.iter().take(5) {
+                eprintln!("DZECHECK file model={model} pos={:?} yaw={}", p, r[0]);
+            }
         }
         // satpicked n: the mask from n colours found in the satellite.
         "satpicked" => {

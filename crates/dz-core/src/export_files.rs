@@ -253,7 +253,7 @@ pub fn export_with_classes(w: &World, db: &ModelDb, classes: Option<&crate::miss
     }
     if let Some(dz) = &o.dayz_objects {
         job.stage("Writing DayZ objects");
-        out.push(write_dayz(w, dz, &o.selection, classes, dir, &id)?);
+        out.push(write_dayz(w, db, dz, &o.selection, classes, dir, &id)?);
     }
     if let Some(m2) = &o.map2d {
         job.stage("Rendering 2D player map");
@@ -442,6 +442,7 @@ fn write_objects(w: &World, db: &ModelDb, o: &ObjectsOptions, selection: &[u32],
 
 fn write_dayz(
     w: &World,
+    db: &ModelDb,
     o: &DayzObjectsOptions,
     selection: &[u32],
     classes: Option<&crate::mission::classes::ClassIndex>,
@@ -457,7 +458,7 @@ fn write_dayz(
         .into_iter()
         .filter(|ob| (!o.exported_layers_only || w.object_exported(ob)) && (!o.visible_only || w.object_visible(ob)))
         .collect();
-    let json = crate::dayz_editor::write_dayz_objects(w, &filtered, o.format, o.enable_ce_persistency, classes)?;
+    let json = crate::dayz_editor::write_dayz_objects(w, &filtered, o.format, o.enable_ce_persistency, classes, db)?;
     let path = dir.join(format!("{id}_objects.{}", o.format.extension()));
     atomic_write(&path, json.as_bytes())?;
     Ok(path)

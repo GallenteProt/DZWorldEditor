@@ -10439,6 +10439,61 @@
   "pl": "DayZ Editor / Object Spawner (.dze, .json)...",
   "ru": "DayZ Editor / Object Spawner (.dze, .json)..."
  },
+ "Link DZE mapping...": {
+  "de": "DZE-Mapping verknüpfen…",
+  "pl": "Połącz mapowanie DZE…",
+  "ru": "Подключить DZE…"
+ },
+ "Link DZE mapping": {
+  "de": "DZE-Mapping verknüpfen",
+  "pl": "Połącz mapowanie DZE",
+  "ru": "Подключить DZE"
+ },
+ "Transfer DZE to WRP...": {
+  "de": "DZE in WRP übernehmen…",
+  "pl": "Przenieś DZE do WRP…",
+  "ru": "Перенести DZE в WRP…"
+ },
+ "Transfer DZE to WRP": {
+  "de": "DZE in WRP übernehmen",
+  "pl": "Przenieś DZE do WRP",
+  "ru": "Перенести DZE в WRP"
+ },
+ "Unlink DZE mapping": {
+  "de": "DZE-Verknüpfung lösen, Objekte behalten",
+  "pl": "Odłącz DZE i zachowaj obiekty",
+  "ru": "Отвязать DZE и сохранить объекты"
+ },
+ "Reload linked DZE": {
+  "de": "Verknüpfte DZE-Datei neu laden",
+  "pl": "Wczytaj ponownie połączone DZE",
+  "ru": "Перечитать DZE"
+ },
+ "Linked DZE · {0}": {
+  "de": "Verknüpfte DZE-Datei · {0}",
+  "pl": "Połączone DZE · {0}",
+  "ru": "Связанный DZE · {0}"
+ },
+ "Updating linked DZE": {
+  "de": "Verknüpfte DZE-Datei wird aktualisiert",
+  "pl": "Aktualizowanie połączonego DZE",
+  "ru": "Синхронизация DZE"
+ },
+ "Update linked DZE": {
+  "de": "Verknüpfte DZE-Datei aktualisieren",
+  "pl": "Zaktualizuj połączone DZE",
+  "ru": "Обновить связанный DZE"
+ },
+ "Linked DZE updated ({0} objects)": {
+  "de": "Verknüpfte DZE-Datei aktualisiert ({0} Objekte)",
+  "pl": "Zaktualizowano połączone DZE ({0} obiektów)",
+  "ru": "Связанный слой DZE обновлён. Объектов: {0}"
+ },
+ "DZE changed while reading {0}": {
+  "de": "DZE-Datei wurde beim Lesen geändert · {0}",
+  "pl": "Plik DZE zmienił się podczas odczytu · {0}",
+  "ru": "Файл DZE изменился во время чтения · {0}"
+ },
  "Enable CE persistency": {
   "de": "CE-Persistenz aktivieren",
   "pl": "Włącz trwałość CE (enableCEPersistency)",
@@ -17204,10 +17259,70 @@
   "pl": "Podłączone mody",
   "ru": "Подключённые моды"
  },
+ "Select project mods": {
+  "de": "Projektmods auswählen",
+  "pl": "Wybierz mody projektu",
+  "ru": "Выберите моды проекта"
+ },
+ "Required PBOs": {
+  "de": "Benötigte PBOs",
+  "pl": "Wymagane pliki PBO",
+  "ru": "Требуемые PBO"
+ },
  "Mod folder": {
   "de": "Mod-Ordner",
   "pl": "Folder moda",
   "ru": "Папка мода"
+ },
+ "Add local mod": {
+  "de": "Lokalen Mod hinzufügen",
+  "pl": "Dodaj lokalny mod",
+  "ru": "Добавить локальный мод"
+ },
+ "Steam Workshop": {
+  "de": "Steam-Workshop",
+  "pl": "Warsztat Steam",
+  "ru": "Мастерская Steam"
+ },
+ "Local mods": {
+  "de": "Lokale Mods",
+  "pl": "Lokalne mody",
+  "ru": "Локальные моды"
+ },
+ "Other sources": {
+  "de": "Andere Quellen",
+  "pl": "Inne źródła",
+  "ru": "Другие источники"
+ },
+ "No mods found": {
+  "de": "Keine Mods gefunden",
+  "pl": "Nie znaleziono modów",
+  "ru": "Моды не найдены"
+ },
+ "No matching mods": {
+  "de": "Keine passenden Mods gefunden",
+  "pl": "Brak pasujących modów",
+  "ru": "Моды по запросу не найдены"
+ },
+ "No mods found in {0}": {
+  "de": "Keine Mods in {0} gefunden",
+  "pl": "Nie znaleziono modów w {0}",
+  "ru": "Моды в папке {0} не найдены"
+ },
+ "Used by map ({0})": {
+  "de": "Von der Karte verwendet ({0})",
+  "pl": "Na mapie ({0})",
+  "ru": "Моделей на карте: {0}"
+ },
+ "Alternative for {0} models": {
+  "de": "Alternative für {0} Modelle",
+  "pl": "Alternatywa dla {0} modeli",
+  "ru": "Альтернативный источник ({0})"
+ },
+ "Mod source unavailable": {
+  "de": "Mod-Quelle nicht verfügbar",
+  "pl": "Źródło moda niedostępne",
+  "ru": "Источник мода недоступен"
  },
  "Add PBO": {
   "de": "PBO hinzufügen",

@@ -2880,7 +2880,11 @@ fn outliner(app: &mut App, ui: &mut egui::Ui) {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     if theme::row_switch(ui, l.visible, icons::EYE, icons::EYE_SLASH, t("Visible")).clicked() { layer_action = Some(LayerAction::Visible(id)); }
-                    if theme::row_switch(ui, l.editable, icons::PENCIL_SIMPLE, icons::PENCIL_SIMPLE_SLASH, t("Editable")).clicked() { layer_action = Some(LayerAction::Editable(id)); }
+                    if let Some(path) = &l.linked_dze {
+                        ui.label(icons::LOCK_SIMPLE).on_hover_text(tf("Linked DZE · {0}", &[&path.display().to_string()]));
+                    } else if theme::row_switch(ui, l.editable, icons::PENCIL_SIMPLE, icons::PENCIL_SIMPLE_SLASH, t("Editable")).clicked() {
+                        layer_action = Some(LayerAction::Editable(id));
+                    }
                     // A layer of someone else in team work: locked until unlocked here.
                     if foreign[i] || unlocked[i] {
                         let (icon, tip) = if foreign[i] {
@@ -2902,14 +2906,26 @@ fn outliner(app: &mut App, ui: &mut egui::Ui) {
                     let mut text = RichText::new(format!("{}{}", l.name, by(&l.owner)));
                     if !layer_open[i] { text = text.weak(); }
                     if !l.export { text = text.italics(); }
-                    let row = theme::list_row(ui, active == id, icons::STACK, theme::pal().kind_layer, text, &counts.get(i).copied().unwrap_or(0).to_string()).on_hover_text(t("Click: active layer (new objects go here). Ctrl+click: turn editing on or off."));
-                    if row.clicked() {
+                    let linked = l.linked_dze.is_some();
+                    let (icon, tip) = if let Some(path) = &l.linked_dze {
+                        (icons::LINK_SIMPLE, tf("Linked DZE · {0}", &[&path.display().to_string()]))
+                    } else {
+                        (icons::STACK, t("Click: active layer (new objects go here). Ctrl+click: turn editing on or off."))
+                    };
+                    let row = theme::list_row(ui, active == id, icon, theme::pal().kind_layer, text, &counts.get(i).copied().unwrap_or(0).to_string()).on_hover_text(tip);
+                    if row.clicked() && !linked {
                         layer_action = Some(if ui.input(|i| i.modifiers.command) { LayerAction::Editable(id) } else { LayerAction::Active(id) });
                     }
                     row.context_menu(|ui| { ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend); 
-                        if ui.button(t("Edit only this layer")).clicked() { layer_action = Some(LayerAction::Solo(id)); ui.close_menu(); }
-                        if ui.button(t("Select objects")).clicked() { layer_action = Some(LayerAction::Select(id)); ui.close_menu(); }
-                        if ui.add_enabled(has_selection, egui::Button::new(t("Move selection here"))).clicked() { layer_action = Some(LayerAction::MoveSelection(id)); ui.close_menu(); }
+                        if linked {
+                            if ui.button(t("Reload linked DZE")).clicked() { layer_action = Some(LayerAction::ReloadDze(id)); ui.close_menu(); }
+                            if ui.button(t("Transfer DZE to WRP")).clicked() { layer_action = Some(LayerAction::ExportDzeWrp(id)); ui.close_menu(); }
+                            if ui.button(t("Unlink DZE mapping")).clicked() { layer_action = Some(LayerAction::UnlinkDze(id)); ui.close_menu(); }
+                        } else {
+                            if ui.button(t("Edit only this layer")).clicked() { layer_action = Some(LayerAction::Solo(id)); ui.close_menu(); }
+                            if ui.button(t("Select objects")).clicked() { layer_action = Some(LayerAction::Select(id)); ui.close_menu(); }
+                            if ui.add_enabled(has_selection, egui::Button::new(t("Move selection here"))).clicked() { layer_action = Some(LayerAction::MoveSelection(id)); ui.close_menu(); }
+                        }
                         let mut export = l.export;
                         if ui.checkbox(&mut export, t("Include in export")).clicked() { layer_action = Some(LayerAction::Export(id)); ui.close_menu(); }
                         let mut satellite = l.satellite;
@@ -3215,7 +3231,7 @@ fn selection_layer(app: &mut App, ui: &mut egui::Ui) {
     let Some(first) = app.selection.iter().next().and_then(|id| doc.world.objects.get(*id)) else { return };
     let mut chosen = first.layer();
     let current = chosen;
-    let layers: Vec<(u16, String)> = doc.world.object_layers.iter().enumerate().filter(|(_, l)| !l.deleted).map(|(i, l)| (i as u16, l.name.clone())).collect();
+    let layers: Vec<(u16, String)> = doc.world.object_layers.iter().enumerate().filter(|(_, l)| !l.deleted && l.linked_dze.is_none()).map(|(i, l)| (i as u16, l.name.clone())).collect();
     row(ui, &t("Layer"), |ui| {
         let shown = layers.iter().find(|(i, _)| *i == current).map(|(_, n)| n.clone()).unwrap_or_default();
         egui::ComboBox::from_id_salt("sel_layer").selected_text(shown).show_ui(ui, |ui| {
@@ -3776,6 +3792,7 @@ fn dialogs(app: &mut App, ctx: &egui::Context) {
     let mut dialog = std::mem::replace(&mut app.dialog, Dialog::None);
     let mut open = true;
     let mut close = false;
+    let mut open_project = false;
     match &mut dialog {
         Dialog::None => {}
         Dialog::NewProject(p) => {
@@ -3875,6 +3892,32 @@ fn dialogs(app: &mut App, ctx: &egui::Context) {
             }
         }
         Dialog::ProjectSettings => project_window(app, ctx, &mut open),
+        Dialog::OpenProject(pending) => {
+            let busy = app.task.is_some();
+            let id = egui::Id::new("open_project_mods");
+            let modal = egui::Modal::new(id)
+                .frame(egui::Frame::popup(&ctx.style()).inner_margin(16).corner_radius(12))
+                .show(ctx, |ui| {
+                    ui.set_width((ctx.screen_rect().width() - 52.0).clamp(180.0, 620.0));
+                    ui.heading(t("Select project mods"));
+                    ui.label(&pending.world.meta.name);
+                    ui.separator();
+                    pending.mods.picker(ui, &app.settings.tools, busy);
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        let open_button = ui.add_enabled(
+                            pending.mods.can_open() && !busy,
+                            egui::Button::new(t("Open project")),
+                        );
+                        // Where the button is, for checks that click it from a script.
+                        app.ui_probe.insert("open_project", open_button.rect);
+                        open_project = open_button.clicked();
+                        close = ui.button(t("Cancel")).clicked();
+                    });
+                });
+            close |= modal.is_top_modal && !modal.any_popup_open
+                && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        }
         Dialog::MapConfig => map_config_window(app, ctx, &mut open),
         Dialog::Export(only) => {
             if crate::exporting::window(app, ctx, *only, &mut open) { close = true; }
@@ -4053,7 +4096,11 @@ fn dialogs(app: &mut App, ctx: &egui::Context) {
             }
         }
     }
-    if open && !close && matches!(app.dialog, Dialog::None) {
+    if open_project {
+        if let Dialog::OpenProject(pending) = dialog {
+            app.finish_open_project(*pending);
+        }
+    } else if open && !close && matches!(app.dialog, Dialog::None) {
         app.dialog = dialog;
     }
 }
@@ -4895,6 +4942,9 @@ fn project_window(app: &mut App, ctx: &egui::Context, open: &mut bool) {
     let mut fly_target: Option<(u32, u32, [f32; 2])> = None;
     let mut open_config = false;
     let mut sources = None;
+    let tools = &app.settings.tools;
+    let busy = app.task.is_some();
+    let mods = &mut app.project_mods;
     let m = &mut doc.world.meta;
     let page_id = egui::Id::new("project_settings_page");
     let mut page: ProjectPage = ctx.data_mut(|d| d.get_temp(page_id)).unwrap_or_default();
@@ -4939,30 +4989,7 @@ fn project_window(app: &mut App, ctx: &egui::Context, open: &mut bool) {
                                 row(ui, &t("Author"), |ui| { ui.add(egui::TextEdit::singleline(&mut m.author).desired_width(f32::INFINITY)); });
                             });
                             section(ui, &t("Linked mods"), true, |ui| {
-                                for (i, source) in m.asset_sources.iter().enumerate() {
-                                    ui.horizontal(|ui| {
-                                        if ui.button("×").on_hover_text(t("Remove")).clicked() {
-                                            let list = sources.get_or_insert_with(|| m.asset_sources.clone());
-                                            list.retain(|p| p != &m.asset_sources[i]);
-                                        }
-                                        ui.label(source.display().to_string());
-                                    });
-                                }
-                                ui.horizontal_wrapped(|ui| {
-                                    if ui.button(t("Mod folder")).clicked() {
-                                        if let Some(folder) = rfd::FileDialog::new().pick_folder() {
-                                            sources.get_or_insert_with(|| m.asset_sources.clone()).push(folder);
-                                        }
-                                    }
-                                    if ui.button(t("Add PBO")).clicked() {
-                                        if let Some(files) = rfd::FileDialog::new().add_filter("PBO", &["pbo"]).pick_files() {
-                                            sources.get_or_insert_with(|| m.asset_sources.clone()).extend(files);
-                                        }
-                                    }
-                                    if ui.button(t("Reload")).clicked() {
-                                        sources.get_or_insert_with(|| m.asset_sources.clone());
-                                    }
-                                });
+                                sources = mods.ui(ui, tools, &doc.world.objects, &m.asset_sources, busy);
                             });
                             section(ui, &icons::with(icons::GLOBE, &t("World")), true, |ui| {
                                 row(ui, &t("Sea level"), |ui| { ui.add_sized([ui.available_width(), 22.0], egui::DragValue::new(&mut m.sea_level).speed(0.1).suffix(" m")); });

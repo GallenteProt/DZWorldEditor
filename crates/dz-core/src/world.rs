@@ -1077,6 +1077,9 @@ pub struct ObjectLayer {
     /// Who works on this layer in team work; empty when anyone does.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub owner: String,
+    /// External mapping whose most recent placements are stored in this layer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linked_dze: Option<std::path::PathBuf>,
 }
 
 fn yes() -> bool {
@@ -1085,11 +1088,11 @@ fn yes() -> bool {
 
 impl ObjectLayer {
     pub fn new(name: impl Into<String>) -> Self {
-        Self { name: name.into(), visible: true, editable: true, export: true, satellite: true, deleted: false, owner: String::new() }
+        Self { name: name.into(), visible: true, editable: true, export: true, satellite: true, deleted: false, owner: String::new(), linked_dze: None }
     }
     /// Tools may pick and change the objects of this layer.
     pub fn interactive(&self) -> bool {
-        self.visible && self.editable && !self.deleted
+        self.visible && self.editable && !self.deleted && self.linked_dze.is_none()
     }
 }
 
@@ -1400,7 +1403,7 @@ impl World {
     /// Layer that new objects go to; falls back to the first one if the active layer is gone.
     pub fn target_layer(&self) -> u16 {
         match self.object_layers.get(self.active_layer as usize) {
-            Some(l) if !l.deleted => self.active_layer,
+            Some(l) if !l.deleted && l.linked_dze.is_none() => self.active_layer,
             _ => 0,
         }
     }

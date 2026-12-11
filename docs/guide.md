@@ -219,7 +219,11 @@ is drawn on the map (gizmos, outlines, labels) keeps its colours in every theme.
 The **Build** dialog shows the build actions and settings. **Open terminal** shows the build output.
 
 * **Also built into the mod**: other folders of the work drive (your own buildings, for example).
-  Each becomes a PBO of its own with its path as the prefix, binarised or packed as it is.
+  Their files go into the map's PBO under their own paths; models already binarised are packed as
+  they are, the rest through AddonBuilder.
+* **One PBO per map**: `world`, `data`, `navmesh`, the map's own models and generated roads all
+  end up inside `@<id>/Addons/<id>.pbo`, so the map is a single addon. The mods it uses stay
+  separate PBOs of their own.
 * **Signing**: a `.biprivatekey` made with DSUtils signs the built PBOs; the public key is copied into
   `Keys` of the mod.
 * **Playing**: whether **Play** starts the game client too, and other mods to load with the map.

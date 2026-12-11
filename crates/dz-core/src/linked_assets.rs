@@ -3,6 +3,10 @@ use anyhow::{ensure, Context, Result};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+fn is_pbo(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pbo")) && path.is_file()
+}
+
 pub fn archives(source: &Path) -> Result<Vec<PathBuf>> {
     let mut files = if source.is_file() {
         vec![source.to_owned()]
@@ -13,10 +17,32 @@ pub fn archives(source: &Path) -> Result<Vec<PathBuf>> {
             .collect::<std::io::Result<Vec<_>>>()?
             .into_iter().map(|entry| entry.path()).collect()
     };
-    files.retain(|p| p.is_file() && p.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pbo")));
+    files.retain(|p| is_pbo(p));
     files.sort();
     ensure!(!files.is_empty(), "No PBO files found in {}", source.display());
     Ok(files)
+}
+
+/// Finds DayZ mods in a folder or immediately below it. An Addons folder
+/// selected directly resolves to its parent, which DayZ can load as a mod.
+pub fn discover_mods(root: &Path) -> Vec<PathBuf> {
+    let is_mod = |folder: &Path| {
+        std::fs::read_dir(folder.join("Addons")).ok().is_some_and(|files| {
+            files.flatten().any(|entry| is_pbo(&entry.path()))
+        })
+    };
+    if root.file_name().is_some_and(|name| name.eq_ignore_ascii_case("Addons")) {
+        if let Some(parent) = root.parent().filter(|parent| is_mod(parent)) {
+            return vec![parent.to_owned()];
+        }
+    }
+    if is_mod(root) {
+        return vec![root.to_owned()];
+    }
+    let Ok(entries) = std::fs::read_dir(root) else { return Vec::new() };
+    let mut mods: Vec<_> = entries.flatten().map(|entry| entry.path()).filter(|path| is_mod(path)).collect();
+    mods.sort();
+    mods
 }
 
 fn safe_archive_path(path: &str) -> bool {
@@ -30,6 +56,42 @@ fn safe_archive_path(path: &str) -> bool {
             && !part.contains([':', '*', '?', '"', '<', '>', '|'])
             && !part.chars().any(|c| c.is_control() || matches!(c, '¹' | '²' | '³'))
     })
+}
+
+/// Makes `dest` show what is in `target` without copying anything: a junction on Windows,
+/// a directory link elsewhere. Fails when `dest` is already there.
+pub fn link_dir(dest: &Path, target: &Path) -> Result<()> {
+    ensure!(!dest.exists(), "{} already exists", dest.display());
+    #[cfg(windows)]
+    {
+        let output = super::build::hidden(&mut std::process::Command::new("powershell.exe"))
+            .args(["-NoProfile", "-NonInteractive", "-Command",
+                "New-Item -ItemType Junction -Path $env:DZWE_LINK -Target $env:DZWE_LINK_TARGET -ErrorAction Stop | Out-Null"])
+            .env("DZWE_LINK", dest)
+            .env("DZWE_LINK_TARGET", target)
+            .output()?;
+        ensure!(
+            output.status.success(),
+            "Could not link {} to {}: {}",
+            dest.display(),
+            target.display(),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    #[cfg(not(windows))]
+    {
+        std::os::unix::fs::symlink(target, dest)
+            .with_context(|| format!("Could not link {} to {}", dest.display(), target.display()))?;
+    }
+    Ok(())
+}
+
+/// Removes a link made by [`link_dir`], leaving what it points to alone.
+pub fn unlink_dir(path: &Path) {
+    #[cfg(windows)]
+    let _ = std::fs::remove_dir(path);
+    #[cfg(not(windows))]
+    let _ = std::fs::remove_file(path);
 }
 
 fn bank(bankrev: &Path, args: &[&std::ffi::OsStr]) -> Result<String> {
@@ -78,6 +140,23 @@ pub fn cache_archive(path: &Path, cache: &Path, tools: &Path, job: &Job) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discovery_lists_loadable_mods_and_accepts_a_selected_mod_folder() -> Result<()> {
+        let library = tempfile::tempdir()?;
+        let mod_path = library.path().join("@Models");
+        let addons = mod_path.join("Addons");
+        std::fs::create_dir_all(&addons)?;
+        std::fs::write(addons.join("Models.PBO"), [])?;
+        std::fs::create_dir_all(library.path().join("@Empty/Addons"))?;
+        std::fs::create_dir_all(library.path().join("@Fake/Addons/models.pbo"))?;
+        std::fs::write(library.path().join("loose.pbo"), [])?;
+
+        assert_eq!(discover_mods(library.path()), [mod_path.clone()]);
+        assert_eq!(discover_mods(&mod_path), [mod_path.clone()]);
+        assert_eq!(discover_mods(&addons), [mod_path]);
+        Ok(())
+    }
 
     #[test]
     fn archive_paths_stay_under_the_cache() {

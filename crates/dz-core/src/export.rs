@@ -531,7 +531,7 @@ pub fn wrp_objects(w: &World, db: &ModelDb) -> (Vec<WrpObject>, Vec<String>) {
 
 /// The WRP matrix of object `o` whose model's mesh origin lies `c` from its ground origin,
 /// with that origin at height `y` above the sea.
-fn object_matrix(o: &crate::objects::Obj, c: [f32; 3], y: f32) -> [f32; 12] {
+pub(crate) fn object_matrix(o: &crate::objects::Obj, c: [f32; 3], y: f32) -> [f32; 12] {
     let m = rotation(o.yaw, o.pitch, o.roll, o.scale);
     let mut matrix = [0.0f32; 12];
     for k in 0..3 {

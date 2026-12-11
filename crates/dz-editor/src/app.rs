@@ -374,6 +374,9 @@ pub enum LayerAction {
     Select(u16),
     MoveSelection(u16),
     Rename(u16, String),
+    ReloadDze(u16),
+    ExportDzeWrp(u16),
+    UnlinkDze(u16),
     /// Team work: who works on the layer; empty for anyone.
     Owner(u16, String),
     /// Team work: edit a layer of someone else anyway, or leave it again.
@@ -419,6 +422,7 @@ pub enum Dialog {
     Settings,
     Build,
     ProjectSettings,
+    OpenProject(Box<PendingProject>),
     MapConfig,
     About,
     Shortcuts,
@@ -430,6 +434,12 @@ pub enum Dialog {
     DeleteLayer { layer: usize, into: usize },
     /// Confirming conversion of a generated/baked modifier into a hand-editable brush layer.
     ConvertToBrush { kind: ConvertKind, id: u32, name: String },
+}
+
+pub struct PendingProject {
+    pub world: World,
+    pub dir: PathBuf,
+    pub mods: crate::project_mods::ProjectMods,
 }
 
 pub struct LogLine {
@@ -674,6 +684,10 @@ pub struct App {
     pub detached: bool,
 
     pub task: Option<Task>,
+    pub(crate) project_mods: crate::project_mods::ProjectMods,
+    /// Where buttons a script may click were drawn last frame.
+    pub(crate) ui_probe: std::collections::HashMap<&'static str, egui::Rect>,
+    pub(crate) linked_dze: crate::linked_dze::LinkedDze,
     /// Generators to run one after another, each once the task before it is done.
     pub gen_queue: std::collections::VecDeque<u64>,
     /// Roads to build one after another (road type and points), before the generators.
@@ -837,6 +851,9 @@ impl App {
             selection: BTreeSet::new(), hidden_objects: std::collections::HashSet::new(), selected_modifier: None, selection_rev: 0, outliner_rev: 0, drag: None, box_select: None, lasso_points: Vec::new(), modifiers_now: egui::Modifiers::NONE, cursor_ground: None, shot_during_task: None, last_copy: None, minimap_zoom: 1.0, minimap_center: [f32::NAN, f32::NAN], minimap_hover: false, minimap_camera: [0.0; 3], minimap_panned: false, grading_edit: None, layer_colour_edit: None, replace_keep_ground: true, fullscreen: false, edge_open: [false; 4], detached: false,
             task: None, gen_queue: Default::default(), route_queue: Default::default(), route_tally: None, log: Vec::new(), log_seen: 0, status: String::new(), dialog: Dialog::None, filter: String::new(), browser: Default::default(), key_capture: None, focus_search: false, pick_opening: None, pick_direction: false, team_seen: 0, team_warned: Default::default(), row_seed: 1, outliner_filter: String::new(), outliner_fold: None, outliner_unfolded: true, outliner_cache: None, layer_rename: None, shape_rename: None, outliner_rename: None, tile_limit: TileLimitState::default(), pick_meshes: HashMap::new(), shape: ShapePanel::default(), show_shapes: true, show_keypoints: true, grass_under_objects: false, library: dz_core::library::Library::load(&crate::library_ui::library_path()), built_in: dz_core::library::built_in_generators(), built_in_objects: dz_core::library::built_in_objects(), built_in_prefabs: dz_core::library::built_in_prefabs(), selected_generator: None, edit_generator: None, edit_object: None, edit_prefab: None, edit_forest: None, preset_folder: None, sampling: None, lib_dirty: false, lib_thumbs: HashMap::new(), place_stroke: Vec::new(), place_counter: 0, place_turn: None, snap_face: None, place_slow: None, forest_brushes: Vec::new(), place_zone: Vec::new(), place_carry: 0.0, shape_open: BTreeSet::new(),
             last_autosave: Instant::now(), saved_at: None, pending_save: None, last_backup: Instant::now(), backup_revision: 0, backup_job: None, session: None, preview: None, close_confirmed: false, frame_ms: 0.0, autoscript: None, shot_path: None, synthetic: Vec::new(), perf: None, mission: Default::default(), loot_proto: Default::default(), team: Default::default(),
+            project_mods: Default::default(),
+            ui_probe: Default::default(),
+            linked_dze: Default::default(),
             settings,
         };
         app.rescan_assets();
@@ -1739,6 +1756,9 @@ impl App {
         }) {
             self.assets_rx = None;
         }
+        if self.assets_rx.is_none() {
+            self.tick_linked_dze();
+        }
         if let Some(r) = &self.road_rx {
             if let Ok(mut c) = r.try_recv() {
                 if let Some(d) = &self.doc {
@@ -1974,6 +1994,19 @@ impl App {
 
     /// Makes `world` the open document.
     pub fn open_world(&mut self, world: World, dir: Option<PathBuf>) {
+        self.activate_world(world, dir, None);
+    }
+
+    fn activate_world(
+        &mut self,
+        world: World,
+        dir: Option<PathBuf>,
+        mods: Option<crate::project_mods::ProjectMods>,
+    ) {
+        self.linked_dze.reset();
+        if matches!(self.dialog, Dialog::ProjectSettings) {
+            self.dialog = Dialog::None;
+        }
         self.stop_preview();
         let lod = TerrainLod::build(&world.height);
         let (lo, hi) = world.height.min_max();
@@ -2028,6 +2061,9 @@ impl App {
         self.sculpt.resize_confirm = false;
         self.paint.layer = 0;
         let sources = world.meta.asset_sources.clone();
+        self.project_mods = mods.unwrap_or_else(|| crate::project_mods::ProjectMods::for_project(
+            &self.settings.tools, &self.ctx, dir.as_deref(), &sources, &world.objects,
+        ));
         self.doc = Some(Doc { world, dir, history: History::default(), lod, dirty: Dirty::default(), height_range: [lo, hi] });
         if !self.db.linked_roots().is_empty() { self.reset_model_assets(Vec::new()); }
         if !sources.is_empty() { self.set_asset_sources(sources); }
@@ -2071,7 +2107,7 @@ impl App {
                 for file in files {
                     anyhow::ensure!(!job.cancelled(), "Cancelled");
                     let bytes = std::fs::read(&file)?;
-                    let imported = dz_core::dayz_editor::parse_flat_mapping(&bytes, &mut world, &assets, classes.as_ref())
+                    let imported = dz_core::dayz_editor::parse_flat_mapping(&bytes, &mut world, &assets, classes.as_ref(), &db)
                         .map_err(|error| error.context(file.display().to_string()))?;
                     anyhow::ensure!(imported.unresolved.is_empty(), "{}: unresolved models: {}", file.display(), imported.unresolved.join(", "));
                     notes.extend(imported.warnings().map(|message| format!("{}: {message}", file.display())));
@@ -2146,11 +2182,29 @@ impl App {
     }
 
     pub fn open_project(&mut self, dir: PathBuf) {
-        let d2 = dir.clone();
         self.spawn(t("Opening project"), move |_| {
-            let w = project::load(&d2)?;
-            Ok(Box::new(move |app: &mut App| app.open_world(w, Some(d2))) as Finish)
+            let world = project::load(&dir)?;
+            Ok(Box::new(move |app: &mut App| {
+                let mods = crate::project_mods::ProjectMods::for_project(
+                    &app.settings.tools, &app.ctx, Some(&dir),
+                    &world.meta.asset_sources, &world.objects,
+                );
+                app.dialog = Dialog::OpenProject(Box::new(PendingProject { world, dir, mods }));
+            }) as Finish)
         });
+    }
+
+    pub fn finish_open_project(&mut self, pending: PendingProject) {
+        let PendingProject { mut world, dir, mods } = pending;
+        let sources = mods.selected_sources();
+        let changed = sources != world.meta.asset_sources;
+        world.meta.asset_sources = sources;
+        self.activate_world(world, Some(dir), Some(mods));
+        if changed {
+            if let Some(doc) = &mut self.doc {
+                doc.history.revision += 1;
+            }
+        }
     }
 
     /// Saves the project; tells whether it was saved.
@@ -3739,22 +3793,27 @@ impl App {
                 self.layer_rename = Some((n, doc.world.object_layers[n as usize].name.clone()));
             }
             LayerAction::Active(l) => {
+                if layers[l as usize].linked_dze.is_some() { return; }
                 doc.world.active_layer = l;
                 doc.history.revision += 1;
                 return;
             }
             LayerAction::Visible(l) => layers[l as usize].visible ^= true,
-            LayerAction::Editable(l) => layers[l as usize].editable ^= true,
+            LayerAction::Editable(l) => {
+                if layers[l as usize].linked_dze.is_some() { return; }
+                layers[l as usize].editable ^= true;
+            }
             LayerAction::Export(l) => layers[l as usize].export ^= true,
             LayerAction::Satellite(l) => layers[l as usize].satellite ^= true,
             LayerAction::Solo(l) => {
+                if layers[l as usize].linked_dze.is_some() { return; }
                 for (i, x) in layers.iter_mut().enumerate() {
                     x.editable = i == l as usize;
                 }
                 layers[l as usize].visible = true;
                 doc.world.active_layer = l;
             }
-            LayerAction::EditAll => layers.iter_mut().for_each(|x| x.editable = true),
+            LayerAction::EditAll => layers.iter_mut().filter(|x| x.linked_dze.is_none()).for_each(|x| x.editable = true),
             LayerAction::ShowAll => layers.iter_mut().for_each(|x| x.visible = true),
             LayerAction::Select(l) => {
                 let w = &doc.world;
@@ -3766,6 +3825,7 @@ impl App {
                 return;
             }
             LayerAction::MoveSelection(l) => {
+                if layers[l as usize].linked_dze.is_some() { return; }
                 let mut change = Vec::with_capacity(self.selection.len());
                 for id in &self.selection {
                     let Some(before) = doc.world.objects.get(*id).copied() else { continue };
@@ -3799,6 +3859,22 @@ impl App {
                     layers[l as usize].name = name.to_string();
                     doc.history.push(t("Rename"), Change::ObjectLayers(previous));
                 }
+            }
+            LayerAction::ReloadDze(l) => {
+                self.linked_dze.refresh(l);
+                return;
+            }
+            LayerAction::ExportDzeWrp(l) => {
+                self.export_linked_dze(l);
+                return;
+            }
+            LayerAction::UnlinkDze(l) => {
+                if layers[l as usize].linked_dze.is_none() { return; }
+                let previous = layers.clone();
+                layers[l as usize].linked_dze = None;
+                layers[l as usize].editable = true;
+                self.linked_dze.refresh(l);
+                doc.history.push(t("Unlink DZE mapping"), Change::ObjectLayers(previous));
             }
             LayerAction::Delete(l) => {
                 if l == 0 { return; }
@@ -3976,6 +4052,7 @@ impl App {
         let assets = self.assets.clone();
         let classes = crate::mission_ui::class_index(self);
         let work_drive = self.settings.tools.work_drive.clone();
+        let db = self.db.clone();
         let layer_name = f.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "DayZ Editor".into());
         let label = t("Import DayZ Editor / Object Spawner");
         self.spawn(label.clone(), move |_| {
@@ -3983,8 +4060,7 @@ impl App {
                 .then(|| dz_core::mission::classes::ClassIndex::scan_work_drive(&work_drive));
             let classes = classes.as_deref().or(loaded.as_ref());
             let bytes = std::fs::read(&f)?;
-            let imported = dz_core::dayz_editor::parse_dayz_objects(&bytes, &mut world, &assets, classes)?;
-            let db = dz_core::model_info::ModelDb::new(&work_drive);
+            let imported = dz_core::dayz_editor::parse_dayz_objects(&bytes, &mut world, &assets, classes, &db)?;
             let notes: Vec<_> = imported.warnings().chain(imported.missing_files(&world, &db)).collect();
             let has_objects = !imported.objects.is_empty();
             imported.add_layer(&mut world, &layer_name);
@@ -4025,7 +4101,9 @@ impl App {
     // ---- export and build
 
     fn export_options(&self, source: bool) -> dz_core::export::ExportOptions {
-        dz_core::export::ExportOptions { root: self.settings.tools.work_drive.clone(), layers: true, world: true, config: true, source }
+        // Without a mounted work drive the export goes to the application's own folder, which the
+        // build then reads; nothing of the user's own is touched.
+        dz_core::export::ExportOptions { root: self.settings.tools.effective_work_drive(), layers: true, world: true, config: true, source }
     }
 
     fn report(&mut self, r: dz_core::export::ExportReport) {
@@ -4079,6 +4157,9 @@ impl App {
             return;
         }
         let (w, db, opts, paths) = (doc.world.clone(), self.db.clone(), self.export_options(false), self.settings.tools.clone());
+        // The linked mods as unpacked in the cache: the build links their prefixes on the work
+        // drive for as long as it runs, so the user only has to point at the folders with PBOs.
+        let unpacked = self.db.linked_roots().to_vec();
         let client = self.settings.with_client;
         let mods = if run {
             dz_core::build::play_mods(doc.dir.as_deref(), &w.meta.asset_sources, &self.settings.extra_mods)
@@ -4089,7 +4170,7 @@ impl App {
         self.spawn(if run { t("Building and starting map") } else { t("Building map") }, move |job| {
             let report = dz_core::export::run(&w, &db, &opts, job)?;
             let id = w.meta.map_id.clone();
-            dz_core::build::build_pbo(&paths, &id, &w.meta.build_folders, job)?;
+            dz_core::build::build_pbo(&paths, &id, &w.meta.build_folders, &unpacked, job)?;
             let session = if run {
                 match &w.mission {
                     // The mission of the project, when it has one.

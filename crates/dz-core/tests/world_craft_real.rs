@@ -12,12 +12,12 @@ use dz_core::world::{World, WorldMeta};
 use dz_core::wrp::Wrp;
 use dz_core::Job;
 
-fn placed(world: &World, imported: &MappingImport) -> Vec<(String, [f32; 3], [f32; 3], f32)> {
+fn placed(world: &World, imported: &MappingImport, db: &ModelDb) -> Vec<(String, [f32; 3], [f32; 3], f32)> {
     imported
         .objects
         .iter()
         .map(|object| {
-            let (position, orientation) = to_dayz_transform(object, world);
+            let (position, orientation) = to_dayz_transform(object, world, db);
             (
                 world.objects.model_path(object).to_owned(),
                 position,
@@ -56,22 +56,23 @@ fn real_dze_and_flat_wrp() -> Result<()> {
             continue;
         };
         let bytes = std::fs::read(samples.join(format!("{stem}.dze")))?;
-        let binary = parse_dayz_objects(&bytes, &mut comparison, &assets, None)?;
+        let binary = parse_dayz_objects(&bytes, &mut comparison, &assets, None, &db)?;
         let text = parse_dayz_objects(
             &std::fs::read(entry.path())?,
             &mut comparison,
             &assets,
             None,
+            &db,
         )?;
         assert!(binary.unresolved.is_empty());
         assert!(!binary.objects.is_empty());
         assert_eq!(
-            placed(&comparison, &binary),
-            placed(&comparison, &text),
+            placed(&comparison, &binary, &db),
+            placed(&comparison, &text, &db),
             "{stem}"
         );
         assert!(
-            parse_dayz_objects(&bytes[..bytes.len() - 1], &mut comparison, &assets, None).is_err()
+            parse_dayz_objects(&bytes[..bytes.len() - 1], &mut comparison, &assets, None, &db).is_err()
         );
         pairs += 1;
         println!("{stem}: {} placements match JSON", binary.objects.len());
@@ -89,17 +90,17 @@ fn real_dze_and_flat_wrp() -> Result<()> {
         let mut meta = WorldMeta::new(id, 2048, cell);
         meta.write_underground_flag = newer;
         let mut world = World::new(meta, 50.0);
-        let result = parse_flat_mapping(&binary, &mut world, &assets, None)?;
-        let transforms = placed(&world, &result);
+        let result = parse_flat_mapping(&binary, &mut world, &assets, None, &db)?;
+        let transforms = placed(&world, &result, &db);
         assert_eq!(transforms[0].1, [4134.939, 223.92044, 10927.966]);
         assert_eq!(transforms[0].2, [99.00134, 1.2299999, 4.5599995]);
         assert!(result.missing_files(&world, &db).is_empty());
-        let excluded = parse_flat_mapping(&editor_only, &mut world, &assets, None)?;
+        let excluded = parse_flat_mapping(&editor_only, &mut world, &assets, None, &db)?;
         assert_eq!((excluded.objects.len(), excluded.editor_only), (0, 1));
-        let ignored = parse_flat_mapping(&deleted, &mut world, &assets, None)?;
+        let ignored = parse_flat_mapping(&deleted, &mut world, &assets, None, &db)?;
         assert_eq!((ignored.objects.len(), ignored.ignored_deletions), (0, 1));
         result.add_layer(&mut world, "EditorBinned");
-        parse_flat_mapping(json, &mut world, &assets, None)?
+        parse_flat_mapping(json, &mut world, &assets, None, &db)?
             .add_layer(&mut world, "Object Spawner");
 
         let project_path = work.path().join(id);
@@ -111,7 +112,7 @@ fn real_dze_and_flat_wrp() -> Result<()> {
             .iter()
             .map(|(_, object)| {
                 (
-                    to_dayz_transform(object, &world),
+                    to_dayz_transform(object, &world, &db),
                     object.scale,
                     object.layer(),
                 )
@@ -122,7 +123,7 @@ fn real_dze_and_flat_wrp() -> Result<()> {
             .iter()
             .map(|(_, object)| {
                 (
-                    to_dayz_transform(object, &reopened),
+                    to_dayz_transform(object, &reopened, &db),
                     object.scale,
                     object.layer(),
                 )
@@ -166,7 +167,7 @@ fn real_dze_and_flat_wrp() -> Result<()> {
         if std::env::var_os("DZWORLDCRAFT_TEST_PBO").is_some() {
             let mut tools = dz_core::build::detect();
             tools.work_drive.clone_from(&root);
-            let result = dz_core::build::build_pbo(&tools, id, &[], &job);
+            let result = dz_core::build::build_pbo(&tools, id, &[], &[], &job);
             for line in job.take_log() {
                 println!("{line}");
             }
