@@ -12,7 +12,7 @@ docking layout, shortcuts and project formats remain the reference. GPL-3.0 and 
 - A real shipped map was copied, all of its DayZ Editor mapping was imported into the WRP, and the result was packed into
   `world.pbo` and `data.pbo` by the official Binarize and AddonBuilder. The map check reports 0 errors.
 - Mod folders and single PBOs can be linked to a project, so the models of a mod need no manual unpacking.
-- 756 tests pass on Windows.
+- The workspace test suite passes on Windows.
 
 ## Design notes
 

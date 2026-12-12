@@ -1,7 +1,7 @@
 # Передача DayZ World Craft
 
-Обновлено 2026-12-11. Ветка работы: `codex/editor-live-preview` (worktree `~/.codex/worktrees/f5f2/DayZMapEditor`),
-`origin/main` = `845f727`. Не сливать в `main` без разрешения владельца.
+Обновлено 2026-12-12. Работа из `codex/editor-live-preview` влита в `main`; релиз 0.7.2 отмечается тегом
+`world-craft-v0.7.2`.
 
 ## Главное правило о моделях
 

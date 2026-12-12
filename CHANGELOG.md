@@ -1,10 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.7.2
 
 ### New
 
+- **Linked mods.** A map can now link mod folders and single PBO files, so objects of a mod show up in the editor without unpacking anything by hand. Open **Project > General > Linked mods** and use **Mod folder**, **Add PBO** or **Reload**. The list is kept in the project and read again when the map is opened.
+  - PBOs are unpacked with the DayZ Tools `BankRev.exe` into a local cache, once per archive, and only after the prefix and every entry path passed a check against path traversal and Windows device names.
+  - Models, `.paa` textures and `.rvmat` materials of the linked mods are all found. Thumbnails of objects from a linked mod get a cache folder of their own.
+  - A vanilla model is still read from the work drive first, so a linked mod cannot silently replace it.
+  - A missing DayZ Tools folder or a damaged archive is shown as a warning and does not stop the project from opening.
+- **Live DayZ preview.** **Play** (F5) starts a `DayZDiag` test with `-filePatching`, so the game reads the compiled WRP and its terrain files from a temporary loose folder, while small temporary PBOs register the world and load the script that synchronizes object placements. Placement changes reach the running test after a short pause, and a terrain change restarts the server and client once the updated world is ready. **Build and play** in the Build dialog tests the packed map.
+- **One PBO per map.** The build binarises each part on its own, puts it back together and packs one `<id>.pbo`. The mod prefixes are linked from the unpacked cache for the duration of the build only, and the build project stays in a temporary folder, so a build no longer needs `P:\` mounted or walks the whole work drive.
+- **A project opens through a mods picker.** The window lists the sources found around the machine and puts the PBOs the placed models need at the top, with a search by name. A linked DayZ Editor mapping is kept up to date and can be transferred into the WRP.
 - **The mods window shows what the map is still missing.** A line counts the models the map places: how many the game data and the chosen mods cover, and how many are missing. Each mod hides its PBOs behind an arrow on its left, so a mod with many archives stays one row. When a project opens with models that neither the game data nor the chosen sources have, a window lists them and says where to add the mods.
+- **One interface style and a Build dialog of its own.** Panels, fields and dialogs share one set of spacing, radii and type taken from the World Craft palettes, in the dark and light themes. **Build** opens as a modal from the toolbar and F7 with the actions grouped by what they do, **Details** is its own window, the output log is called **Terminal**, and the interface language moved to **Settings > Display**.
 
 ### Fixed
 
@@ -12,6 +21,11 @@
 - **The public key of a signed map lands in its mod folder.** The one-PBO build copied `<id>.bikey` into the temporary build project, which is deleted when the build ends, so a server never received the key of a signed map. It is written to `@<id>\Keys` again.
 - **The map builds, plays and previews without `P:\` mounted.** The build dialog and Play checked the work drive itself and stopped, although the export and the build already fall back to the application's own folder, and the preview still wrote its export to the work drive. All of them now use the same folder.
 - **The mods list offers Apply only for a real change.** Chosen mods in another order no longer count as a change, so the button does not stay active after the same selection comes back from the catalog.
+- Object thumbnails took the full-size texture of a model only from the work drive, so a model from a linked mod drew with its small cached texture. The full-size texture is now looked up in the linked roots as well.
+- A DayZ Editor mapping with one broken placement no longer fails as a whole. DayZ Editor can store a `NaN` position for an object nobody moved; such placements are now skipped and counted in a warning, and the rest of the file imports.
+- A mod folder named `comp` was mistaken for the `COM` device when a PBO was unpacked to the linked-mod cache, so a valid archive was refused. Only `COM0` to `COM9` and `LPT0` to `LPT9` are devices now.
+- A map whose `source.pbo` ships a flat placeholder heightmap at another scale now keeps the size the built WRP gives it. The heightmap is stretched over that size instead of resizing the map, so the objects of a mapping stay inside it.
+- The headless import refuses missing models and broken placements instead of writing them into the map.
 
 ## 0.7.1
 
@@ -26,23 +40,6 @@
 
 - A binary EditorBinned file was rejected as soon as it held camera tracks; the trailing count after the deletions is now read.
 - The ordinary import lost the file's own layer when it moved objects into the project.
-
-## 0.7.2
-
-### New
-
-- **Linked mods.** A map can now link mod folders and single PBO files, so objects of a mod show up in the editor without unpacking anything by hand. Open **Project > General > Linked mods** and use **Mod folder**, **Add PBO** or **Reload**. The list is kept in the project and read again when the map is opened.
-  - PBOs are unpacked with the DayZ Tools `BankRev.exe` into a local cache, once per archive, and only after the prefix and every entry path passed a check against path traversal and Windows device names.
-  - Models, `.paa` textures and `.rvmat` materials of the linked mods are all found. Thumbnails of objects from a linked mod get a cache folder of their own.
-  - A vanilla model is still read from the work drive first, so a linked mod cannot silently replace it.
-  - A missing DayZ Tools folder or a damaged archive is shown as a warning and does not stop the project from opening.
-
-### Fixed
-
-- Object thumbnails took the full-size texture of a model only from the work drive, so a model from a linked mod drew with its small cached texture. The full-size texture is now looked up in the linked roots as well.
-- A DayZ Editor mapping with one broken placement no longer fails as a whole. DayZ Editor can store a `NaN` position for an object nobody moved; such placements are now skipped and counted in a warning, and the rest of the file imports.
-- A mod folder named `comp` was mistaken for the `COM` device when a PBO was unpacked to the linked-mod cache, so a valid archive was refused. Only `COM0` to `COM9` and `LPT0` to `LPT9` are devices now.
-- A map whose `source.pbo` ships a flat placeholder heightmap at another scale now keeps the size the built WRP gives it. The heightmap is stretched over that size instead of resizing the map, so the objects of a mapping stay inside it.
 
 ## 0.7.0
 
