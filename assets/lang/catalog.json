@@ -17309,6 +17309,31 @@
   "pl": "Nie znaleziono modów w {0}",
   "ru": "Моды в папке {0} не найдены"
  },
+ "Missing {0} of {1} models": {
+  "de": "Fehlen {0} von {1} Modellen",
+  "pl": "Brakuje {0} z {1} modeli",
+  "ru": "Не хватает {0} из {1} моделей"
+ },
+ "Vanilla {0}, from mods {1}": {
+  "de": "Vanilla {0}, aus Mods {1}",
+  "pl": "Waniliowe {0}, z modów {1}",
+  "ru": "Ванильных {0}, из модов {1}"
+ },
+ "Not all models are loaded": {
+  "de": "Nicht alle Modelle sind geladen",
+  "pl": "Nie wszystkie modele są wczytane",
+  "ru": "Не все модели загружены"
+ },
+ "…and {0} more": {
+  "de": "…und {0} weitere",
+  "pl": "…i jeszcze {0}",
+  "ru": "…и ещё {0}"
+ },
+ "Add the mods that bring these models in Project > General > Linked mods, or remove the objects.": {
+  "de": "Füge die Mods hinzu, die diese Modelle mitbringen: Projekt > Allgemein > Verknüpfte Mods, oder entferne die Objekte.",
+  "pl": "Dodaj mody, które zawierają te modele: Projekt > Ogólne > Połączone mody, albo usuń obiekty.",
+  "ru": "Добавьте моды с этими моделями в «Проект > Общие > Подключённые моды» или удалите объекты."
+ },
  "Used by map ({0})": {
   "de": "Von der Karte verwendet ({0})",
   "pl": "Na mapie ({0})",

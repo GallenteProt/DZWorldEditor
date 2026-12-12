@@ -423,6 +423,7 @@ pub enum Dialog {
     Build,
     ProjectSettings,
     OpenProject(Box<PendingProject>),
+    MissingModels(Box<MissingModels>),
     MapConfig,
     About,
     Shortcuts,
@@ -440,6 +441,13 @@ pub struct PendingProject {
     pub world: World,
     pub dir: PathBuf,
     pub mods: crate::project_mods::ProjectMods,
+}
+
+/// Models of an opened map that neither the game data nor the chosen mods have.
+pub struct MissingModels {
+    pub total: usize,
+    pub missing: usize,
+    pub examples: Vec<String>,
 }
 
 pub struct LogLine {
@@ -2204,6 +2212,14 @@ impl App {
             if let Some(doc) = &mut self.doc {
                 doc.history.revision += 1;
             }
+        }
+        let summary = self.project_mods.summary();
+        if self.project_mods.scanned() && summary.missing > 0 {
+            self.dialog = Dialog::MissingModels(Box::new(MissingModels {
+                total: summary.total,
+                missing: summary.missing,
+                examples: summary.examples,
+            }));
         }
     }
 

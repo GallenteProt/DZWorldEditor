@@ -5447,8 +5447,10 @@ fn shortcuts(app: &mut App, ctx: &egui::Context) {
     if !app.mode_enabled(app.mode) { app.mode = Mode::Select; }
     if !app.settings.experimental { app.mission.open = false; }
     crate::panels::HINTS.store(app.settings.show_hints, std::sync::atomic::Ordering::Relaxed);
-    if matches!(app.dialog, crate::app::Dialog::OpenProject(_))
-        || ctx.wants_keyboard_input() || app.key_capture.is_some() || app.team.merging()
+    if matches!(
+        app.dialog,
+        crate::app::Dialog::OpenProject(_) | crate::app::Dialog::MissingModels(_)
+    ) || ctx.wants_keyboard_input() || app.key_capture.is_some() || app.team.merging()
     {
         return;
     }

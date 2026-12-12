@@ -39,6 +39,48 @@ impl Source {
     }
 }
 
+/// The same given sources in another order are not a change to apply.
+fn sources_changed(selection: &[Source], current: &[PathBuf]) -> bool {
+    let chosen: std::collections::BTreeSet<_> = selection.iter().map(|source| &source.path).collect();
+    let current: std::collections::BTreeSet<_> = current.iter().collect();
+    chosen != current
+}
+
+/// What the models of the map are covered by: the game data on the work drive, the chosen
+/// sources, or nothing yet.
+#[derive(Default)]
+pub(crate) struct ModelSummary {
+    pub total: usize,
+    pub vanilla: usize,
+    pub from_mods: usize,
+    pub missing: usize,
+    pub examples: Vec<String>,
+}
+
+fn summarize(
+    models: &HashSet<String>,
+    vanilla: &HashSet<String>,
+    providers: &HashMap<String, Vec<PathBuf>>,
+    selected: &HashSet<&PathBuf>,
+) -> ModelSummary {
+    let mut summary = ModelSummary { total: models.len(), ..Default::default() };
+    let mut missing: Vec<&String> = Vec::new();
+    for model in models {
+        if vanilla.contains(model) {
+            summary.vanilla += 1;
+        } else if providers.get(model).is_some_and(|sources| sources.iter().any(|key| selected.contains(key))) {
+            summary.from_mods += 1;
+        } else {
+            summary.missing += 1;
+            missing.push(model);
+        }
+    }
+    missing.sort_unstable();
+    missing.truncate(12);
+    summary.examples = missing.into_iter().cloned().collect();
+    summary
+}
+
 #[derive(Default)]
 struct Catalog {
     work_drive: Vec<Source>,
@@ -48,6 +90,8 @@ struct Catalog {
     providers: HashMap<String, Vec<PathBuf>>,
     used_archives: HashMap<PathBuf, Vec<ArchiveMatch>>,
     archives: HashMap<PathBuf, Vec<PathBuf>>,
+    /// Models the game data on the work drive already has.
+    vanilla: HashSet<String>,
     unavailable: HashSet<PathBuf>,
 }
 
@@ -137,18 +181,26 @@ impl Catalog {
                         available.push(source.key.clone());
                     }
                 }
-                if !matching.is_empty() {
-                    archives_by_source
-                        .entry(source.key.clone())
-                        .or_default()
-                        .push(archive.clone());
-                    used_archives
-                        .entry(source.key.clone())
-                        .or_default()
-                        .push(ArchiveMatch {
-                            path: archive,
-                            models: matching,
-                        });
+                archives_by_source
+                    .entry(source.key.clone())
+                    .or_default()
+                    .push(archive.clone());
+                used_archives
+                    .entry(source.key.clone())
+                    .or_default()
+                    .push(ArchiveMatch {
+                        path: archive,
+                        models: matching,
+                    });
+            }
+        }
+        let mut vanilla = HashSet::new();
+        if !models.is_empty() && tools.work_drive.is_dir() {
+            // The model database resolves the folded paths with the spelling on disk.
+            let db = dz_core::model_info::ModelDb::new(tools.work_drive.clone());
+            for model in &models {
+                if db.file(model).is_file() {
+                    vanilla.insert(model.clone());
                 }
             }
         }
@@ -160,6 +212,7 @@ impl Catalog {
             providers,
             used_archives,
             archives: archives_by_source,
+            vanilla,
             unavailable,
         }
     }
@@ -205,6 +258,8 @@ pub struct ProjectMods {
     search: String,
     models: HashSet<String>,
     model_revision: Option<u64>,
+    /// A catalog was read, so a missing model is known rather than unknown.
+    scanned: bool,
 }
 
 impl ProjectMods {
@@ -244,6 +299,7 @@ impl ProjectMods {
     }
 
     fn scan(&mut self, tools: &ToolPaths, ctx: &egui::Context) {
+        self.scanned = false;
         let (send, receive) = mpsc::channel();
         let (tools, folders, ctx) = (tools.clone(), self.local_folders.clone(), ctx.clone());
         let (linked, models) = (self.other.clone(), self.models.clone());
@@ -266,12 +322,7 @@ impl ProjectMods {
             self.scan(tools, ui.ctx());
         }
         let refresh = self.picker(ui, tools, busy);
-        // The same chosen sources in another order are not a change to apply.
-        let pending = {
-            let chosen: std::collections::BTreeSet<_> = self.selection.iter().map(|source| &source.path).collect();
-            let current: std::collections::BTreeSet<_> = current.iter().collect();
-            chosen != current
-        };
+        let pending = sources_changed(&self.selection, current);
         if ui
             .add_enabled(pending && !busy, egui::Button::new(t("Apply")))
             .clicked()
@@ -293,12 +344,23 @@ impl ProjectMods {
         self.scan.is_none()
     }
 
+    pub fn scanned(&self) -> bool {
+        self.scanned
+    }
+
+    /// How the models of the map are covered by the game data and the chosen sources.
+    pub(crate) fn summary(&self) -> ModelSummary {
+        let selected: HashSet<_> = self.selection.iter().map(|source| &source.key).collect();
+        summarize(&self.models, &self.catalog.vanilla, &self.catalog.providers, &selected)
+    }
+
     pub fn picker(&mut self, ui: &mut egui::Ui, tools: &ToolPaths, busy: bool) -> bool {
         if let Some(scan) = &self.scan {
             match scan.try_recv() {
                 Ok(catalog) => {
                     self.catalog = catalog;
                     self.scan = None;
+                    self.scanned = true;
                 }
                 Err(TryRecvError::Disconnected) => self.scan = None,
                 Err(TryRecvError::Empty) => {}
@@ -363,6 +425,21 @@ impl ProjectMods {
                 .hint_text(t("Search..."))
                 .desired_width(f32::INFINITY),
         );
+        if self.scanned && !self.models.is_empty() {
+            let summary = self.summary();
+            let color = if summary.missing == 0 { crate::theme::pal().ok } else { crate::theme::pal().warn };
+            ui.colored_label(
+                color,
+                tf(
+                    "Missing {0} of {1} models",
+                    &[&summary.missing.to_string(), &summary.total.to_string()],
+                ),
+            );
+            ui.weak(tf(
+                "Vanilla {0}, from mods {1}",
+                &[&summary.vanilla.to_string(), &summary.from_mods.to_string()],
+            ));
+        }
         let query = self.search.trim().to_lowercase();
         let catalog = &self.catalog;
         let selection = &mut self.selection;
@@ -444,40 +521,42 @@ impl ProjectMods {
                     any = true;
                     ui.strong(t(title));
                     for source in matches {
-                        ui.horizontal_wrapped(|ui| {
-                            let mut checked = selection.iter().any(|entry| entry.key == source.key);
-                            if ui
-                                .checkbox(&mut checked, source.name())
-                                .on_hover_text(source.path.display().to_string())
-                                .changed()
-                            {
-                                if checked {
-                                    let saved =
-                                        self.other.iter().find(|entry| entry.key == source.key);
-                                    selection.push(saved.unwrap_or(source).clone());
-                                } else {
-                                    selection.retain(|entry| entry.key != source.key);
+                        let archives = catalog.archives.get(&source.key).map(Vec::as_slice).unwrap_or_default();
+                        let mut header = |ui: &mut egui::Ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                let mut checked = selection.iter().any(|entry| entry.key == source.key);
+                                if ui
+                                    .checkbox(&mut checked, source.name())
+                                    .on_hover_text(source.path.display().to_string())
+                                    .changed()
+                                {
+                                    if checked {
+                                        let saved =
+                                            self.other.iter().find(|entry| entry.key == source.key);
+                                        selection.push(saved.unwrap_or(source).clone());
+                                    } else {
+                                        selection.retain(|entry| entry.key != source.key);
+                                    }
                                 }
-                            }
-                            if let Some(usage) = usage.get(&source.key) {
-                                let badge = if !usage.required.is_empty() {
-                                    ui.colored_label(
-                                        crate::theme::pal().ok,
-                                        tf(
-                                            "Used by map ({0})",
-                                            &[&usage.required.len().to_string()],
-                                        ),
-                                    )
-                                } else {
-                                    ui.weak(tf(
-                                        "Alternative for {0} models",
-                                        &[&usage.available.to_string()],
-                                    ))
-                                };
-                                if let Some(archives) = catalog.used_archives.get(&source.key) {
-                                    badge.on_hover_text(
-                                        archives
+                                if let Some(usage) = usage.get(&source.key) {
+                                    let badge = if !usage.required.is_empty() {
+                                        ui.colored_label(
+                                            crate::theme::pal().ok,
+                                            tf(
+                                                "Used by map ({0})",
+                                                &[&usage.required.len().to_string()],
+                                            ),
+                                        )
+                                    } else {
+                                        ui.weak(tf(
+                                            "Alternative for {0} models",
+                                            &[&usage.available.to_string()],
+                                        ))
+                                    };
+                                    if let Some(used) = catalog.used_archives.get(&source.key) {
+                                        let names: Vec<_> = used
                                             .iter()
+                                            .filter(|archive| !archive.models.is_empty())
                                             .map(|archive| {
                                                 archive
                                                     .path
@@ -485,46 +564,51 @@ impl ProjectMods {
                                                     .unwrap_or(archive.path.as_os_str())
                                                     .to_string_lossy()
                                             })
-                                            .collect::<Vec<_>>()
-                                            .join("\n"),
+                                            .collect();
+                                        if !names.is_empty() {
+                                            badge.on_hover_text(names.join("\n"));
+                                        }
+                                    }
+                                } else if catalog.unavailable.contains(&source.key) {
+                                    ui.colored_label(
+                                        crate::theme::pal().warn,
+                                        t("Mod source unavailable"),
                                     );
                                 }
-                            } else if catalog.unavailable.contains(&source.key) {
-                                ui.colored_label(
-                                    crate::theme::pal().warn,
-                                    t("Mod source unavailable"),
-                                );
+                            });
+                        };
+                        if source.full.is_file() || archives.is_empty() {
+                            header(ui);
+                            continue;
+                        }
+                        // The PBOs of the mod stay behind an arrow, so a long list is not in the way.
+                        let id = ui.make_persistent_id(("mod_pbos", source.key.clone()));
+                        egui::collapsing_header::CollapsingState::load_with_default_open(
+                            ui.ctx(),
+                            id,
+                            false,
+                        )
+                        .show_header(ui, |ui| header(ui))
+                        .body(|ui| {
+                            for archive in archives {
+                                let used = catalog
+                                    .used_archives
+                                    .get(&source.key)
+                                    .and_then(|list| list.iter().find(|entry| entry.path == *archive))
+                                    .map_or(0, |entry| entry.models.len());
+                                let name = archive
+                                    .file_name()
+                                    .unwrap_or(archive.as_os_str())
+                                    .to_string_lossy();
+                                let text = if used > 0 { format!("{name} · {used}") } else { name.to_string() };
+                                ui.horizontal(|ui| {
+                                    ui.add(
+                                        egui::Label::new(egui::RichText::new(text).weak()).truncate(),
+                                    )
+                                    .on_hover_text(archive.display().to_string());
+                                });
                             }
                         });
-                        if let Some(usage) = usage
-                            .get(&source.key)
-                            .filter(|usage| !usage.required.is_empty())
-                        {
-                            if let Some(archives) = catalog.used_archives.get(&source.key) {
-                                let required_archives = archives.iter().filter(|archive| {
-                                    archive.path != source.full
-                                        && archive
-                                            .models
-                                            .iter()
-                                            .any(|model| usage.required.contains(model.as_str()))
-                                });
-                                for archive in required_archives {
-                                    let name = archive
-                                        .path
-                                        .file_name()
-                                        .unwrap_or(archive.path.as_os_str())
-                                        .to_string_lossy();
-                                    ui.horizontal(|ui| {
-                                        ui.add_space(22.0);
-                                        ui.add(
-                                            egui::Label::new(egui::RichText::new(name).weak())
-                                                .truncate(),
-                                        )
-                                        .on_hover_text(archive.path.display().to_string());
-                                    });
-                                }
-                            }
-                        }
                     }
                     ui.add_space(4.0);
                 }
@@ -542,5 +626,38 @@ impl ProjectMods {
             ui.weak(tf("No mods found in {0}", &[&folder.display().to_string()]));
         }
         refresh
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn another_order_of_the_same_sources_is_not_a_change() {
+        let selection = [Source::new("A".into(), None), Source::new("B".into(), None)];
+        assert!(!sources_changed(&selection, &[PathBuf::from("B"), PathBuf::from("A")]));
+        assert!(sources_changed(&selection, &[PathBuf::from("A")]));
+        assert!(sources_changed(&selection, &[PathBuf::from("A"), PathBuf::from("C")]));
+    }
+
+    #[test]
+    fn the_summary_counts_vanilla_and_chosen_sources() {
+        let models: HashSet<String> = ["dz\\a.p3d", "mod\\b.p3d", "mod\\c.p3d", "mod\\d.p3d"]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        let vanilla: HashSet<String> = ["dz\\a.p3d".to_string()].into_iter().collect();
+        let key_b = PathBuf::from("key-b");
+        let mut providers: HashMap<String, Vec<PathBuf>> = HashMap::new();
+        providers.insert("mod\\b.p3d".into(), vec![key_b.clone()]);
+        providers.insert("mod\\c.p3d".into(), vec![PathBuf::from("key-c")]);
+        let selected: HashSet<&PathBuf> = [&key_b].into_iter().collect();
+        let summary = summarize(&models, &vanilla, &providers, &selected);
+        assert_eq!(
+            (summary.total, summary.vanilla, summary.from_mods, summary.missing),
+            (4, 1, 1, 2)
+        );
+        assert_eq!(summary.examples, ["mod\\c.p3d", "mod\\d.p3d"]);
     }
 }

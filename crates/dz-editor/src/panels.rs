@@ -3918,6 +3918,50 @@ fn dialogs(app: &mut App, ctx: &egui::Context) {
             close |= modal.is_top_modal && !modal.any_popup_open
                 && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         }
+        Dialog::MissingModels(info) => {
+            let id = egui::Id::new("missing_models");
+            let modal = egui::Modal::new(id)
+                .frame(egui::Frame::popup(&ctx.style()).inner_margin(16).corner_radius(12))
+                .show(ctx, |ui| {
+                    ui.set_width((ctx.screen_rect().width() - 52.0).clamp(180.0, 560.0));
+                    ui.heading(t("Not all models are loaded"));
+                    ui.colored_label(
+                        crate::theme::pal().warn,
+                        tf(
+                            "Missing {0} of {1} models",
+                            &[&info.missing.to_string(), &info.total.to_string()],
+                        ),
+                    );
+                    ui.weak(t("Add the mods that bring these models in Project > General > Linked mods, or remove the objects."));
+                    if !info.examples.is_empty() {
+                        ui.separator();
+                        egui::ScrollArea::vertical()
+                            .id_salt("missing_models_list")
+                            .max_height(170.0)
+                            .show(ui, |ui| {
+                                for model in &info.examples {
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(model).monospace().weak(),
+                                        )
+                                        .truncate(),
+                                    )
+                                    .on_hover_text(model.as_str());
+                                }
+                            });
+                    }
+                    if info.missing > info.examples.len() {
+                        ui.weak(tf(
+                            "…and {0} more",
+                            &[&(info.missing - info.examples.len()).to_string()],
+                        ));
+                    }
+                    ui.separator();
+                    close = ui.button(t("Close")).clicked();
+                });
+            close |= modal.is_top_modal && !modal.any_popup_open
+                && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        }
         Dialog::MapConfig => map_config_window(app, ctx, &mut open),
         Dialog::Export(only) => {
             if crate::exporting::window(app, ctx, *only, &mut open) { close = true; }
